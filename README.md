@@ -12,11 +12,11 @@ Needs Node 22 or later; the project's own code may be in any language. Projects 
 
 ```bash
 npm install --save-dev docaxioms   # or: npm install --save-dev github:Zephinel/docaxioms
-npx --no-install docaxioms init .
+npx --no-install docaxioms init . -d   # -d: the defaults, documents in docs/
 npx --no-install docaxioms check
 ```
 
-`init` writes `docaxioms/` (the pinned specification), `docaxioms.json` (the profile) and the starter documents it does not find, among them `CLAUDE.md` holding only `@AGENTS.md`, for a tool that reads that name: a bridge, not a dependency. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
+`init` writes `docaxioms/` (the pinned specification), `docaxioms.json` (the profile) and the starter documents it does not find, among them `CLAUDE.md` holding only `@AGENTS.md`, for a tool that reads that name: a bridge, not a dependency. The documents go in `docs/` unless `--docs <folder>` names another; at a terminal, `init` asks, and `-d` takes the defaults without asking. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
 
 ```text
 ok   core files are the pinned version (A4, A6)
@@ -32,7 +32,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `check` | Runs every check; exits 1 on a failing gate. `--strict-aids` also fails on review aids; `--report` does not fail on findings (errors still exit 1) |
 | `pin` | Lists code pins that no longer match; `--relocate` and `--write` update them (see code pins below) |
 | `garden` | Lists current descriptions, the stage card, their pins and mapped code, for the audit |
-| `init <dir>` | Sets up a project; never overwrites its files |
+| `init <dir>` | Sets up a project; never overwrites its files. `--docs <folder>` puts the documents there instead of `docs/`; `-d` takes the defaults without asking |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
 
 `check`, `pin` and `garden` take `--root <dir>`; `check` and `garden` also take `--json`. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too.

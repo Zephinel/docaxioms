@@ -10,6 +10,7 @@ import { commitOf, git } from "./git.mjs";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIR = "docaxioms";
+const DOCS = "docs";
 const AXIOMS = "AXIOMS.lock.md";
 const hash = (file) => createHash("sha256").update(readFileSync(file, "utf8")).digest("hex");
 const stop = (why) => { throw new Error(why); };
@@ -78,24 +79,45 @@ function putCore(project, profile, commit) {
   writeFileSync(join(project, "docaxioms.json"), `${JSON.stringify(profile, null, 2)}\n`);
 }
 
-export function init(project, commit) {
+/** The documents folder a project chooses at init: a folder inside the project, apart from the core's. */
+export function docsFolder(value = DOCS) {
+  const dir = String(value).replace(/\/+$/, "");
+  const inside = dir !== "" && !isAbsolute(dir) && !/^[A-Za-z]:/.test(dir) && !dir.includes("\\")
+    && dir.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+  if (!inside) stop(`the documents folder "${value}" is not a folder inside the project, such as docs or doc/dev`);
+  if (dir === DIR || dir.startsWith(`${DIR}/`)) stop(`the documents folder cannot be in ${DIR}/, which holds the pinned specification`);
+  return dir;
+}
+
+export function init(project, commit, { docs = DOCS } = {}) {
+  const folder = docsFolder(docs);
   if (existsSync(join(project, "docaxioms.json"))) stop("the project already has a docaxioms.json: run docaxioms update instead");
   if (existsSync(join(project, DIR))) stop(`the project already has a ${DIR}/ folder of its own; move it first`);
+  // The templates keep their documents in docs/; a project that chose another folder gets them there, and the
+  // files and settings that name them point there too.
+  const moved = (text) => (folder === DOCS ? text : text.replaceAll(`${DOCS}/`, `${folder}/`));
   const made = [];
-  const copy = (from, to) => {
+  const copy = (from, to, top) => {
     for (const entry of readdirSync(from, { withFileTypes: true })) {
-      const target = join(to, entry.name);
       if (entry.isDirectory()) {
-        copy(join(from, entry.name), target);
-      } else if (entry.name !== "docaxioms.json" && !existsSync(target)) {
-        mkdirSync(to, { recursive: true });
-        copyFileSync(join(from, entry.name), target);
-        made.push(relative(project, target).split(sep).join("/"));
+        copy(join(from, entry.name), top && entry.name === DOCS ? join(project, folder) : join(to, entry.name), false);
+        continue;
       }
+      const target = join(to, entry.name);
+      if (entry.name === "docaxioms.json" || existsSync(target)) continue;
+      mkdirSync(to, { recursive: true });
+      if (top) writeFileSync(target, moved(readFileSync(join(from, entry.name), "utf8")));
+      else copyFileSync(join(from, entry.name), target);
+      made.push(relative(project, target).split(sep).join("/"));
     }
   };
-  copy(join(HERE, "templates"), project);
-  putCore(project, JSON.parse(readFileSync(join(HERE, "templates", "docaxioms.json"), "utf8")), commit);
+  copy(join(HERE, "templates"), project, true);
+  const profile = JSON.parse(readFileSync(join(HERE, "templates", "docaxioms.json"), "utf8"), (key, value) => {
+    if (typeof value !== "string") return value;
+    if (key === "reachable") return value.replace(`^${DOCS}/`, `^${folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`);
+    return value.startsWith(`${DOCS}/`) ? `${folder}/${value.slice(DOCS.length + 1)}` : value;
+  });
+  putCore(project, profile, commit);
   return made;
 }
 

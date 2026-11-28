@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -224,4 +224,49 @@ inProject("init names the files it made in full, even when the project path ends
   const made = init(`${root}/`);
   assert.ok(made.includes("AGENTS.md"), made.join(", "));
   assert.ok(made.includes("docs/README.md"), made.join(", "));
+});
+
+inProject("init keeps the documents in the folder it is given, and the new project passes its own check", async ({ root, at, read, profile }) => {
+  for (const docs of ["documentation", "doc/dev/"]) {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(root);
+    const folder = docs.replace(/\/$/, "");
+    const made = init(root, "c1", { docs });
+    assert.ok(made.includes(`${folder}/README.md`) && made.includes(`${folder}/history/README.md`), made.join(", "));
+    assert.equal(existsSync(at("docs")), false);
+    const { entries, reachable, pathPrefixes, decisions, log, research, history } = profile();
+    assert.deepEqual([entries, reachable, pathPrefixes, decisions.file, log, research, history.dir], [
+      ["AGENTS.md", "README.md", `${folder}/README.md`], `^${folder}/`, [`${folder}/`], `${folder}/decisions.md`,
+      `${folder}/log.md`, { dir: `${folder}/research`, items: `${folder}/plan.md` }, `${folder}/history`,
+    ]);
+    assert.match(read("AGENTS.md"), new RegExp(`\\]\\(${folder}/README\\.md\\)`));
+    assert.match(read("CURRENT.md"), new RegExp(`\\]\\(${folder}/log\\.md\\)`));
+    assert.deepEqual(await failing(root, profile()), []);
+  }
+});
+
+inProject("init refuses a documents folder outside the project or in the core's folder, and writes nothing", async ({ root }) => {
+  for (const docs of ["", ".", "../out", "/abs", "a/../b", "docaxioms", "docaxioms/docs", "a\\b"]) {
+    assert.throws(() => init(root, "c1", { docs }), /documents folder/, docs);
+    assert.deepEqual(readdirSync(root), [], docs);
+  }
+});
+
+test("the CLI asks for nothing with -d, takes --docs, and says what it chose when there is no terminal to ask", () => {
+  const base = mkdtempSync(join(tmpdir(), "docaxioms-cli-init-"));
+  try {
+    // A copy of the package outside git, so that the CLI pins a version and no commit.
+    const pkg = join(base, "pkg");
+    for (const part of ["bin", "src", "core", "templates", "package.json"]) cpSync(new URL(`../${part}`, import.meta.url), join(pkg, part), { recursive: true });
+    symlinkSync(fileURLToPath(new URL("../node_modules", import.meta.url)), join(pkg, "node_modules"));
+    const run = (...args) => execFileSync(process.execPath, [join(pkg, "bin/docaxioms.mjs"), ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    for (const name of ["one", "two", "three"]) mkdirSync(join(base, name));
+    const quiet = run("init", join(base, "one"), "-d");
+    assert.ok(existsSync(join(base, "one/docs/README.md")));
+    assert.doesNotMatch(quiet, /documents folder/);
+    run("init", join(base, "two"), "--docs", "notes");
+    assert.ok(existsSync(join(base, "two/notes/plan.md")));
+    assert.match(run("init", join(base, "three")), /documents folder: docs\//);
+    assert.throws(() => run("update", join(base, "one"), "--docs", "x"), /only for init/);
+  } finally { rmSync(base, { recursive: true, force: true }); }
 });
