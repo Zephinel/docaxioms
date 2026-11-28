@@ -230,6 +230,8 @@ FAULTS.push(
   ["open research", (p) => { plan("[n]: ideas/wind.md")(p); p.add("docs/todo.md", "\n## Done\n\nSee [notes][n].\n"); }, DONE],
   ["open research", ({ put, add }) => { put("docs/ideas/sub/README.md", "# Sub\n\nStatus: open (sub)\n"); add("docs/index.md", "\n[s](ideas/sub/README.md)\n"); }],
 );
+// A decision withdrawn with no replacement says when and why in its status.
+FAULTS.push(["a decision links", ({ add }) => add("docs/adr.md", "| ADR-3 | x | y | withdrawn () | - |\n")]);
 const rows = (profile) => (profile === "rows" ? { ...PROFILE, sections: [{ ...PROFILE.sections[0], cite: "\\bdesign (\\d+(?:\\.\\d+)*(?:-\\d+)?)\\b", rowTables: { 1.2: "### 1.2", 2: "## 2" } }] } : profile);
 // A case that changes only the profile is labelled by the settings it changes; one that changes files, by its code.
 const label = (change, profile) => (change.toString() === "() => {}" && profile && profile !== "rows"
@@ -305,6 +307,9 @@ ALLOWED.push(
   ["research linked with an encoded name", (p) => { p.put("docs/ideas/big wind.md", "# Big\n\nStatus: open (big)\n"); p.add("docs/todo.md", "\n[big](ideas/big%20wind.md)\n"); p.add("docs/index.md", "\n[b](ideas/big%20wind.md)\n"); }],
   ["research linked by reference, defined after the open items", (p) => { p.swap("docs/todo.md", "[notes](ideas/wind.md)", "[notes][n]"); p.add("docs/todo.md", "\n## Done\n\n[n]: ideas/wind.md\n"); }, { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done" } }],
   ["an index of the research folder needs no status", ({ put, add }) => { put("docs/ideas/README.md", "# Ideas\n"); add("docs/index.md", "\n[i](ideas/README.md)\n"); }],
+);
+ALLOWED.push(
+  ["a decision withdrawn with when and why, its landing passage gone", ({ add }) => add("docs/adr.md", "| ADR-3 | x | y | withdrawn (2026-11-28: the feature was dropped) | - |\n")],
 );
 for (const [name, change, profile] of ALLOWED) test(`allowed: ${name}`, async () => assert.deepEqual(await failing(change, rows(profile)), []));
 

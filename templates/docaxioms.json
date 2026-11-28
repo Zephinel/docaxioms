@@ -3,7 +3,7 @@
   "reachable": "^docs/",
   "codeExtensions": [],
   "pathPrefixes": ["docs/"],
-  "decisions": { "file": "docs/decisions.md", "id": "D" },
+  "decisions": { "file": "docs/decisions.md", "id": "D-" },
   "log": "docs/log.md",
   "research": { "dir": "docs/research", "items": "docs/plan.md" },
   "history": { "dir": "docs/history", "banner": "Out of date", "erratum": "## Erratum ", "base": "origin/main" },

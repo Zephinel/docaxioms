@@ -35,7 +35,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `init <dir>` | Sets up a project; never overwrites its files. `--docs <folder>` puts the documents there instead of `docs/`; `-d` takes the defaults without asking |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
 
-`check`, `pin` and `garden` take `--root <dir>`; `check` and `garden` also take `--json`. In `check --json`, each result lists its `findings`, each with a `code` that names its kind, a `message`, and a `file` and `line` where it is in one place (a project check's findings have the code `project` and no place); `checked` counts the objects a check looked at, so that 0 shows it looked at nothing. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too. The core is compared byte for byte; if a checkout wrote it with CRLF, `update` makes it LF again.
+`check`, `pin` and `garden` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, `check` gives each finding a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too. If a checkout wrote the core with CRLF, `update` makes it LF again.
 
 ### Profile checks
 
@@ -46,6 +46,8 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 - **Project checks:** `projectChecks` names a module whose default export is a list of `{ name, axioms, level?, run(project) }`. `run` returns its findings as a list of text, or as `{ problems, notes }` with lists of text; anything else, even an empty object, is reported as an error.
 
 Every key is in [the profile](core/GUIDE.md#the-profile).
+
+`init` sets the decision prefix `D-`. `update` keeps a project's own, such as `D`: rows written with one prefix are not read under another.
 
 ### Run the check
 

@@ -701,8 +701,8 @@ const CHECKS = [
         const id = escape(p.profile.decisions.id);
         const problems = [];
         const report = (code, message) => problems.push(found(code, `${name}: ${message}`, table, line));
-        if (!new RegExp(`^(active|superseded by ${id}\\d+|partly superseded \\(.+ by ${id}\\d+\\)|withdrawn)$`).test(status)) {
-          report("decision-status", `status "${status}" must be one of: active, superseded by <id>, partly superseded (<what> by <id>), withdrawn`);
+        if (!new RegExp(`^(active|superseded by ${id}\\d+|partly superseded \\(.+ by ${id}\\d+\\)|withdrawn( \\(\\S.*\\))?)$`).test(status)) {
+          report("decision-status", `status "${status}" must be one of: active, superseded by <id>, partly superseded (<what> by <id>), withdrawn, withdrawn (<when, why>)`);
         }
         if (!/^(active|partly superseded)/.test(status)) return problems;
         const targets = landingTargets ?? [];
