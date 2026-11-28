@@ -62,9 +62,13 @@ function splitSourceLines(content) {
   return { normalized, lines: lines.slice(0, lineCount), lineCount };
 }
 
+/** The first lines of what a pin covers: its range, or for a whole-file pin, the file from its first line. */
 function previewSlice(content, startLine, endLine) {
-  if (startLine === undefined) return null;
   const { lines, lineCount } = splitSourceLines(content);
+  if (startLine === undefined) {
+    if (!lineCount) return { lines: [], truncated: 0 };
+    return previewSlice(content, 1, lineCount);
+  }
   if (startLine < 1 || endLine < startLine || endLine > lineCount) return null;
   const slice = lines.slice(startLine - 1, endLine);
   const shown = slice.slice(0, MAX_PREVIEW_LINES).map((text, index) => ({

@@ -4,7 +4,7 @@
 // Per M2 (A6, A7), every check has a level:
 //   - "gate": predicate is precise; fails exit code 1 on any problem.
 //   - "aid":  review aid; prints findings and counts without failing exit code (unless --strict-aids).
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
@@ -56,26 +56,43 @@ function makeMatcher(patterns) {
   return picomatch(list, { dot: true });
 }
 
-/** Git helper returning stdout, or undefined on failure. */
-function runGit(root, args) {
-  try {
-    return execFileSync("git", ["-C", root, ...args], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch {
-    return undefined;
+// Messages in English, so that "not a git repository" can be told from a failure; output of any size.
+const gitOptions = () => ({ encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 30 });
+
+/**
+ * Runs git. An exit code not in `expected` throws: a failure is never read as an empty result (A6).
+ * Returns the exit code and what git printed.
+ */
+function git(root, args, expected = [0]) {
+  const run = spawnSync("git", ["-C", root, ...args], gitOptions());
+  if (run.error) throw new Error(`git ${args[0]} could not run: ${run.error.message}`);
+  if (!expected.includes(run.status)) {
+    throw new Error(`git ${args.join(" ")} failed: ${run.stderr.trim().split("\n")[0] || `exit code ${run.status}`}`);
   }
+  return { status: run.status, out: run.stdout };
+}
+
+/** Whether `root` is in a git work tree. No git, or a folder outside any repository, is not; any other failure throws. */
+function inGitRepo(root) {
+  const run = spawnSync("git", ["-C", root, "rev-parse", "--is-inside-work-tree"], gitOptions());
+  if (run.error?.code === "ENOENT") return false;
+  if (run.status === 0) return run.stdout.trim() === "true";
+  if (/not a git repository/i.test(run.stderr)) return false;
+  return git(root, ["rev-parse", "--is-inside-work-tree"]).out.trim() === "true";
 }
 
 /** The commit to compare with: the merge base with `wantedBase`, else HEAD; any fallback is reported (A6). */
 function resolveBase(root, wantedBase) {
   const target = wantedBase ?? "origin/main";
-  const base = runGit(root, ["merge-base", target, "HEAD"])?.trim();
-  if (base) return { base, degraded: null };
-  const head = runGit(root, ["rev-parse", "HEAD"])?.trim();
-  if (!head) return { base: null, degraded: "there is no commit to compare with (this is not a git repository, or it has no commits yet), so nothing was compared" };
-  return { base: head, degraded: `base "${target}" was not found, or it shares no history with HEAD, so HEAD was used instead (committed changes were not compared)` };
+  const none = { base: null, degraded: "there is no commit to compare with (this is not a git repository, or it has no commits yet), so nothing was compared" };
+  if (!inGitRepo(root)) return none;
+  const head = git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], [0, 1]);
+  if (head.status) return none;
+  const fallback = { base: head.out.trim(), degraded: `base "${target}" was not found, or it shares no history with HEAD, so HEAD was used instead (committed changes were not compared)` };
+  if (git(root, ["rev-parse", "--verify", "--quiet", `${target}^{commit}`], [0, 1]).status) return fallback;
+  // Exit code 1: the two share no history. Anything else is a failure.
+  const merged = git(root, ["merge-base", target, "HEAD"], [0, 1]);
+  return merged.status ? fallback : { base: merged.out.trim(), degraded: null };
 }
 
 /** Changed files relative to base (including untracked files in working tree), reporting any fallback (A6). */
@@ -83,11 +100,15 @@ function changedFiles(root, baseRef) {
   const { base, degraded } = resolveBase(root, baseRef);
   if (!base) return { files: null, degraded };
   const files = new Set();
-  const diff = runGit(root, ["diff", "--name-only", "-z", base]);
-  if (diff) for (const file of diff.split("\0")) if (file) files.add(file);
-  const untracked = runGit(root, ["ls-files", "-z", "--others", "--exclude-standard"]);
-  if (untracked) for (const file of untracked.split("\0")) if (file) files.add(file);
+  for (const file of git(root, ["diff", "--name-only", "-z", base]).out.split("\0")) if (file) files.add(file);
+  for (const file of git(root, ["ls-files", "-z", "--others", "--exclude-standard"]).out.split("\0")) if (file) files.add(file);
   return { files, degraded };
+}
+
+/** Lines of a text, not counting trailing blank lines; an empty text has none. */
+export function lineCount(text) {
+  const trimmed = text.trimEnd();
+  return trimmed ? trimmed.split("\n").length : 0;
 }
 
 export function project(root, given) {
@@ -141,7 +162,7 @@ export function project(root, given) {
     return out;
   };
   // What git ignores is not part of the project; without git, the profile's `ignore` is what there is.
-  const listed = runGit(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+  const listed = inGitRepo(root) ? git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).out : undefined;
   const all = listed !== undefined
     ? listed
       .split("\0")
@@ -334,7 +355,7 @@ const CHECKS = [
         ? [`docaxioms.json pins docaxioms version ${version}, but the docaxioms running is version ${PACKAGE_VERSION}: run docaxioms update, or run version ${version}`]
         : [];
       const runningCommit = commit && FULL_SHA.test(commit) && existsSync(join(PACKAGE_ROOT, ".git"))
-        ? runGit(PACKAGE_ROOT, ["rev-parse", "HEAD"])?.trim()
+        ? git(PACKAGE_ROOT, ["rev-parse", "HEAD"]).out.trim()
         : undefined;
       const commitProblem = runningCommit && runningCommit.toLowerCase() !== commit.toLowerCase()
         ? [`docaxioms.json pins docaxioms commit ${commit.slice(0, 8)}, but the docaxioms checkout running is at ${runningCommit.slice(0, 8)}: run docaxioms update, or check out ${commit.slice(0, 8)}`]
@@ -396,31 +417,37 @@ const CHECKS = [
     name: "cited sections exist",
     axioms: "A4",
     level: "gate",
-    run: (p) => (p.profile.sections ?? []).flatMap(({ cite, files, document, rowTables = {} }) => {
-      const fault = fileFault(p, document, "sections[].document");
-      if (fault) return [fault];
-      const heads = new Set(
-        p.sections(document)
-          .filter((one) => one.level >= 2)
-          .map((one) => /^#{2,6} (\d+(?:\.\d+)*)[. ]/.exec(one.line)?.[1])
-          .filter(Boolean),
-      );
-      const rows = Object.fromEntries(
-        Object.entries(rowTables).map(([head, heading]) => [
-          head,
-          new Set(
-            [...(p.sections(document).find((one) => one.line.startsWith(heading))?.text ?? "").matchAll(/^\| (\d+) \|/gm)]
-              .map((match) => match[1]),
-          ),
-        ]),
-      );
-      return p.code.filter((file) => new RegExp(files).test(file)).flatMap((file) => [...p.read(file).matchAll(new RegExp(cite, "g"))].flatMap(([whole, section]) => {
-        const [head, row] = section.split("-");
-        return row && rows[head]
-          ? (rows[head].has(row) ? [] : [`${file}: cites "${whole}", but that table row is not in ${document}`])
-          : heads.has(head) ? [] : [`${file}: cites "${whole}", but that section is not in ${document}`];
-      }));
-    }),
+    run: (p) => {
+      const notes = [];
+      const problems = (p.profile.sections ?? []).flatMap(({ cite, files, document, rowTables = {} }) => {
+        const fault = fileFault(p, document, "sections[].document");
+        if (fault) return [fault];
+        const searched = p.code.filter((file) => new RegExp(files).test(file));
+        if (!searched.length) notes.push(`section files ${JSON.stringify(files)} match no code file, so nothing was searched for citations`);
+        const heads = new Set(
+          p.sections(document)
+            .filter((one) => one.level >= 2)
+            .map((one) => /^#{2,6} (\d+(?:\.\d+)*)[. ]/.exec(one.line)?.[1])
+            .filter(Boolean),
+        );
+        const rows = Object.fromEntries(
+          Object.entries(rowTables).map(([head, heading]) => [
+            head,
+            new Set(
+              [...(p.sections(document).find((one) => one.line.startsWith(heading))?.text ?? "").matchAll(/^\| (\d+) \|/gm)]
+                .map((match) => match[1]),
+            ),
+          ]),
+        );
+        return searched.flatMap((file) => [...p.read(file).matchAll(new RegExp(cite, "g"))].flatMap(([whole, section]) => {
+          const [head, row] = section.split("-");
+          return row && rows[head]
+            ? (rows[head].has(row) ? [] : [`${file}: cites "${whole}", but that table row is not in ${document}`])
+            : heads.has(head) ? [] : [`${file}: cites "${whole}", but that section is not in ${document}`];
+        }));
+      });
+      return { problems, notes };
+    },
   },
 
   // A document named in code: only in a folder of documents that is there, so that a made-up path in a fixture is none.
@@ -613,7 +640,7 @@ const CHECKS = [
       const fault = fileFault(p, card.file, "card.file");
       if (fault) return [fault];
       const text = p.read(card.file);
-      const lines = text.trimEnd().split("\n").length;
+      const lines = lineCount(text);
       return [
         ...(card.maxLines && lines > card.maxLines ? [`${card.file}: ${lines} lines, more than the ${card.maxLines} allowed`] : []),
         ...(card.maxChars && text.length > card.maxChars ? [`${card.file}: ${text.length} characters, more than the ${card.maxChars} allowed`] : []),
@@ -625,20 +652,26 @@ const CHECKS = [
     name: "documents with a size budget stay within it",
     axioms: "A3, M4",
     level: "gate",
-    run: (p) => (p.profile.budgets ?? []).flatMap((rule) => {
-      const isMatch = makeMatcher(rule.files);
-      const isExempt = makeMatcher(rule.exempt);
-      return p.currentDocs
-        .filter((file) => isMatch(file) && !isExempt(file))
-        .flatMap((file) => {
-          const text = p.read(file);
-          const lines = text.trimEnd().split("\n").length;
-          return [
-            ...(rule.maxLines && lines > rule.maxLines ? [`${file}: ${lines} lines, more than the ${rule.maxLines} allowed`] : []),
-            ...(rule.maxChars && text.length > rule.maxChars ? [`${file}: ${text.length} characters, more than the ${rule.maxChars} allowed`] : []),
-          ];
-        });
-    }),
+    run: (p) => {
+      const notes = [];
+      const problems = (p.profile.budgets ?? []).flatMap((rule) => {
+        const isMatch = makeMatcher(rule.files);
+        const isExempt = makeMatcher(rule.exempt);
+        const matched = p.currentDocs.filter(isMatch);
+        if (!matched.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document, so nothing was measured`);
+        return matched
+          .filter((file) => !isExempt(file))
+          .flatMap((file) => {
+            const text = p.read(file);
+            const lines = lineCount(text);
+            return [
+              ...(rule.maxLines && lines > rule.maxLines ? [`${file}: ${lines} lines, more than the ${rule.maxLines} allowed`] : []),
+              ...(rule.maxChars && text.length > rule.maxChars ? [`${file}: ${text.length} characters, more than the ${rule.maxChars} allowed`] : []),
+            ];
+          });
+      });
+      return { problems, notes };
+    },
   },
 
   {
@@ -653,8 +686,7 @@ const CHECKS = [
       if (!base) return { problems: [], notes };
       // Only a link's target may change: titles, code and prose are compared as they are.
       const bare = (text) => withoutLinkTargets(text).replace(/\n+$/, "");
-      const diff = runGit(p.root, ["diff", "--name-status", "--no-renames", "--diff-filter=MD", "-z", base, "--", history.dir]);
-      if (!diff) return { problems: [], notes };
+      const diff = git(p.root, ["diff", "--name-status", "--no-renames", "--diff-filter=MD", "-z", base, "--", history.dir]).out;
       const problems = diff
         .split("\0")
         .filter(Boolean)
@@ -662,7 +694,7 @@ const CHECKS = [
         .flatMap(([kind, file]) => {
           if (file.endsWith("/README.md")) return [];
           if (kind === "D") return [`${file}: a history file was deleted; history files are kept as records`];
-          const before = bare(runGit(p.root, ["show", `${base}:${file}`]) ?? "");
+          const before = bare(git(p.root, ["show", `${base}:${file}`]).out);
           const now = bare(p.read(file));
           // As it was, then nothing, or a dated erratum: the whole text, so that no line elsewhere can pass as part of it.
           const grown = now.startsWith(before) ? now.slice(before.length) : undefined;
@@ -697,6 +729,7 @@ const CHECKS = [
       const problems = [];
       const notes = [];
       for (const mapping of mappings) {
+        if (!p.all.some(makeMatcher(mapping.code))) notes.push(`codeToDocs code ${JSON.stringify(mapping.code)} matches no file, so no change can be noticed`);
         const { files: changed, degraded } = getChanged(mapping.base);
         if (degraded && !notedDegraded.has(degraded)) {
           notedDegraded.add(degraded);
@@ -754,9 +787,15 @@ const CHECKS = [
   },
 ];
 
+const isFindings = (value) => Array.isArray(value) && Array.from(value).every((one) => typeof one === "string");
+
+/** A check's result as { problems, notes }. Anything else, even an empty object, is an error, not "no findings" (A6). */
 function normalizeOutcome(outcome) {
-  if (Array.isArray(outcome)) return { problems: outcome, notes: [] };
-  return { problems: outcome?.problems ?? [], notes: outcome?.notes ?? [] };
+  if (isFindings(outcome)) return { problems: [...outcome], notes: [] };
+  if (outcome !== null && typeof outcome === "object" && isFindings(outcome.problems) && (outcome.notes === undefined || isFindings(outcome.notes))) {
+    return { problems: [...outcome.problems], notes: [...(outcome.notes ?? [])] };
+  }
+  throw new Error("it returned neither a list of findings (text) nor { problems, notes } with lists of findings");
 }
 
 /** Any thrown value as text, even null or an object without a prototype; this function itself never throws. */

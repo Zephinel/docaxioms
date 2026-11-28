@@ -94,7 +94,7 @@ export function init(project, commit) {
       } else if (entry.name !== "docaxioms.json" && !existsSync(target)) {
         mkdirSync(to, { recursive: true });
         copyFileSync(join(from, entry.name), target);
-        made.push(target.slice(project.length + 1));
+        made.push(relative(project, target).split(sep).join("/"));
       }
     }
   };

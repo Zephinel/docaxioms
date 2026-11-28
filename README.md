@@ -43,7 +43,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 - **Code-to-docs mapping (`aid`):** `codeToDocs` globs flag documents left untouched when mapped source files change in git.
 - **Budgets (`gate`):** `budgets` (and `card`) cap entry documents such as `AGENTS.md` and the stage card `CURRENT.md`.
 - **Commands (`gate`):** `commands` checks backticked commands in current descriptions against a JSON file's keys (such as `package.json` scripts), a `Makefile`, or a list.
-- **Project checks:** `projectChecks` names a module whose default export is a list of `{ name, axioms, level?, run(project) }`.
+- **Project checks:** `projectChecks` names a module whose default export is a list of `{ name, axioms, level?, run(project) }`. `run` returns its findings as a list of text, or as `{ problems, notes }` with lists of text; anything else, even an empty object, is reported as an error.
 
 Every key is in [the profile](core/GUIDE.md#the-profile).
 
