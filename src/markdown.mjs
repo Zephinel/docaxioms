@@ -48,19 +48,19 @@ export function parseMarkdown(text) {
     current.text = lines.slice(current.start, current.end).join("\n");
   }
 
-  // Extract link and image targets from any AST subtree (inline + resolved references; footnotes excluded).
-  const linksIn = (subtree) => {
-    const urls = [];
+  // Extract link and image targets from any AST subtree (inline + resolved references; footnotes excluded),
+  // each with the line where it is written.
+  const linkSitesIn = (subtree) => {
+    const sites = [];
     visit(subtree, (node) => {
-      if ((node.type === "link" || node.type === "image") && node.url) {
-        urls.push(node.url);
-      } else if (node.type === "linkReference" || node.type === "imageReference") {
-        const url = definitions.get(node.identifier.toLowerCase());
-        if (url) urls.push(url);
-      }
+      const url = node.type === "link" || node.type === "image" ? node.url
+        : node.type === "linkReference" || node.type === "imageReference" ? definitions.get(node.identifier.toLowerCase())
+        : undefined;
+      if (url) sites.push({ url, line: node.position?.start.line });
     });
-    return urls;
+    return sites;
   };
+  const linksIn = (subtree) => linkSitesIn(subtree).map((site) => site.url);
 
   // Explicit <a id="..."> / <a name="..."> anchors mapped to their nearest enclosing block
   // (paragraph, listItem, tableRow, or blockquote).
@@ -162,6 +162,7 @@ export function parseMarkdown(text) {
     definitions,
     sections,
     links: () => linksIn(tree),
+    linkSites: () => linkSitesIn(tree),
     linksIn,
     passage,
     inlineCodes,
