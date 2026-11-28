@@ -8,4 +8,5 @@ Read [`core/AXIOMS.lock.md`](core/AXIOMS.lock.md), [`core/GUIDE.md`](core/GUIDE.
 - Of this repository's own check, only its links, paths, commands and axiom pin block a merge, held by a test; findings of the rest are a report, though an error running it still fails (AD-7).
 - The core is compared byte for byte and kept LF; elsewhere CRLF reads as LF (AD-9).
 - Plan items link to their research; a future one-file-per-task layout links the other way (AD-10).
+- An `<a id>` on its own names the next block; within a document a name names one place (AD-11).
 - Decision rows here summarise instead of quoting the owner's words, except for a change to the axioms; that overrides GUIDE's "in the owner's words" in this repository only (AD-6).

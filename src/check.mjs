@@ -11,7 +11,7 @@ import { toString } from "mdast-util-to-string";
 import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
-import { extractLinkTargets, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
+import { clash, extractLinkTargets, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { pinFindings } from "./pins.mjs";
 import { profileProblems, usableProfile } from "./profile.mjs";
 
@@ -403,6 +403,42 @@ const CHECKS = [
         return p.isFile(doc) && p.passage(doc, anchor) !== undefined ? [] : [found("link-anchor-missing", `${file}: ${target} names a heading that does not exist`, file, line)];
       });
       return { findings, checked: all.length };
+    },
+  },
+
+  // A check of its own, so that it is not part of what "links and anchors resolve" holds.
+  {
+    name: "anchors are unique in a document",
+    axioms: "A2, A4",
+    level: "gate",
+    run: (p) => {
+      let checked = 0;
+      const findings = p.currentDocs.flatMap((file) => {
+        const groups = new Map();
+        for (const anchor of p.markdown(file).anchors) {
+          const key = anchor.name.toLowerCase();
+          groups.set(key, [...(groups.get(key) ?? []), anchor]);
+        }
+        checked += groups.size;
+        return [...groups.values()].flatMap((declarations) => {
+          const twice = clash(declarations);
+          if (!twice) return [];
+          const { first, second } = twice;
+          const other = first.heading ? `is also the anchor of the heading on line ${first.line}` : `is declared on line ${first.line} too`;
+          return [found("anchor-duplicate", `${file}:${second.line}: anchor "${second.name}" ${other}; a name names one place`, file, second.line)];
+        });
+      });
+      // Documents not read above, such as history: only where a current document leads to an anchor of theirs.
+      const current = new Set(p.currentDocs);
+      for (const file of p.currentDocs) {
+        for (const { target, path, anchor, outside, line } of p.links(file)) {
+          if (outside || !anchor) continue;
+          const doc = p.isFolder(path) ? readmeOf(path) : path;
+          if (current.has(doc) || !doc.endsWith(".md") || !p.isFile(doc) || !p.markdown(doc).ambiguous(anchor)) continue;
+          findings.push(found("link-anchor-ambiguous", `${file}: ${target} names more than one place`, file, line));
+        }
+      }
+      return { findings, checked };
     },
   },
 

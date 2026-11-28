@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/docaxioms)](https://www.npmjs.com/package/docaxioms) [![check](https://github.com/Zephinel/docaxioms/actions/workflows/check.yml/badge.svg)](https://github.com/Zephinel/docaxioms/actions/workflows/check.yml) [![licence](https://img.shields.io/npm/l/docaxioms)](LICENSE) [![node](https://img.shields.io/node/v/docaxioms)](package.json)
 
-**Checks a project's documentation against its code: it fails on broken links and anchors, stale code pins, decisions without a landing, and documents over budget.**
+**Checks a project's documentation against its code: it fails on broken links, broken or doubled anchors, stale code pins, decisions without a landing, and documents over budget.**
 
 > **Status**: pre-release (`0.x`); commands and profile keys may still change. This README describes `main`, which can be ahead of the npm package; installing from GitHub gets `main`.
 

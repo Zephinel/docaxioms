@@ -1,0 +1,86 @@
+// What an anchor names: the passage of a heading or of an `<a id>`, and that a name names one place.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { check } from "../src/check.mjs";
+import { parseMarkdown } from "../src/markdown.mjs";
+
+const passage = (lines, anchor = "x") => parseMarkdown(lines.join("\n")).passage(anchor);
+
+const PASSAGES = [
+  ["a paragraph after a blank line", ['<a id="x"></a>', "", "One.", "", "Two."], "One."],
+  ["a whole list", ['<a id="x"></a>', "", "- a", "- b", "", "Two."], "- a\n- b"],
+  ["a table", ['<a id="x"></a>', "", "| a |", "|---|", "| 1 |", "", "Two."], "| a |\n|---|\n| 1 |"],
+  ["a code block", ['<a id="x"></a>', "", "```", "code", "```", "", "Two."], "```\ncode\n```"],
+  ["a list with no blank line before it", ['<a id="x"></a>', "- a", "- b"], "- a\n- b"],
+  ["the section of the heading that follows", ['<a id="x"></a>', "", "## H", "", "One.", "", "### Sub", "", "Two.", "", "## Next"], "## H\n\nOne.\n\n### Sub\n\nTwo.\n"],
+  ["past comments and other anchors on their own lines", ['<a id="x"></a>', "", "<!-- pin: a.py@000000000000 -->", "", '<a name="y"></a>', "", "One."], "One."],
+  ["the block after a tag with no closing tag", ['<a id="x">', "", "One."], "One."],
+  ["nothing at the end of the file", ["One.", "", '<a id="x"></a>'], ""],
+  ["nothing past the end of its list item", ['- <a id="x"></a>', "- Two."], ""],
+  ["the next block of its list item", ['- <a id="x"></a>', "", "  One.", "", "- Two."], "One."],
+  ["the paragraph it is written in, when that has text", ['Text <a id="x"></a> here.', "", "Two."], 'Text <a id="x"></a> here.'],
+  ["the paragraph it is written on, with no blank line", ['<a id="x"></a>', "One.", "", "Two."], '<a id="x"></a>\nOne.'],
+  ["the section of the heading it is written in", ['## <a id="x"></a>1. Cache', "", "One.", "", "## Next"], '## <a id="x"></a>1. Cache\n\nOne.\n'],
+  ["the first of id and name in one tag", ['<a id="x" name="other"></a>', "", "One."], "One."],
+];
+for (const [name, lines, expected] of PASSAGES) test(`an anchor names ${name}`, () => assert.equal(passage(lines), expected));
+
+test("an anchor in a comment or in code is none; other tags' ids are none", () => {
+  for (const lines of [['<!-- <a id="x"></a> -->'], ["```", '<a id="x"></a>', "```"], ['`<a id="x"></a>`'], ['<span id="x">a</span>'], ['<a data-id="x"></a>'], ['<abbr name="x">a</abbr>']]) {
+    assert.equal(passage(lines), undefined, lines.join("|"));
+  }
+});
+
+test("a heading's anchor leaves out HTML in the heading", () => {
+  assert.equal(passage(['## <a id="c"></a>1. Cache <!-- note -->', "", "One."], "1-cache")?.includes("One."), true);
+});
+
+test("an explicit id with capitals is reached by a link in small letters", () => {
+  assert.equal(passage(['<a id="CamelCase"></a>', "", "One."], "camelcase"), "One.");
+});
+
+const CHECK = "anchors are unique in a document";
+
+async function anchorFindings(files) {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-anchors-"));
+  try {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), text);
+    }
+    const results = await check(root, { entries: ["README.md"], history: { dir: "old", banner: "OUT", erratum: "## Erratum " } });
+    const one = results.find((result) => result.name.startsWith(CHECK));
+    assert.ok(one, `no check named "${CHECK}"`);
+    return one.findings.map(({ code, file, line }) => `${code} ${file} ${line}`);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+const one = (body) => anchorFindings({ "README.md": `# p\n\n${body}\n` });
+
+test("a name declared twice, or taken from a heading, is reported", async () => {
+  assert.deepEqual(await one('<a id="d"></a>a\n\n<a id="d"></a>b'), ["anchor-duplicate README.md 5"]);
+  assert.deepEqual(await one('<a id="d"></a>a\n\n<a name="D"></a>b'), ["anchor-duplicate README.md 5"]);
+  assert.deepEqual(await one('<a id="foo"></a>a\n\n## Foo'), ["anchor-duplicate README.md 3"]);
+  assert.deepEqual(await one('<a id="limits-1"></a>a\n\n## Limits\n\n## Limits'), ["anchor-duplicate README.md 3"]);
+});
+
+test("what names one place is not reported", async () => {
+  for (const body of [
+    '<a id="ok" name="ok"></a>a',
+    '<!-- <a id="ok"></a> -->\n\n<a id="ok"></a>a',
+    '```\n<a id="ok"></a>\n```\n\n<a id="ok"></a>a',
+    '<svg><linearGradient id="ok"/></svg>\n\n<a id="ok"></a>a',
+    '<a id="cache"></a>\n\n## Cache',
+    '## <a id="cache"></a>Cache',
+    "## Limits\n\n## Limits",
+  ]) assert.deepEqual(await one(body), [], body);
+});
+
+test("documents may share a name, and history is looked at only where a link leads to it", async () => {
+  const twice = '<a id="d"></a>a\n\n<a id="d"></a>b\n';
+  const files = { "README.md": '# p\n\n<a id="d"></a>a\n\n[o](other.md#d)\n', "other.md": '<a id="d"></a>a\n', "old/o.md": `# O\n\nOUT\n\n${twice}` };
+  assert.deepEqual(await anchorFindings(files), []);
+  assert.deepEqual(await anchorFindings({ ...files, "README.md": "# p\n\n[o](old/o.md#d)\n" }), ["link-anchor-ambiguous README.md 3"]);
+});
