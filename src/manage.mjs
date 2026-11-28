@@ -2,11 +2,11 @@
 // A project holds a copy of core/ (pure-text axioms, guide, gardening protocol, licence),
 // pinned in its docaxioms.json by package version (and commit when from git) plus each file's SHA-256 (A4).
 // Nothing of a project's own is ever overwritten.
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { commitOf, git } from "./git.mjs";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIR = "docaxioms";
@@ -23,12 +23,8 @@ export function packageVersion(from = HERE) {
 /** Clean git checkout commit SHA, or undefined when installed as an npm package (no .git). */
 export function source(from = HERE) {
   if (!existsSync(join(from, ".git"))) return undefined;
-  const git = (...args) => execFileSync("git", ["-C", from, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
-  if (git("status", "--porcelain")) stop("this checkout of docaxioms has uncommitted changes: a project pins a commit");
-  return git("rev-parse", "HEAD");
+  if (git(from, ["status", "--porcelain"]).out.trim()) stop("this checkout of docaxioms has uncommitted changes: a project pins a commit");
+  return commitOf(from, "HEAD") ?? stop("this checkout of docaxioms has no commit yet: a project pins a commit");
 }
 
 /**
@@ -94,7 +90,7 @@ export function init(project, commit) {
       } else if (entry.name !== "docaxioms.json" && !existsSync(target)) {
         mkdirSync(to, { recursive: true });
         copyFileSync(join(from, entry.name), target);
-        made.push(target.slice(project.length + 1));
+        made.push(relative(project, target).split(sep).join("/"));
       }
     }
   };
