@@ -49,14 +49,14 @@ export function parseMarkdown(text) {
   }
 
   // Extract link and image targets from any AST subtree (inline + resolved references; footnotes excluded),
-  // each with the line where it is written.
+  // each with the line where it is written and whether it is an image.
   const linkSitesIn = (subtree) => {
     const sites = [];
     visit(subtree, (node) => {
       const url = node.type === "link" || node.type === "image" ? node.url
         : node.type === "linkReference" || node.type === "imageReference" ? definitions.get(node.identifier.toLowerCase())
         : undefined;
-      if (url) sites.push({ url, line: node.position?.start.line });
+      if (url) sites.push({ url, line: node.position?.start.line, image: node.type.startsWith("image") });
     });
     return sites;
   };

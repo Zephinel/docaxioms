@@ -1,3 +1,3 @@
 # Plan
 
-What is to be done. Research for an item links back from here.
+What is to be done. Each item links to its research.

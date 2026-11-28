@@ -31,8 +31,8 @@ Documents are named here by their role. The profile says which file plays each r
 | How something behaves | The one description of it | Change it in the same task as the behaviour. Say what is true now. If the passage must mention past behaviour, mark that part as a record; better, leave past changes to the decisions or history. | A2, A3, M1 |
 | A limit became known | The document of limits, or the design | The limit, written there and not in the plan: the plan holds only what is still to be done. | M1 |
 | A step is finished | The log | One short entry under the date: what was run, and what was not. | A1 |
-| Something is to be done | The plan | One item. Research for it links back to this item. | M1 |
-| Research starts for an open item | The research folder | A note with `Status: open (<item>)` under its title. | M4 |
+| Something is to be done | The plan | One item, which links to its research. | M1 |
+| Research starts for an open item | 1. The research folder<br>2. The plan | A note with `Status: open (<item>)` under its title, and in its open item a link to that note itself. A link to the folder does not count. | M4 |
 | An item is done or dropped | 1. The plan<br>2. Its research | Delete the item. Move what is still true to the document that owns it. Move the research to history. | M3, A5 |
 | What is active or next | The stage card | Rewrite it, short. Leave out commit ids, counts and ranges: another document owns them. | A3, A4 |
 

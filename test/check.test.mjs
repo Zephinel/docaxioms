@@ -216,6 +216,20 @@ FAULTS.push(
   ["commands named", () => {}, { ...PROFILE, commands: [{ prefix: "make ", makefile: "Makfile" }] }],
   ["open research", ({ add }) => add("docs/todo.md", "\n## Done (later)\n\n- rain\n"), { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done" } }],
 );
+// Defect 8: research is linked by a real link from an open item, not by its file name appearing there.
+const plan = (item) => ({ swap }) => swap("docs/todo.md", "[notes](ideas/wind.md)", item);
+const DONE = { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done" } };
+FAULTS.push(
+  ["open research", plan("wind.md")],
+  ["open research", plan("[other](ideas/headwind.md) ideas/headwind.md")],
+  ["open research", plan("<!-- [notes](ideas/wind.md) -->")],
+  ["open research", plan("`[notes](ideas/wind.md)`")],
+  ["open research", plan("[ideas](ideas) [ideas](ideas/)")],
+  ["open research", plan("![notes](ideas/wind.md)")],
+  ["open research", plan("notes\n\n[n]: ideas/wind.md")],
+  ["open research", (p) => { plan("[n]: ideas/wind.md")(p); p.add("docs/todo.md", "\n## Done\n\nSee [notes][n].\n"); }, DONE],
+  ["open research", ({ put, add }) => { put("docs/ideas/sub/README.md", "# Sub\n\nStatus: open (sub)\n"); add("docs/index.md", "\n[s](ideas/sub/README.md)\n"); }],
+);
 const rows = (profile) => (profile === "rows" ? { ...PROFILE, sections: [{ ...PROFILE.sections[0], cite: "\\bdesign (\\d+(?:\\.\\d+)*(?:-\\d+)?)\\b", rowTables: { 1.2: "### 1.2", 2: "## 2" } }] } : profile);
 // A case that changes only the profile is labelled by the settings it changes; one that changes files, by its code.
 const label = (change, profile) => (change.toString() === "() => {}" && profile && profile !== "rows"
@@ -285,6 +299,12 @@ ALLOWED.push(
 ALLOWED.push(
   ["a log matched by a glob that names past paths, commands and changes", ({ put, add }) => { put("docs/journal/a.md", "# A\n\nThe old `weather/old.py` used to run with `make legacy`.\n"); add("docs/index.md", "\n[A](journal/a.md)\n"); }, { ...PROFILE, log: ["docs/log.md", "docs/journal/*.md"] }],
   ["a log whose name has glob characters", ({ put, add }) => { put("docs/log[1].md", "# A\n\n`weather/old.py`\n"); add("docs/index.md", "\n[A](log%5B1%5D.md)\n"); }, { ...PROFILE, log: ["docs/log.md", "docs/log[1].md"] }],
+);
+ALLOWED.push(
+  ["research linked from the repository root, with a query and an anchor", ({ swap }) => swap("docs/todo.md", "(ideas/wind.md)", "(/docs/ideas/wind.md?plain=1#wind)")],
+  ["research linked with an encoded name", (p) => { p.put("docs/ideas/big wind.md", "# Big\n\nStatus: open (big)\n"); p.add("docs/todo.md", "\n[big](ideas/big%20wind.md)\n"); p.add("docs/index.md", "\n[b](ideas/big%20wind.md)\n"); }],
+  ["research linked by reference, defined after the open items", (p) => { p.swap("docs/todo.md", "[notes](ideas/wind.md)", "[notes][n]"); p.add("docs/todo.md", "\n## Done\n\n[n]: ideas/wind.md\n"); }, { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done" } }],
+  ["an index of the research folder needs no status", ({ put, add }) => { put("docs/ideas/README.md", "# Ideas\n"); add("docs/index.md", "\n[i](ideas/README.md)\n"); }],
 );
 for (const [name, change, profile] of ALLOWED) test(`allowed: ${name}`, async () => assert.deepEqual(await failing(change, rows(profile)), []));
 
