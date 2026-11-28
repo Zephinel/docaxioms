@@ -31,7 +31,8 @@ export function parseMarkdown(text) {
   const sections = [];
   visit(tree, "heading", (node) => {
     const start = node.position.start.line - 1;
-    const title = toString(node);
+    // As the anchor is made from what is shown, HTML in a heading, a comment included, is no part of it.
+    const title = toString(node, { includeHtml: false }).trim();
     sections.push({
       level: node.depth,
       line: lines[start] ?? "",
@@ -39,6 +40,7 @@ export function parseMarkdown(text) {
       anchor: slugger.slug(title),
       start,
       text: "",
+      node,
     });
   });
   for (let i = 0; i < sections.length; i += 1) {
@@ -62,25 +64,7 @@ export function parseMarkdown(text) {
   };
   const linksIn = (subtree) => linkSitesIn(subtree).map((site) => site.url);
 
-  // Explicit <a id="..."> / <a name="..."> anchors mapped to their nearest enclosing block
-  // (paragraph, listItem, tableRow, or blockquote).
-  const explicitAnchors = new Map();
-  const blockTypes = new Set(["paragraph", "listItem", "tableRow", "blockquote"]);
-  const walkAnchors = (node, enclosing) => {
-    const nextEnclosing = blockTypes.has(node.type) ? node : enclosing;
-    if (node.type === "html") {
-      for (const match of node.value.matchAll(/<a\b[^>]*(?:^|\s)(?:id|name)=(?:"([^"]+)"|'([^']+)')/gi)) {
-        const id = match[1] ?? match[2];
-        if (!explicitAnchors.has(id)) {
-          const holder = nextEnclosing ?? node;
-          explicitAnchors.set(id, text.slice(holder.position.start.offset, holder.position.end.offset));
-        }
-      }
-    }
-    if (node.children) for (const child of node.children) walkAnchors(child, nextEnclosing);
-  };
-  walkAnchors(tree, null);
-
+  const anchors = anchorsOf(tree, text, sections);
   // Inline code spans (fenced code blocks are `code` nodes and never included here).
   const inlineCodes = [];
   visit(tree, "inlineCode", (node) => {
@@ -147,12 +131,17 @@ export function parseMarkdown(text) {
     proseSegments.push({ value: node.value, line: node.position?.start.line ?? 1 });
   });
 
-  const passage = (anchor) => {
+  // The declarations a link to `anchor` can mean: those of exactly that name, else those that differ only in case.
+  const named = (anchor) => {
     const wanted = safeDecode(anchor);
-    const section = sections.find((one) => one.anchor === wanted)
-      ?? sections.find((one) => one.anchor === wanted.toLowerCase());
-    if (section) return section.text;
-    return explicitAnchors.get(wanted) ?? explicitAnchors.get(wanted.toLowerCase());
+    const exact = anchors.filter((one) => one.name === wanted);
+    return exact.length ? exact : anchors.filter((one) => one.name.toLowerCase() === wanted.toLowerCase());
+  };
+  const passage = (anchor) => named(anchor)[0]?.passage;
+  // Whether `anchor` is a name that names more than one place, in any case of letters.
+  const ambiguous = (anchor) => {
+    const wanted = safeDecode(anchor).toLowerCase();
+    return Boolean(clash(anchors.filter((one) => one.name.toLowerCase() === wanted)));
   };
 
   return {
@@ -165,6 +154,8 @@ export function parseMarkdown(text) {
     linkSites: () => linkSitesIn(tree),
     linksIn,
     passage,
+    anchors,
+    ambiguous,
     inlineCodes,
     htmlComments,
     withoutFences: withoutFencesText,
@@ -172,6 +163,86 @@ export function parseMarkdown(text) {
     withoutCode,
     proseSegments,
   };
+}
+
+const COMMENTS = /<!--[\s\S]*?(?:-->|$)/g;
+// An `<a ...>` tag, with `>` allowed inside its quoted values.
+const A_TAG = /<a(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
+const A_NAME = /\s(?:id|name)\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
+const blank = (match) => match.replace(/[^\n]/g, " ");
+
+// A block with nothing a reader sees: comments and `<a>` tags only, or a link definition.
+const isShell = (node) => {
+  if (node.type === "definition") return true;
+  if (node.type === "html") return !node.value.replace(COMMENTS, "").replace(A_TAG, "").replace(/<\/a\s*>/gi, "").trim();
+  if (node.type === "text") return !node.value.trim();
+  return node.type === "break" || (node.type === "paragraph" && node.children.every(isShell));
+};
+
+const HOLDERS = new Set(["paragraph", "listItem", "tableRow", "blockquote"]);
+const FLOW = new Set(["root", "listItem", "blockquote", "footnoteDefinition"]);
+
+/**
+ * Every anchor of a document: { name, line, at, passage, heading }, headings first as their slugs, then each name an
+ * `<a id>` or `<a name>` declares. `at` is where its passage starts, so that two names for one place can be told from
+ * one name for two places. The passage of an `<a>` on its own is the next block with something to see in the same
+ * container, past other such anchors and comments; when that block is a heading, it is the heading's section.
+ */
+function anchorsOf(tree, text, sections) {
+  const sectionOf = new Map(sections.map((one) => [one.node, one]));
+  const parents = new Map();
+  visit(tree, (node, index, parent) => { if (parent) parents.set(node, parent); });
+  const slice = (node) => ({ at: node.position.start.offset, passage: text.slice(node.position.start.offset, node.position.end.offset) });
+  // The section of a heading, which ends inside the heading's own container.
+  const section = (heading) => {
+    const container = parents.get(heading);
+    const at = heading.position.start.offset;
+    if (container.type === "root") return { at, passage: sectionOf.get(heading).text };
+    const siblings = container.children;
+    const next = siblings.slice(siblings.indexOf(heading) + 1).find((one) => one.type === "heading" && one.depth <= heading.depth);
+    return { at, passage: text.slice(at, next ? next.position.start.offset : container.position.end.offset) };
+  };
+  const after = (block) => {
+    const siblings = parents.get(block).children;
+    const next = siblings.slice(siblings.indexOf(block) + 1).find((one) => !isShell(one));
+    if (!next) return { at: block.position.start.offset, passage: "" };
+    return next.type === "heading" ? section(next) : slice(next);
+  };
+  const placeOf = (node) => {
+    const chain = [];
+    for (let one = node; one; one = parents.get(one)) chain.push(one);
+    const heading = chain.find((one) => one.type === "heading");
+    if (heading) return section(heading);
+    // An `<a>` that is a block of its own, or a paragraph that holds nothing to see.
+    const alone = FLOW.has(parents.get(node).type) ? node : chain.find((one) => one.type === "paragraph" && FLOW.has(parents.get(one).type));
+    if (alone && isShell(alone)) return after(alone);
+    return slice(chain.find((one) => HOLDERS.has(one.type)) ?? node);
+  };
+
+  const anchors = sections.map((one) => ({ name: one.anchor, line: one.start + 1, at: one.node.position.start.offset, passage: section(one.node).passage, heading: true }));
+  visit(tree, "html", (node) => {
+    // Comments are blanked, not cut, so that the lines stay where they are.
+    const value = node.value.replace(COMMENTS, blank);
+    for (const tag of value.matchAll(A_TAG)) {
+      const names = new Set([...tag[0].matchAll(A_NAME)].map((match) => match[1] ?? match[2]));
+      if (!names.size) continue;
+      const line = node.position.start.line + value.slice(0, tag.index).split("\n").length - 1;
+      const place = placeOf(node);
+      for (const name of names) anchors.push({ name, line, ...place, heading: false });
+    }
+  });
+  return anchors;
+}
+
+/**
+ * Why the declarations of one name (compared without case) name more than one place, or undefined: an id declared
+ * twice, or an id that is also the anchor of a heading somewhere else.
+ */
+export function clash(declarations) {
+  const explicit = declarations.filter((one) => !one.heading);
+  if (explicit.length > 1) return { second: explicit[1], first: explicit[0] };
+  const heading = declarations.find((one) => one.heading);
+  return heading && explicit[0] && explicit[0].at !== heading.at ? { second: explicit[0], first: heading } : undefined;
 }
 
 // The parser tokens that hold a link target: the destination of an inline link or a definition (with its `<...>`, if

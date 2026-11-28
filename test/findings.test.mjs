@@ -98,6 +98,7 @@ test("each check of its own says how many objects it looked at", async () => {
   assert.deepEqual(counts, {
     "the profile has only known keys and valid values": 1,
     "core files are the pinned version": 1,
+    "anchors are unique in a document": 7,
     "links and anchors resolve": 6,
     "decision numbers are unique, and every cited decision exists": 3,
     "cited sections exist": 1,
