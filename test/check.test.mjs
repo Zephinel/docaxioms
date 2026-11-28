@@ -799,7 +799,7 @@ test("a repository git cannot read, or a git that is not there, is an error; a g
     const id = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     rmSync(join(root, ".git/objects", id.slice(0, 2), id.slice(2)));
   });
-  assert.match(lost.find((r) => r.name.startsWith("a history file")).errors[0], /git cat-file .*failed/);
+  assert.match(lost.find((r) => r.name.startsWith("a history file")).errors[0], /git rev-parse .*\^\{commit\} failed/);
   // git missing from PATH, in a repository.
   const path = process.env.PATH;
   const empty = mkdtempSync(join(tmpdir(), "docaxioms-nopath-"));
@@ -865,4 +865,28 @@ test("a whole-file pin previews at most its first lines, and an empty file previ
     assert.deepEqual([long.preview.lines.length, long.preview.truncated, long.preview.lines.at(-1).line], [12, 8, 12]);
     assert.deepEqual(empty.preview, { lines: [], truncated: 0 });
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a project in a folder its repository ignores is checked file by file; a .git that git cannot read is an error; a tag base is its commit", async () => {
+  const outer = mkdtempSync(join(tmpdir(), "docaxioms-ignored-"));
+  try {
+    const root = join(outer, "scratch/p");
+    for (const [file, text] of Object.entries(FILES)) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); }
+    writeFileSync(join(outer, ".gitignore"), "scratch/\n");
+    const git = (...args) => execFileSync("git", ["-C", outer, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+    git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "base");
+    appendFileSync(join(root, "docs/index.md"), "\n[gone](gone.md)\n");
+    const links = (await check(root, PROFILE)).find((r) => r.name === "links and anchors resolve");
+    assert.deepEqual(links.problems.map((one) => one.split(":")[0]), ["docs/index.md"]);
+    // A .git file that points nowhere: git cannot read the repository above.
+    const broken = join(outer, "broken");
+    mkdirSync(broken);
+    writeFileSync(join(broken, ".git"), "gitdir: /nowhere/at/all\n");
+    assert.ok((await check(broken, {})).every((r) => /^not run: git .*failed/.test(r.errors[0])));
+  } finally { rmSync(outer, { recursive: true, force: true }); }
+  const tagged = await runFixture(({ root }) => {
+    execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "tag", "-a", "v1", "-m", "t", "main"], { stdio: "ignore" });
+  }, { ...PROFILE, history: { ...PROFILE.history, base: "v1" } });
+  const history = tagged.find((r) => r.name.startsWith("a history file"));
+  assert.deepEqual([history.notes, history.errors], [[], []]);
 });
