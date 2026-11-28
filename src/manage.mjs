@@ -120,6 +120,16 @@ export function initRefusal(project) {
  * be, or a name that differs only in case from one that is there, stops it.
  */
 function preflight(project, targets) {
+  // The plan itself first: no file where another planned path needs a folder, and no two paths that differ only in case.
+  const folders = new Map(targets.flatMap((target) => target.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/")))
+    .map((folder) => [folder.toLowerCase(), folder]));
+  const files = new Map();
+  for (const target of targets) {
+    const key = target.toLowerCase();
+    if (folders.has(key)) stop(`${target} would be both a file and the folder ${folders.get(key)}/; choose another documents folder`);
+    if (files.has(key) && files.get(key) !== target) stop(`${files.get(key)} and ${target} differ only in case`);
+    files.set(key, target);
+  }
   for (const target of targets) {
     const parts = target.split("/");
     let at = project;
@@ -153,7 +163,7 @@ export function init(project, commit, { docs = DOCS } = {}) {
     }
   };
   list(join(HERE, "templates"), "", true);
-  preflight(project, [...plan.map((one) => one.to), DIR, "docaxioms.json"]);
+  preflight(project, [...plan.map((one) => one.to), ...CORE().map((name) => `${DIR}/${name}`), "docaxioms.json"]);
   const made = [];
   for (const { from, to, top } of plan) {
     const target = join(project, to);

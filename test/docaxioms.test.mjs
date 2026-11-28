@@ -295,6 +295,7 @@ inProject("init checks every place it would write before writing anything", asyn
     refused("docs", /only in case/);
     mkdirSync(at("kept/plan.md"), { recursive: true });
     refused("kept", /is a folder, but init would make a file there/);
+    for (const docs of ["AGENTS.md", "CURRENT.md/dev", "docaxioms.json", "claude.md"]) refused(docs, /both a file and the folder|differ only in case/);
   } finally { rmSync(outside, { recursive: true, force: true }); }
 });
 
