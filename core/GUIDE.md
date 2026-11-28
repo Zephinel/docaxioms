@@ -50,6 +50,7 @@ When it stops describing the present: move what is still true to its owner, move
 ## Accept a change
 
 - The check passes: `docaxioms check`, on every documentation commit and before a push. Where code and its documentation are separate commits, it is the pair that must pass.
+- Copies of docaxioms are compared byte for byte. In a project's own documents, CRLF and LF line endings read the same: changing only them changes no record and no size (A4, A5).
 - What changed was read against its owner. No check holds that a description is right, that a decision was really the owner's, or that a landing says the right thing (A6).
 - A link inside the repository points to a file or folder that exists. It is read from its own document's folder, or from the repository root when it starts with `/`. A decision's landing is a document (A2, A4).
 - From the entry point, a reader finds what the software does now without opening research or history (A3).
