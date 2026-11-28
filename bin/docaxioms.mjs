@@ -3,14 +3,15 @@
 //   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--json]
 //   docaxioms pin    [--root <dir>] [--relocate] [--write --file <doc>... | --pin <doc:line>... | --all]
 //   docaxioms garden [--root <dir>] [--json]
-//   docaxioms init   <project>
+//   docaxioms init   <project> [--docs <folder>] [-d]
 //   docaxioms update <project> [--accept-axioms]
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { check, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
-import { checkCommand, init, packageVersion, source, update } from "../src/manage.mjs";
+import { checkCommand, init, initRefusal, packageVersion, source, update } from "../src/manage.mjs";
 import { syncPins } from "../src/pins.mjs";
 import { profileProblems } from "../src/profile.mjs";
 
@@ -18,7 +19,7 @@ const USAGE = `usage:
   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--json]
   docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)]
   docaxioms garden [--root <dir>] [--json]
-  docaxioms init   <project>
+  docaxioms init   <project> [--docs <folder>] [-d]
   docaxioms update <project> [--accept-axioms]`;
 
 function loadProfile(root, { strict = false } = {}) {
@@ -168,8 +169,12 @@ try {
       allowPositionals: true,
       options: {
         "accept-axioms": { type: "boolean", default: false },
+        docs: { type: "string" },
+        defaults: { type: "boolean", short: "d", default: false },
       },
     });
+    if (command === "update" && (values.docs !== undefined || values.defaults)) throw new Error("--docs and -d are only for init");
+    if (values.docs !== undefined && values.defaults) throw new Error("pass --docs <folder> or -d, not both: -d takes the default folder");
     const target = positionals[0];
     if (!target) throw new Error(USAGE);
     if (!existsSync(target)) throw new Error(`${target} does not exist`);
@@ -179,7 +184,20 @@ try {
     const label = commit ? `v${version} (${commit.slice(0, 8)})` : `v${version}`;
     const run = checkCommand(root);
     if (command === "init") {
-      for (const made of init(root, commit)) console.log(`made ${made}`);
+      // The documents folder: --docs names it; -d takes the default without asking; at a terminal, ask.
+      let docs = values.docs;
+      // Say why init cannot run before asking anything.
+      const refusal = initRefusal(root);
+      if (refusal) throw new Error(refusal);
+      if (docs === undefined && !values.defaults) {
+        if (process.stdin.isTTY && process.stdout.isTTY) {
+          const prompt = createInterface({ input: process.stdin, output: process.stdout });
+          try { docs = (await prompt.question("Documents folder (docs): ")).trim() || undefined; } finally { prompt.close(); }
+        } else {
+          console.log("documents folder: docs/ (nothing to ask with no terminal; choose another with --docs <folder>, or pass -d to take the defaults quietly)");
+        }
+      }
+      for (const made of init(root, commit, { docs })) console.log(`made ${made}`);
       console.log(`docaxioms/ is pinned to ${label}; run: ${run}`);
       console.log("Nothing runs the check for you yet: call `docaxioms check` from the project's verify command, require it");
       console.log("in CI, and optionally run it from a pre-push hook. \"Run the check\" in the docaxioms README says what each holds.");
