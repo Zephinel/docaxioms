@@ -303,9 +303,11 @@ export function descriptionDocs(p, extraExempt = []) {
     research?.items,
     card?.file,
   ].filter(Boolean));
+  // A log is named as a file or as a glob; a file name is compared as it is too, so that `[1]` in one stays a name.
+  const isLog = makeMatcher(log);
   const isExempt = makeMatcher(extraExempt);
   return p.currentDocs.filter((file) => {
-    if (skipFiles.has(file)) return false;
+    if (skipFiles.has(file) || isLog(file)) return false;
     if (research?.dir && file.startsWith(`${research.dir}/`)) return false;
     if (isExempt(file)) return false;
     return true;
