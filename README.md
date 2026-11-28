@@ -35,7 +35,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `init <dir>` | Sets up a project; never overwrites its files. `--docs <folder>` puts the documents there instead of `docs/`; `-d` takes the defaults without asking |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
 
-`check`, `pin` and `garden` take `--root <dir>`; `check` and `garden` also take `--json`. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too.
+`check`, `pin` and `garden` take `--root <dir>`; `check` and `garden` also take `--json`. In `check --json`, each result lists its `findings`, each with a `code` that names its kind, a `message`, and a `file` and `line` where it is in one place (a project check's findings have the code `project` and no place); `checked` counts the objects a check looked at, so that 0 shows it looked at nothing. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too.
 
 ### Profile checks
 

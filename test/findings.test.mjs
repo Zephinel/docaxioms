@@ -1,0 +1,125 @@
+// The machine-readable result of `check --json`: a stable code for each finding, its file and line where it has one,
+// and for each check the number of objects it looked at, so that a check that looked at nothing can be seen (A6).
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { check } from "../src/check.mjs";
+
+const FILES = {
+  "law/LAW.md": "changed\n",
+  "src/a.py": "# ADR-9 design 4.2 docs/gone.md\nx = 1\n",
+  "README.md": "# p\n\n[d](docs/design.md) [n](docs/plan.md)\n\n[gone](docs/gone.md)\n[out](../out.md) [anchor](docs/design.md#nope)\n\nSee `src/b.py` and run `make deploy`.\nIt used to work.\n",
+  "docs/design.md": "# Design\n\n<!-- pin: src/a.py#L2@000000000000 -->\n\n<!-- pin: src/a.py#L2 -->\n",
+  "docs/adr.md": "# D\n\n| Id | W | D | Status | Landing |\n|---|---|---|---|---|\n| ADR-1 | a | b | done | - |\n| ADR-1 | a | b | active | [x](design.md) |\n",
+  "docs/plan.md": "# Plan\n",
+  "docs/research/r.md": "# R\n\nStatus: open (r)\n",
+  "docs/old/o.md": "# O\n",
+  "docs/lost.md": "# Lost\n",
+  "NOW.md": "# Now\n\nx\n",
+  Makefile: "test:\n",
+};
+const PROFILE = {
+  "x-unused": 1,
+  unknown: 1,
+  core: { dir: "law", files: { "LAW.md": createHash("sha256").update("locked\n").digest("hex") } },
+  entries: ["README.md"],
+  codeExtensions: [".py"],
+  pathPrefixes: ["src/"],
+  decisions: { file: "docs/adr.md", id: "ADR-" },
+  sections: [{ cite: "\\bdesign (\\d+(?:\\.\\d+)*)\\b", files: "^src/", document: "docs/design.md" }],
+  commands: [{ prefix: "make ", makefile: "Makefile" }],
+  research: { dir: "docs/research", items: "docs/plan.md" },
+  history: { dir: "docs/old", banner: "OUT OF DATE", erratum: "## Erratum " },
+  card: { file: "NOW.md", maxLines: 1 },
+  budgets: [{ files: "README.md", maxChars: 1 }, { files: "nothing/*.md", maxLines: 1 }],
+  codeToDocs: [{ code: "src/**", docs: "docs/missing.md" }],
+  evolutionary: { phrases: ["used to"] },
+  projectChecks: "checks.mjs",
+};
+
+async function run(files = FILES, profile = PROFILE) {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-findings-"));
+  try {
+    for (const [file, text] of Object.entries({ ...files, "checks.mjs": "export default [{ name: 'own', axioms: 'A6', run: () => ['own finding'] }];\n" })) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), text);
+    }
+    execFileSync("git", ["-C", root, "init", "-q", "-b", "main"]);
+    execFileSync("git", ["-C", root, "add", "-A"]);
+    execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base"]);
+    if (files["docs/old/o.md"]) writeFileSync(join(root, "docs/old/o.md"), "# O\n\nchanged\n");
+    if (files["src/a.py"]) writeFileSync(join(root, "src/a.py"), `${files["src/a.py"]}y = 2\n`);
+    return await check(root, profile);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+const where = ({ code, file, line }) => [code, file, line].filter((one) => one !== undefined).join(" ");
+
+test("each finding has a stable code, and its file and line where it has one", async () => {
+  const results = await run();
+  assert.deepEqual(results.flatMap((result) => result.findings.map(where)).sort(), [
+    "budget-exceeded README.md",
+    "card-too-long NOW.md",
+    "command-unknown README.md 8",
+    "core-changed law/LAW.md",
+    "decision-duplicate docs/adr.md 6",
+    "decision-status docs/adr.md 5",
+    "decision-unknown src/a.py 1",
+    "history-banner docs/old/o.md",
+    "history-changed docs/old/o.md",
+    "landing-unmentioned docs/adr.md 6",
+    "link-anchor-missing README.md 6",
+    "link-missing README.md 5",
+    "link-outside README.md 6",
+    "mapped-doc-missing docs/missing.md",
+    "named-doc-missing src/a.py 1",
+    "narrates-past README.md 9",
+    "path-missing README.md 8",
+    "pin-changed docs/design.md 3",
+    "pin-unpinned docs/design.md 5",
+    "profile-invalid docaxioms.json",
+    "project",
+    "research-unlinked docs/research/r.md",
+    "section-unknown src/a.py 1",
+    "unreachable docs/adr.md",
+    "unreachable docs/lost.md",
+    "unreachable docs/research/r.md",
+  ]);
+  // The findings and the messages are one list, read two ways.
+  for (const result of results) assert.deepEqual(result.findings.map((one) => one.message), result.problems, result.name);
+});
+
+test("each check of its own says how many objects it looked at", async () => {
+  const counts = Object.fromEntries((await run()).map((result) => [result.name, result.checked]));
+  assert.deepEqual(counts, {
+    "the profile has only known keys and valid values": 1,
+    "core files are the pinned version": 1,
+    "links and anchors resolve": 6,
+    "decision numbers are unique, and every cited decision exists": 3,
+    "cited sections exist": 1,
+    "documents named in code exist": 1,
+    "paths named in current documents exist": 1,
+    "code pins match the current source": 2,
+    "commands named in current documents exist": 1,
+    "open research is linked from an open item, and every history file has its banner": 2,
+    "every current document is reachable from an entry point": 5,
+    "a decision links to where it landed, and that passage mentions it": 2,
+    "the stage card stays within its size limits": 1,
+    "documents with a size budget stay within it": 1,
+    "a history file changes only in link targets, or grows by a dated erratum": 1,
+    "code changed, but the documents mapped to it did not": 1,
+    "current descriptions narrate past changes": 3,
+    own: undefined,
+  });
+});
+
+test("a check with nothing to look at says it looked at nothing", async () => {
+  const results = await run({ "README.md": "# p\n" }, { entries: ["README.md"] });
+  const idle = results.find((result) => result.name === "code pins match the current source");
+  assert.equal(idle.checked, 0);
+  assert.equal(results.find((result) => result.name === "the stage card stays within its size limits").checked, 0);
+});
