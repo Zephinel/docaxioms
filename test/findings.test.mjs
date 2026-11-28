@@ -128,9 +128,9 @@ test("a check with nothing to look at says it looked at nothing", async () => {
 test("a check that reports something says it looked at something", async () => {
   const results = await run(
     { "README.md": "# p\n", "adr.md": "| ADR-1 | a |\n| ADR-1 | b |\n", "x/gone/a": "a" },
-    { entries: ["README.md"], decisions: { file: "adr.md", id: "ADR-", citeExempt: "." }, gonePaths: ["x/gone/"] },
+    { entries: ["README.md"], core: { version: "0.0.0" }, decisions: { file: "adr.md", id: "ADR-", citeExempt: "." }, gonePaths: ["x/gone/"] },
   );
-  for (const name of ["decision numbers", "paths named"]) {
+  for (const name of ["core files", "decision numbers", "paths named"]) {
     const one = results.find((result) => result.name.startsWith(name));
     assert.ok(one.findings.length && one.checked > 0, `${name}: ${one.findings.length} findings, ${one.checked} looked at`);
   }

@@ -167,7 +167,7 @@ export function parseMarkdown(text) {
 const COMMENTS = /<!--[\s\S]*?(?:-->|$)/g;
 // One pass over HTML takes, in order, a comment, an element whose content is not HTML, or a tag with its quoted
 // values; so nothing inside one of them is read as a tag of its own.
-const HTML_TOKEN = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea)\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/\1\s*>|$)|<([A-Za-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+const HTML_TOKEN = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/\1\s*>|$)|<([A-Za-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
 // The attributes of a tag one by one, each with its value if it has one.
 const ATTRIBUTE = /([^\s"'=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|[^\s"'>]+))?/g;
 const A_TAG = /<a(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;

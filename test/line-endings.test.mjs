@@ -165,3 +165,22 @@ test("update finishes with a read-only .gitattributes, whether it must be rewrit
   update(root, undefined);
   assert.equal(read("docaxioms/.gitattributes"), ATTRIBUTES);
 }));
+
+test("a core folder that leads outside is reported, not looked into", { skip: process.platform === "win32" }, () => inRepository(async ({ base, root, at, profile }) => {
+  init(root, undefined);
+  const outside = join(base, "outside");
+  renameSync(at("docaxioms"), outside);
+  symlinkSync(outside, at("docaxioms"));
+  const core = (await check(root, profile())).find((result) => result.name.startsWith("core files"));
+  assert.deepEqual(core.errors, []);
+  assert.ok(core.findings.length);
+}));
+
+test("update reads no symbolic link where a file the core no longer has was", { skip: process.platform === "win32" }, () => inRepository(async ({ at, root, profile, put }) => {
+  init(root, undefined);
+  const pinned = profile();
+  pinned.core.files["OLD.md"] = createHash("sha256").update("old\n").digest("hex");
+  put("docaxioms.json", JSON.stringify(pinned));
+  symlinkSync("../../nowhere", at("docaxioms/OLD.md"));
+  assert.throws(() => update(root, undefined), /symbolic link/);
+}));

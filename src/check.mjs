@@ -369,10 +369,12 @@ const CHECKS = [
       };
       // The core folder's .gitattributes keeps its files LF; it is docaxioms's, and holds that one line.
       const attributes = dir ? at(ATTRIBUTES_FILE) : undefined;
-      const there = attributes && lstatSync(at_(attributes), { throwIfNoEntry: false });
+      // A core folder that leads outside is reported file by file below, and not looked into here.
+      const there = attributes && inside(dir) && lstatSync(at_(attributes), { throwIfNoEntry: false });
       const attributesProblem = there && !(there.isFile() && toLf(bytes(attributes).toString("utf8")) === ATTRIBUTES)
         ? [found("core-attributes", `${attributes}: does not hold the line docaxioms writes there (${ATTRIBUTES.trim()}); remove it, then run docaxioms update`, attributes)]
         : [];
+      const extra = all.filter((file) => inCore(file) && file !== attributes && !(file.slice(dir.length + 1) in files));
       const findings = [
         ...attributesProblem,
         ...versionProblem,
@@ -380,11 +382,11 @@ const CHECKS = [
         ...Object.entries(files).flatMap(([file, hash]) => (!isFile(at(file))
           ? [found("file-unreadable", fileFault({ inside, isFolder, isFile }, at(file), "core.files"), at(file))]
           : changed(file, hash))),
-        ...all
-          .filter((file) => inCore(file) && file !== attributes && !(file.slice(dir.length + 1) in files))
-          .map((file) => found("core-extra", `${file}: is in the core folder but is not one of the core files`, file)),
+        ...extra.map((file) => found("core-extra", `${file}: is in the core folder but is not one of the core files`, file)),
       ];
-      return { findings, checked: Object.keys(files).length };
+      // The pinned files, the version and commit it pins, and what else is in the core folder.
+      const checked = Object.keys(files).length + [version, commit, there].filter(Boolean).length + extra.length;
+      return { findings, checked };
     },
   },
 
