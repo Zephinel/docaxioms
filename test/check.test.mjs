@@ -281,6 +281,11 @@ ALLOWED.push(
   ["a history file whose definition target changes, with a backtick in its label", ({ swap }) => swap("docs/old/label.md", "../todo.md", "../design.md")],
   ["open items that end at a heading with parentheses", ({ add }) => add("docs/todo.md", "\n## Done (old)\n\n- rain\n"), { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done (old)" } }],
 );
+// A log given as a glob is a log too: what it names in the past is not checked as the present.
+ALLOWED.push(
+  ["a log matched by a glob that names past paths, commands and changes", ({ put, add }) => { put("docs/journal/a.md", "# A\n\nThe old `weather/old.py` used to run with `make legacy`.\n"); add("docs/index.md", "\n[A](journal/a.md)\n"); }, { ...PROFILE, log: ["docs/log.md", "docs/journal/*.md"] }],
+  ["a log whose name has glob characters", ({ put, add }) => { put("docs/log[1].md", "# A\n\n`weather/old.py`\n"); add("docs/index.md", "\n[A](log%5B1%5D.md)\n"); }, { ...PROFILE, log: ["docs/log.md", "docs/log[1].md"] }],
+);
 for (const [name, change, profile] of ALLOWED) test(`allowed: ${name}`, async () => assert.deepEqual(await failing(change, rows(profile)), []));
 
 test("B1 regression: pin --write inside indented list and blockquote HTML blocks preserves markdown intact", async () => {
