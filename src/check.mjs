@@ -180,9 +180,9 @@ export function project(root, given) {
   const passage = (file, anchor) => markdown(file).passage(anchor);
   const links = (file) => markdown(file)
     .linkSites()
-    .map(({ url, line }) => {
+    .map(({ url, line, image }) => {
       const target = targetOf(file, url);
-      return target && { ...target, line };
+      return target && { ...target, line, image };
     })
     .filter(Boolean);
 
@@ -595,12 +595,18 @@ const CHECKS = [
         const until = research.openUntil && items.sections.find((one) => one.line.trim() === research.openUntil.trim());
         if (research.openUntil && !until) findings.push(found("items-heading-missing", `${research.items} has no heading "${research.openUntil}" (research.openUntil in docaxioms.json)`, research.items));
         // If the heading that ends the open items is missing, treat no item as open, so that unlinked research still fails.
-        const open = until ? items.withoutCode.split("\n").slice(0, until.start).join("\n") : research.openUntil ? "" : items.withoutCode;
-        for (const file of p.currentDocs.filter((name) => name.startsWith(`${research.dir}/`) && !name.endsWith("/README.md"))) {
+        const lastOpenLine = until ? until.start : research.openUntil ? 0 : Infinity;
+        // What an open item links to, as the link resolves; an image is not a link to research, and neither is a
+        // folder. A link by reference counts where it is written, wherever its definition is.
+        const linked = new Set(p.links(research.items)
+          .filter((link) => !link.image && !link.outside && link.line <= lastOpenLine)
+          .map((link) => link.path));
+        // Only the folder's own index needs no status.
+        for (const file of p.currentDocs.filter((name) => name.startsWith(`${research.dir}/`) && name !== `${research.dir}/README.md`)) {
           checked += 1;
           if (!/^Status: open \(.+\)$/m.test(toLf(p.read(file)).split("\n").slice(0, 12).join("\n"))) {
             findings.push(found("research-status", `${file}: open research must have \`Status: open (<item>)\` in its first lines; move done or dropped research to history`, file));
-          } else if (!open.includes(file.split("/").pop())) {
+          } else if (!linked.has(file)) {
             findings.push(found("research-unlinked", `${file}: no open item in ${research.items} links to this research`, file));
           }
         }
