@@ -11,7 +11,7 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { check, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
-import { checkCommand, init, packageVersion, source, update } from "../src/manage.mjs";
+import { checkCommand, init, initRefusal, packageVersion, source, update } from "../src/manage.mjs";
 import { syncPins } from "../src/pins.mjs";
 import { profileProblems } from "../src/profile.mjs";
 
@@ -174,6 +174,7 @@ try {
       },
     });
     if (command === "update" && (values.docs !== undefined || values.defaults)) throw new Error("--docs and -d are only for init");
+    if (values.docs !== undefined && values.defaults) throw new Error("pass --docs <folder> or -d, not both: -d takes the default folder");
     const target = positionals[0];
     if (!target) throw new Error(USAGE);
     if (!existsSync(target)) throw new Error(`${target} does not exist`);
@@ -185,6 +186,9 @@ try {
     if (command === "init") {
       // The documents folder: --docs names it; -d takes the default without asking; at a terminal, ask.
       let docs = values.docs;
+      // Say why init cannot run before asking anything.
+      const refusal = initRefusal(root);
+      if (refusal) throw new Error(refusal);
       if (docs === undefined && !values.defaults) {
         if (process.stdin.isTTY && process.stdout.isTTY) {
           const prompt = createInterface({ input: process.stdin, output: process.stdout });

@@ -246,7 +246,7 @@ inProject("init keeps the documents in the folder it is given, and the new proje
 });
 
 inProject("init refuses a documents folder outside the project or in the core's folder, and writes nothing", async ({ root }) => {
-  for (const docs of ["", ".", "../out", "/abs", "a/../b", "docaxioms", "docaxioms/docs", "a\\b"]) {
+  for (const docs of ["", ".", "../out", "/abs", "a/../b", "docaxioms", "docaxioms/docs", "Docaxioms", "a\\b", "my docs", "a#b", "a?b", "$&", "x/.git/y", "Node_Modules", "c:/x"]) {
     assert.throws(() => init(root, "c1", { docs }), /documents folder/, docs);
     assert.deepEqual(readdirSync(root), [], docs);
   }
@@ -268,5 +268,43 @@ test("the CLI asks for nothing with -d, takes --docs, and says what it chose whe
     assert.ok(existsSync(join(base, "two/notes/plan.md")));
     assert.match(run("init", join(base, "three")), /documents folder: docs\//);
     assert.throws(() => run("update", join(base, "one"), "--docs", "x"), /only for init/);
+    mkdirSync(join(base, "four"));
+    assert.throws(() => run("init", join(base, "four"), "-d", "--docs", "notes"), /not both/);
+    assert.throws(() => run("init", join(base, "one")), /already has a docaxioms\.json/);
   } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+inProject("init checks every place it would write before writing anything", async ({ root, at }) => {
+  if (process.platform === "win32") return; // symbolic links need extra rights there
+  const outside = mkdtempSync(join(tmpdir(), "docaxioms-outside-"));
+  try {
+    const refused = (docs, pattern) => {
+      const before = readdirSync(root).sort();
+      assert.throws(() => init(root, "c1", { docs }), pattern, docs);
+      assert.deepEqual(readdirSync(root).sort(), before, `${docs} wrote something`);
+      assert.deepEqual(readdirSync(outside), [], `${docs} wrote outside`);
+    };
+    symlinkSync(outside, at("notes"));
+    refused("notes", /symbolic link/);
+    refused("notes/dev", /symbolic link/);
+    symlinkSync(join(outside, "gone"), at("dangling"));
+    refused("dangling", /symbolic link/);
+    writeFileSync(at("plain"), "a file");
+    refused("plain", /not a folder/);
+    mkdirSync(at("DOCS"));
+    refused("docs", /only in case/);
+    mkdirSync(at("kept/plan.md"), { recursive: true });
+    refused("kept", /is a folder, but init would make a file there/);
+  } finally { rmSync(outside, { recursive: true, force: true }); }
+});
+
+inProject("a documents folder with a dot is matched as written, not as a pattern", async ({ root, at, profile }) => {
+  init(root, "c1", { docs: "doc.v1" });
+  assert.equal(profile().reachable, "^doc\\.v1/");
+  mkdirSync(at("docXv1"));
+  writeFileSync(at("docXv1/stray.md"), "# Stray\n");
+  mkdirSync(at("doc.v1"), { recursive: true });
+  writeFileSync(at("doc.v1/orphan.md"), "# Orphan\n");
+  const reach = (await check(root, profile())).find((r) => r.name.startsWith("every current document is reachable"));
+  assert.deepEqual(reach.problems, ["doc.v1/orphan.md"]);
 });

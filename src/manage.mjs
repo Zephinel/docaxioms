@@ -3,7 +3,7 @@
 // pinned in its docaxioms.json by package version (and commit when from git) plus each file's SHA-256 (A4).
 // Nothing of a project's own is ever overwritten.
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { commitOf, git } from "./git.mjs";
@@ -79,45 +79,91 @@ function putCore(project, profile, commit) {
   writeFileSync(join(project, "docaxioms.json"), `${JSON.stringify(profile, null, 2)}\n`);
 }
 
-/** The documents folder a project chooses at init: a folder inside the project, apart from the core's. */
+/**
+ * The documents folder a project chooses at init: a folder inside the project, apart from the core's. Each part of
+ * its path is letters, digits, `_`, `.` or `-`, so that it reads the same in a Markdown link, a glob and a path.
+ */
 export function docsFolder(value = DOCS) {
   const dir = String(value).replace(/\/+$/, "");
-  const inside = dir !== "" && !isAbsolute(dir) && !/^[A-Za-z]:/.test(dir) && !dir.includes("\\")
-    && dir.split("/").every((part) => part !== "" && part !== "." && part !== "..");
-  if (!inside) stop(`the documents folder "${value}" is not a folder inside the project, such as docs or doc/dev`);
-  if (dir === DIR || dir.startsWith(`${DIR}/`)) stop(`the documents folder cannot be in ${DIR}/, which holds the pinned specification`);
+  const parts = dir.split("/");
+  if (!dir || !parts.every((part) => /^[\w.-]+$/.test(part) && part !== "." && part !== "..")) {
+    stop(`the documents folder "${value}" is not a folder inside the project named with letters, digits, _, . or -, such as docs or doc/dev`);
+  }
+  // Compared without case: on a file system that ignores case, Docaxioms/ is docaxioms/.
+  if (parts[0].toLowerCase() === DIR) stop(`the documents folder cannot be in ${DIR}/, which holds the pinned specification`);
+  const skipped = parts.find((part) => [".git", "node_modules"].includes(part.toLowerCase()));
+  if (skipped) stop(`the documents folder cannot be in ${skipped}/, which the check does not read`);
   return dir;
+}
+
+/** The profile a new project starts from, with its documents in `folder`. */
+export function templateProfile(folder = DOCS) {
+  const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return JSON.parse(readFileSync(join(HERE, "templates", "docaxioms.json"), "utf8"), (key, value) => {
+    if (typeof value !== "string") return value;
+    if (key === "reachable") return value.replace(`${DOCS}/`, () => `${escaped}/`);
+    return value.startsWith(`${DOCS}/`) ? `${folder}/${value.slice(DOCS.length + 1)}` : value;
+  });
+}
+
+/** Why `project` cannot be set up, or undefined when it can. */
+export function initRefusal(project) {
+  if (!existsSync(project) || !statSync(project).isDirectory()) return `${project} is not a folder`;
+  if (existsSync(join(project, "docaxioms.json"))) return "the project already has a docaxioms.json: run docaxioms update instead";
+  if (existsSync(join(project, DIR))) return `the project already has a ${DIR}/ folder of its own; move it first`;
+  return undefined;
+}
+
+/**
+ * Before anything is written: every place init would write is inside the project, reached through real folders
+ * only. A symbolic link on the way, even a broken one, a file where a folder must be, a folder where a file must
+ * be, or a name that differs only in case from one that is there, stops it.
+ */
+function preflight(project, targets) {
+  for (const target of targets) {
+    const parts = target.split("/");
+    let at = project;
+    for (const [index, part] of parts.entries()) {
+      const there = readdirSync(at);
+      const alias = there.find((name) => name !== part && name.toLowerCase() === part.toLowerCase());
+      if (alias) stop(`${parts.slice(0, index).concat(alias).join("/")} differs from ${parts.slice(0, index + 1).join("/")} only in case; rename it, or choose that name`);
+      at = join(at, part);
+      if (!there.includes(part)) break;
+      const stat = lstatSync(at);
+      const where = parts.slice(0, index + 1).join("/");
+      if (stat.isSymbolicLink()) stop(`${where} is a symbolic link; init writes only through real folders`);
+      if (index < parts.length - 1 && !stat.isDirectory()) stop(`${where} is not a folder, but ${target} is to be made in it`);
+      if (index === parts.length - 1 && stat.isDirectory()) stop(`${where} is a folder, but init would make a file there`);
+    }
+  }
 }
 
 export function init(project, commit, { docs = DOCS } = {}) {
   const folder = docsFolder(docs);
-  if (existsSync(join(project, "docaxioms.json"))) stop("the project already has a docaxioms.json: run docaxioms update instead");
-  if (existsSync(join(project, DIR))) stop(`the project already has a ${DIR}/ folder of its own; move it first`);
+  const refusal = initRefusal(project);
+  if (refusal) stop(refusal);
   // The templates keep their documents in docs/; a project that chose another folder gets them there, and the
   // files and settings that name them point there too.
-  const moved = (text) => (folder === DOCS ? text : text.replaceAll(`${DOCS}/`, `${folder}/`));
-  const made = [];
-  const copy = (from, to, top) => {
+  const moved = (text) => text.replace(/(?<![\w./-])docs\//g, () => `${folder}/`);
+  const plan = [];
+  const list = (from, to, top) => {
     for (const entry of readdirSync(from, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        copy(join(from, entry.name), top && entry.name === DOCS ? join(project, folder) : join(to, entry.name), false);
-        continue;
-      }
-      const target = join(to, entry.name);
-      if (entry.name === "docaxioms.json" || existsSync(target)) continue;
-      mkdirSync(to, { recursive: true });
-      if (top) writeFileSync(target, moved(readFileSync(join(from, entry.name), "utf8")));
-      else copyFileSync(join(from, entry.name), target);
-      made.push(relative(project, target).split(sep).join("/"));
+      if (entry.isDirectory()) list(join(from, entry.name), top && entry.name === DOCS ? folder : (to ? `${to}/${entry.name}` : entry.name), false);
+      else if (entry.name !== "docaxioms.json") plan.push({ from: join(from, entry.name), to: to ? `${to}/${entry.name}` : entry.name, top });
     }
   };
-  copy(join(HERE, "templates"), project, true);
-  const profile = JSON.parse(readFileSync(join(HERE, "templates", "docaxioms.json"), "utf8"), (key, value) => {
-    if (typeof value !== "string") return value;
-    if (key === "reachable") return value.replace(`^${DOCS}/`, `^${folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`);
-    return value.startsWith(`${DOCS}/`) ? `${folder}/${value.slice(DOCS.length + 1)}` : value;
-  });
-  putCore(project, profile, commit);
+  list(join(HERE, "templates"), "", true);
+  preflight(project, [...plan.map((one) => one.to), DIR, "docaxioms.json"]);
+  const made = [];
+  for (const { from, to, top } of plan) {
+    const target = join(project, to);
+    if (existsSync(target)) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    if (top) writeFileSync(target, moved(readFileSync(from, "utf8")));
+    else copyFileSync(from, target);
+    made.push(to);
+  }
+  putCore(project, templateProfile(folder), commit);
   return made;
 }
 
