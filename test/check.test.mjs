@@ -706,3 +706,88 @@ test("the core names no project: no path of a machine, no address, no tool, no o
   const core = ["GUIDE.md", "GARDEN.md", "AXIOMS.lock.md"].map((file) => readFileSync(new URL(`../core/${file}`, import.meta.url), "utf8"));
   for (const text of core) assert.doesNotMatch(text, /\/(?:Users|home)\/|@\w+\.\w|https?:|\b(?:Claude|Codex|Gemini|GPT|npm|cargo|pip|git)\b|\p{Script=Han}|\b[A-Z]{1,3}\d{2,}\b|\bAD-/u);
 });
+
+// A git that fails on purpose: a script ahead of git on PATH that exits 128 for the named subcommand, and runs the
+// real git otherwise. It is switched on only while the check runs, after the fixture's own commits.
+function failingGit(subcommand) {
+  const dir = mkdtempSync(join(tmpdir(), "docaxioms-git-"));
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  writeFileSync(join(dir, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = "${subcommand}" ] && { echo "fatal: failed on purpose" >&2; exit 128; }; done\nexec "${real}" "$@"\n`);
+  chmodSync(join(dir, "git"), 0o755);
+  const path = process.env.PATH;
+  return {
+    on: () => { process.env.PATH = `${dir}:${path}`; },
+    off: () => { process.env.PATH = path; rmSync(dir, { recursive: true, force: true }); },
+  };
+}
+
+test("a git command that fails is an error, not an empty result (A6)", { skip: process.platform === "win32" }, async () => {
+  const run = async (subcommand, change = () => {}) => {
+    const git = failingGit(subcommand);
+    try { return await runFixture((tools) => { change(tools); git.on(); }); } finally { git.off(); }
+  };
+  await assert.rejects(run("ls-files"), /git ls-files .*failed/);
+  const diff = await run("diff");
+  assert.match(diff.find((r) => r.name.startsWith("a history file")).errors[0], /git diff .*failed/);
+  assert.match(diff.find((r) => r.name.startsWith("code changed")).errors[0], /git diff .*failed/);
+  const show = await run("show", ({ add }) => add("docs/old/first.md", "\n## Erratum 2026-11-23\n\nTwo hours.\n"));
+  assert.match(show.find((r) => r.name.startsWith("a history file")).errors[0], /git show .*failed/);
+  const base = await run("merge-base");
+  assert.match(base.find((r) => r.name.startsWith("a history file")).errors[0], /git merge-base .*failed/);
+});
+
+test("a project check must return findings as a list of text, or { problems, notes } (A6)", async () => {
+  const returned = async (value) => {
+    const results = await runFixture(({ put }) => put("own.mjs", `export default [{ name: "own", axioms: "A6", run: () => (${value}) }];\n`), { ...PROFILE, projectChecks: "own.mjs" });
+    return results.find((r) => r.name === "own");
+  };
+  for (const bad of ["undefined", "{}", "{ problems: 'x' }", "[1]", "{ problems: [], notes: 'x' }"]) {
+    const own = await returned(bad);
+    assert.equal(own.errors.length, 1, `${bad} should be an error`);
+    assert.match(own.errors[0], /list of findings/);
+  }
+  for (const good of ["[]", "['found']", "{ problems: [] }", "{ problems: [], notes: ['said'] }"]) {
+    assert.deepEqual((await returned(good)).errors, [], `${good} should be accepted`);
+  }
+});
+
+test("a configured rule that matches nothing says so in a note (A6)", async () => {
+  const notesOf = (results, prefix) => results.find((r) => r.name.startsWith(prefix)).notes;
+  const results = await runFixture(() => {}, {
+    ...PROFILE,
+    budgets: [...PROFILE.budgets, { files: "nowhere/*.md", maxLines: 5 }],
+    sections: [...PROFILE.sections, { ...PROFILE.sections[0], files: "^nowhere/" }],
+    codeToDocs: [...PROFILE.codeToDocs, { code: "nowhere/**", docs: ["docs/design.md"], base: "main" }],
+  });
+  assert.deepEqual(notesOf(results, "documents with a size budget"), ['budget files "nowhere/*.md" match no current document, so nothing was measured']);
+  assert.deepEqual(notesOf(results, "cited sections"), ['section files "^nowhere/" match no code file, so nothing was searched for citations']);
+  assert.deepEqual(notesOf(results, "code changed"), ['codeToDocs code "nowhere/**" matches no file, so no change can be noticed']);
+  const plain = await runFixture(() => {});
+  for (const prefix of ["documents with a size budget", "cited sections", "code changed"]) assert.deepEqual(notesOf(plain, prefix), []);
+});
+
+test("pin --write shows the lines a whole-file pin now covers", () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-whole-"));
+  try {
+    const at = (file) => join(root, file);
+    for (const [file, text] of Object.entries(FILES)) { mkdirSync(dirname(at(file)), { recursive: true }); writeFileSync(at(file), text); }
+    writeFileSync(at("docs/whole.md"), "# Whole\n\n<!-- pin: weather/cli.py -->\n");
+    const [change] = syncPins(project(root, PROFILE), { write: true, files: ["docs/whole.md"] });
+    assert.equal(change.written, true);
+    assert.deepEqual(change.preview.lines.map((one) => one.line), [1, 2, 3]);
+    assert.equal(change.preview.lines[1].text, "def ttl():");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("an empty document has no lines", () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-empty-"));
+  try {
+    const at = (file) => join(root, file);
+    for (const [file, text] of Object.entries(FILES)) { mkdirSync(dirname(at(file)), { recursive: true }); writeFileSync(at(file), text); }
+    writeFileSync(at("docs/blank.md"), "");
+    writeFileSync(at("NOW.md"), "");
+    const manifest = gardenManifest(root, PROFILE);
+    assert.equal(manifest.descriptions.find((one) => one.file === "docs/blank.md").lines, 0);
+    assert.equal(manifest.stageCard.lines, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

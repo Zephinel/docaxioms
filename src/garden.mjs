@@ -2,7 +2,7 @@
 // Surfaces every K3 description document and the stage card, with line budgets, active code pins,
 // and codeToDocs mappings so a fresh reader or agent can run a structured fact-check audit.
 import { resolve } from "node:path";
-import { descriptionDocs, project } from "./check.mjs";
+import { descriptionDocs, lineCount, project } from "./check.mjs";
 import { parsePinComment } from "./pins.mjs";
 
 export function gardenManifest(root, profile) {
@@ -12,7 +12,7 @@ export function gardenManifest(root, profile) {
 
   const items = docs.map((file) => {
     const text = p.read(file);
-    const lines = text.trimEnd().split("\n").length;
+    const lines = lineCount(text);
     const pins = p.markdown(file).htmlComments.map(parsePinComment).filter((pin) => pin && !pin.malformed);
     const mappedCode = mappings
       .filter((mapping) => (Array.isArray(mapping.docs) ? mapping.docs : [mapping.docs]).includes(file))
@@ -32,7 +32,7 @@ export function gardenManifest(root, profile) {
   const stageCard = cardFile && p.isFile(cardFile)
     ? {
       file: cardFile,
-      lines: p.read(cardFile).trimEnd().split("\n").length,
+      lines: lineCount(p.read(cardFile)),
       chars: p.read(cardFile).length,
     }
     : null;

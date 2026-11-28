@@ -219,3 +219,9 @@ test("the printed check command changes into the project, and a POSIX shell read
     rmSync(base, { recursive: true, force: true });
   }
 });
+
+inProject("init names the files it made in full, even when the project path ends in a slash", async ({ root }) => {
+  const made = init(`${root}/`);
+  assert.ok(made.includes("AGENTS.md"), made.join(", "));
+  assert.ok(made.includes("docs/README.md"), made.join(", "));
+});
