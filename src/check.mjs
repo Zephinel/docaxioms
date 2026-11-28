@@ -322,8 +322,8 @@ export function descriptionDocs(p, extraExempt = []) {
     research?.items,
     card?.file,
   ].filter(Boolean));
-  // A log is named as a file or as a glob; a file name is compared as it is too, so that `[1]` in one stays a name.
-  const isLog = makeMatcher(log);
+  // A log is a file or a glob. A name of a file that is there is that file only, so that `[1]` in one stays a name.
+  const isLog = makeMatcher(asArray(log).filter((one) => !p.has(one)));
   const isExempt = makeMatcher(extraExempt);
   return p.currentDocs.filter((file) => {
     if (skipFiles.has(file) || isLog(file)) return false;
@@ -348,7 +348,7 @@ const CHECKS = [
     name: "core files are the pinned version",
     axioms: "A4, A6",
     level: "gate",
-    run: ({ bytes, inside, isFile, isFolder, all, inCore, profile }) => {
+    run: ({ at: at_, bytes, inside, isFile, isFolder, all, inCore, profile }) => {
       const { dir = "", files = {}, version, commit } = profile.core ?? {};
       const at = (file) => (dir ? `${dir}/${file}` : file);
       const versionProblem = version && version !== PACKAGE_VERSION
@@ -369,7 +369,8 @@ const CHECKS = [
       };
       // The core folder's .gitattributes keeps its files LF; it is docaxioms's, and holds that one line.
       const attributes = dir ? at(ATTRIBUTES_FILE) : undefined;
-      const attributesProblem = attributes && isFile(attributes) && toLf(bytes(attributes).toString("utf8")) !== ATTRIBUTES
+      const there = attributes && lstatSync(at_(attributes), { throwIfNoEntry: false });
+      const attributesProblem = there && !(there.isFile() && toLf(bytes(attributes).toString("utf8")) === ATTRIBUTES)
         ? [found("core-attributes", `${attributes}: does not hold the line docaxioms writes there (${ATTRIBUTES.trim()}); remove it, then run docaxioms update`, attributes)]
         : [];
       const findings = [
@@ -430,11 +431,14 @@ const CHECKS = [
       });
       // Documents not read above, such as history: only where a current document leads to an anchor of theirs.
       const current = new Set(p.currentDocs);
-      for (const file of p.currentDocs) {
+      const table = p.profile.decisions?.file;
+      for (const file of new Set([...p.currentDocs, ...(table && p.isFile(table) ? [table] : [])])) {
         for (const { target, path, anchor, outside, line } of p.links(file)) {
           if (outside || !anchor) continue;
           const doc = p.isFolder(path) ? readmeOf(path) : path;
-          if (current.has(doc) || !doc.endsWith(".md") || !p.isFile(doc) || !p.markdown(doc).ambiguous(anchor)) continue;
+          if (current.has(doc) || !doc.endsWith(".md") || !p.isFile(doc)) continue;
+          checked += 1;
+          if (!p.markdown(doc).ambiguous(anchor)) continue;
           findings.push(found("link-anchor-ambiguous", `${file}: ${target} names more than one place`, file, line));
         }
       }
@@ -459,7 +463,8 @@ const CHECKS = [
       const cite = new RegExp(`\\b${escape(id)}(\\d{1,4})\\b`, "g");
       const exempt = new RegExp(citeExempt ?? "^$");
       const missing = new Map();
-      let checked = 0;
+      // Each row is looked at for its number, and each citation for its row.
+      let checked = rows.length;
       for (const file of [...p.code, ...p.currentDocs].filter((name) => !exempt.test(name))) {
         const text = file.endsWith(".md") ? p.markdown(file).withoutFences : withoutFences(p.read(file));
         for (const match of text.matchAll(cite)) {
@@ -546,7 +551,6 @@ const CHECKS = [
     level: "gate",
     run: (p) => {
       const prefixes = (p.profile.pathPrefixes ?? []).map(escape).join("|");
-      if (!prefixes) return { findings: [], checked: 0 };
       const named = new RegExp(`^(?:${prefixes})[^\\s]*$`);
       const gone = p.profile.gonePaths ?? [];
       const elsewhere = new RegExp(p.profile.pathExempt ?? "^$");
@@ -554,8 +558,9 @@ const CHECKS = [
         .filter((path) => p.has(path.replace(/\/$/, "")))
         .map((path) => found("gone-path-exists", `${path} is listed in gonePaths in docaxioms.json, but it still exists`, path.replace(/\/$/, "")));
       const card = p.profile.card?.file;
-      let checked = 0;
-      const findings = [...descriptionDocs(p), ...(card && p.currentDocs.includes(card) ? [card] : [])]
+      let checked = gone.length;
+      const searched = prefixes ? [...descriptionDocs(p), ...(card && p.currentDocs.includes(card) ? [card] : [])] : [];
+      const findings = searched
         .filter((file) => !elsewhere.test(file))
         .flatMap((file) => p.markdown(file).inlineCodes.flatMap(({ value: path, line }) => {
           if (!named.test(path)) return [];
@@ -627,8 +632,8 @@ const CHECKS = [
         findings.push(found("file-unreadable", fileFault(p, research.items, "research.items"), research.items));
       } else if (research) {
         const items = p.markdown(research.items);
-        // Open items end at the heading whose whole line is `openUntil`.
-        const until = research.openUntil && items.sections.find((one) => one.line.trim() === research.openUntil.trim());
+        // Open items end at the heading whose whole line is `openUntil`, outside any list item or quote.
+        const until = research.openUntil && items.sections.find((one) => one.top && one.line.trim() === research.openUntil.trim());
         if (research.openUntil && !until) findings.push(found("items-heading-missing", `${research.items} has no heading "${research.openUntil}" (research.openUntil in docaxioms.json)`, research.items));
         // If the heading that ends the open items is missing, treat no item as open, so that unlinked research still fails.
         const lastOpenLine = until ? until.start : research.openUntil ? 0 : Infinity;

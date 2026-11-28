@@ -232,6 +232,8 @@ FAULTS.push(
 );
 // A decision withdrawn with no replacement says when and why in its status.
 FAULTS.push(["a decision links", ({ add }) => add("docs/adr.md", "| ADR-3 | x | y | withdrawn () | - |\n")]);
+// A log that names a file that is there is that file only: `[1]` in its name is not a set of characters.
+FAULTS.push(["paths named", ({ put, add }) => { put("docs/log[1].md", "# L\n"); put("docs/log1.md", "# One\n\n`weather/old.py`\n"); add("docs/index.md", "\n[l](log%5B1%5D.md) [o](log1.md)\n"); }, { ...PROFILE, log: ["docs/log.md", "docs/log[1].md"] }]);
 const rows = (profile) => (profile === "rows" ? { ...PROFILE, sections: [{ ...PROFILE.sections[0], cite: "\\bdesign (\\d+(?:\\.\\d+)*(?:-\\d+)?)\\b", rowTables: { 1.2: "### 1.2", 2: "## 2" } }] } : profile);
 // A case that changes only the profile is labelled by the settings it changes; one that changes files, by its code.
 const label = (change, profile) => (change.toString() === "() => {}" && profile && profile !== "rows"
@@ -310,6 +312,9 @@ ALLOWED.push(
 );
 ALLOWED.push(
   ["a decision withdrawn with when and why, its landing passage gone", ({ add }) => add("docs/adr.md", "| ADR-3 | x | y | withdrawn (2026-11-28: the feature was dropped) | - |\n")],
+);
+ALLOWED.push(
+  ["a heading inside a list item does not end the open items", (p) => { p.swap("docs/todo.md", "- wind:", "- note\n\n  ## Done\n\n- wind:"); p.add("docs/todo.md", "\n## Done\n\n- rain\n"); }, { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done" } }],
 );
 for (const [name, change, profile] of ALLOWED) test(`allowed: ${name}`, async () => assert.deepEqual(await failing(change, rows(profile)), []));
 

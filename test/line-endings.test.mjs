@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { check } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
 import { init, update } from "../src/manage.mjs";
@@ -117,3 +118,50 @@ test("docaxioms itself checks out its core and templates with LF", () => {
     }
   }
 });
+
+test("a docaxioms whose own core has CRLF puts nothing in a project", () => inRepository(async ({ base, root, at }) => {
+  const pkg = join(base, "pkg");
+  for (const part of ["src", "core", "templates", "package.json"]) cpSync(new URL(`../${part}`, import.meta.url), join(pkg, part), { recursive: true });
+  init(root, undefined);
+  const before = readFileSync(at("docaxioms/GUIDE.md"));
+  writeFileSync(join(pkg, "core/GUIDE.md"), crlf(readFileSync(join(pkg, "core/GUIDE.md"), "utf8")));
+  const other = await import(pathToFileURL(join(pkg, "src/manage.mjs")).href);
+  assert.throws(() => other.update(root, undefined), /CRLF/);
+  assert.deepEqual(readFileSync(at("docaxioms/GUIDE.md")), before);
+  const empty = join(base, "empty");
+  mkdirSync(empty);
+  assert.throws(() => other.init(empty, undefined), /CRLF/);
+  assert.deepEqual(readdirSync(empty), []);
+}));
+
+test("update writes through no symbolic link", { skip: process.platform === "win32" }, () => inRepository(async ({ base, root, at, read }) => {
+  init(root, undefined);
+  const outside = join(base, "outside");
+  renameSync(at("docaxioms"), outside);
+  rmSync(join(outside, ".gitattributes"));
+  symlinkSync(outside, at("docaxioms"));
+  const profile = read("docaxioms.json");
+  assert.throws(() => update(root, undefined), /symbolic link/);
+  assert.equal(existsSync(join(outside, ".gitattributes")), false);
+  assert.equal(read("docaxioms.json"), profile);
+}));
+
+test("a .gitattributes in the core folder that is not a file of its own fails the check", { skip: process.platform === "win32" }, () => inRepository(async ({ at, root, failing }) => {
+  init(root, undefined);
+  rmSync(at("docaxioms/.gitattributes"));
+  symlinkSync("../../elsewhere", at("docaxioms/.gitattributes"));
+  assert.deepEqual(await failing(), ["core-attributes docaxioms/.gitattributes"]);
+}));
+
+test("update finishes with a read-only .gitattributes, whether it must be rewritten or not", () => inRepository(async ({ at, root, read, failing }) => {
+  init(root, undefined);
+  toCrlf(at);
+  chmodSync(at("docaxioms/.gitattributes"), 0o444);
+  update(root, undefined);
+  assert.deepEqual(await failing(), []);
+  chmodSync(at("docaxioms/.gitattributes"), 0o644);
+  writeFileSync(at("docaxioms/.gitattributes"), crlf(ATTRIBUTES));
+  chmodSync(at("docaxioms/.gitattributes"), 0o444);
+  update(root, undefined);
+  assert.equal(read("docaxioms/.gitattributes"), ATTRIBUTES);
+}));

@@ -26,29 +26,28 @@ export function parseMarkdown(text) {
     if (!definitions.has(id)) definitions.set(id, node.url);
   });
 
-  // Headings with GitHub-identical anchors and section text slices.
+  // Headings with GitHub-identical anchors and section text slices. A section ends at the next heading of its level
+  // or higher in the same container, or with that container: a heading in a quote or a list item ends no other one.
   const slugger = new GithubSlugger();
   const sections = [];
-  visit(tree, "heading", (node) => {
+  visit(tree, "heading", (node, index, parent) => {
     const start = node.position.start.line - 1;
     // As the anchor is made from what is shown, HTML in a heading, a comment included, is no part of it.
     const title = toString(node, { includeHtml: false }).trim();
+    const next = parent.children.slice(index + 1).find((one) => one.type === "heading" && one.depth <= node.depth);
+    const end = next ? next.position.start.line - 1 : parent.type === "root" ? lines.length : parent.position.end.line;
     sections.push({
       level: node.depth,
       line: lines[start] ?? "",
       title,
       anchor: slugger.slug(title),
       start,
-      text: "",
+      end,
+      top: parent.type === "root",
+      text: lines.slice(start, end).join("\n"),
       node,
     });
   });
-  for (let i = 0; i < sections.length; i += 1) {
-    const current = sections[i];
-    const next = sections.slice(i + 1).find((candidate) => candidate.level <= current.level);
-    current.end = next ? next.start : lines.length;
-    current.text = lines.slice(current.start, current.end).join("\n");
-  }
 
   // Extract link and image targets from any AST subtree (inline + resolved references; footnotes excluded),
   // each with the line where it is written and whether it is an image.
@@ -166,10 +165,26 @@ export function parseMarkdown(text) {
 }
 
 const COMMENTS = /<!--[\s\S]*?(?:-->|$)/g;
-// An `<a ...>` tag, with `>` allowed inside its quoted values.
+// One pass over HTML takes, in order, a comment, an element whose content is not HTML, or a tag with its quoted
+// values; so nothing inside one of them is read as a tag of its own.
+const HTML_TOKEN = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea)\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/\1\s*>|$)|<([A-Za-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+// The attributes of a tag one by one, each with its value if it has one.
+const ATTRIBUTE = /([^\s"'=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|[^\s"'>]+))?/g;
 const A_TAG = /<a(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
-const A_NAME = /\s(?:id|name)\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
-const blank = (match) => match.replace(/[^\n]/g, " ");
+
+/** The names each `<a>` of `html` declares with `id` or `name`, and where the tag is. */
+function* declared(html) {
+  for (const match of html.matchAll(HTML_TOKEN)) {
+    if (match[2]?.toLowerCase() !== "a") continue;
+    // `id` and `name` of one tag that differ only in case are one name, as names are read without case.
+    const names = new Map();
+    for (const [, key, double, single] of match[3].matchAll(ATTRIBUTE)) {
+      const name = ["id", "name"].includes(key.toLowerCase()) ? double ?? single : undefined;
+      if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+    }
+    if (names.size) yield { names: [...names.values()], index: match.index };
+  }
+}
 
 // A block with nothing a reader sees: comments and `<a>` tags only, or a link definition.
 const isShell = (node) => {
@@ -193,15 +208,7 @@ function anchorsOf(tree, text, sections) {
   const parents = new Map();
   visit(tree, (node, index, parent) => { if (parent) parents.set(node, parent); });
   const slice = (node) => ({ at: node.position.start.offset, passage: text.slice(node.position.start.offset, node.position.end.offset) });
-  // The section of a heading, which ends inside the heading's own container.
-  const section = (heading) => {
-    const container = parents.get(heading);
-    const at = heading.position.start.offset;
-    if (container.type === "root") return { at, passage: sectionOf.get(heading).text };
-    const siblings = container.children;
-    const next = siblings.slice(siblings.indexOf(heading) + 1).find((one) => one.type === "heading" && one.depth <= heading.depth);
-    return { at, passage: text.slice(at, next ? next.position.start.offset : container.position.end.offset) };
-  };
+  const section = (heading) => ({ at: heading.position.start.offset, passage: sectionOf.get(heading).text });
   const after = (block) => {
     const siblings = parents.get(block).children;
     const next = siblings.slice(siblings.indexOf(block) + 1).find((one) => !isShell(one));
@@ -221,12 +228,8 @@ function anchorsOf(tree, text, sections) {
 
   const anchors = sections.map((one) => ({ name: one.anchor, line: one.start + 1, at: one.node.position.start.offset, passage: section(one.node).passage, heading: true }));
   visit(tree, "html", (node) => {
-    // Comments are blanked, not cut, so that the lines stay where they are.
-    const value = node.value.replace(COMMENTS, blank);
-    for (const tag of value.matchAll(A_TAG)) {
-      const names = new Set([...tag[0].matchAll(A_NAME)].map((match) => match[1] ?? match[2]));
-      if (!names.size) continue;
-      const line = node.position.start.line + value.slice(0, tag.index).split("\n").length - 1;
+    for (const { names, index } of declared(node.value)) {
+      const line = node.position.start.line + node.value.slice(0, index).split("\n").length - 1;
       const place = placeOf(node);
       for (const name of names) anchors.push({ name, line, ...place, heading: false });
     }

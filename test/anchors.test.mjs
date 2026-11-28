@@ -69,6 +69,7 @@ test("a name declared twice, or taken from a heading, is reported", async () => 
 test("what names one place is not reported", async () => {
   for (const body of [
     '<a id="ok" name="ok"></a>a',
+    '<a id="Ok" name="ok"></a>a',
     '<!-- <a id="ok"></a> -->\n\n<a id="ok"></a>a',
     '```\n<a id="ok"></a>\n```\n\n<a id="ok"></a>a',
     '<svg><linearGradient id="ok"/></svg>\n\n<a id="ok"></a>a',
@@ -83,4 +84,41 @@ test("documents may share a name, and history is looked at only where a link lea
   const files = { "README.md": '# p\n\n<a id="d"></a>a\n\n[o](other.md#d)\n', "other.md": '<a id="d"></a>a\n', "old/o.md": `# O\n\nOUT\n\n${twice}` };
   assert.deepEqual(await anchorFindings(files), []);
   assert.deepEqual(await anchorFindings({ ...files, "README.md": "# p\n\n[o](old/o.md#d)\n" }), ["link-anchor-ambiguous README.md 3"]);
+});
+
+test("text in a quoted value, or in a script, declares no anchor", () => {
+  for (const line of [`<a title='examples: id="phantom"' id="real"></a>`, `<div title='<a id="phantom">'><a id="real"></a></div>`, `<script>"<a id='phantom'>"</script><a id="real"></a>`, `<a data-x="1>" id="real"></a>`]) {
+    assert.equal(passage([line], "phantom"), undefined, line);
+    assert.notEqual(passage([line], "real"), undefined, line);
+  }
+});
+
+test("a heading in a quote or a list item does not end the section around it", () => {
+  const lines = ["# Top", "", "> # Nested", ">", "> in", "", "- ## Item", "", "after", "", "# Next"];
+  assert.equal(passage(lines, "top"), lines.slice(0, 10).join("\n"));
+  assert.equal(passage(lines, "nested"), "> # Nested\n>\n> in");
+});
+
+test("a link into history looked at for ambiguity is counted", async () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-anchors-"));
+  try {
+    mkdirSync(join(root, "old"));
+    writeFileSync(join(root, "old/o.md"), '# O\n\nOUT\n\n<a id="d"></a>a\n');
+    writeFileSync(join(root, "README.md"), "[o](old/o.md#d)\n");
+    const results = await check(root, { history: { dir: "old", banner: "OUT", erratum: "## Erratum " }, pathPrefixes: ["x/"], gonePaths: ["x/gone/"] });
+    assert.equal(results.find((one) => one.name.startsWith(CHECK)).checked, 1);
+    assert.equal(results.find((one) => one.name.startsWith("paths named")).checked, 1);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a decisions file outside the current documents is looked at for ambiguous landings too", async () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-anchors-"));
+  try {
+    mkdirSync(join(root, "old")); mkdirSync(join(root, "dec"));
+    writeFileSync(join(root, "old/o.md"), '# O\n\nOUT\n\n<a id="d"></a>a\n\n<a id="d"></a>b\n');
+    writeFileSync(join(root, "dec/d.md"), "# D\n\n| Id | W | D | Status | Landing |\n|---|---|---|---|---|\n| X-1 | a | b | withdrawn | [o](../old/o.md#d) |\n");
+    writeFileSync(join(root, "README.md"), "# p\n");
+    const results = await check(root, { ignore: ["dec"], decisions: { file: "dec/d.md", id: "X-" }, history: { dir: "old", banner: "OUT", erratum: "## Erratum " } });
+    assert.deepEqual(results.find((one) => one.name.startsWith(CHECK)).findings.map((one) => one.code), ["link-anchor-ambiguous"]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
