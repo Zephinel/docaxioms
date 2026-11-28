@@ -26,7 +26,7 @@ export function git(root, args, expected = [0]) {
   const run = spawnSync("git", ["-C", root, ...args], options());
   if (run.error) throw new Error(`git ${args[0]} could not run: ${run.error.message}`);
   if (!expected.includes(run.status)) throw failure(args, run);
-  return { status: run.status, out: run.stdout };
+  return { status: run.status, out: run.stdout, err: run.stderr };
 }
 
 const gitAbove = (root) => {
@@ -37,8 +37,9 @@ const gitAbove = (root) => {
 };
 
 /**
- * Whether `root` is in a git work tree. A folder outside any repository is not, and neither is one where git is
- * not installed and no `.git` is above it. Anything else that fails throws.
+ * Whether `root` is in a git work tree. A folder outside any repository is not, and neither is one that its
+ * repository ignores, or one where git is not installed and no `.git` is above it. Anything else that fails throws:
+ * a `.git` above that git cannot read is a broken repository, not a folder without one.
  */
 export function inGitRepo(root) {
   const args = ["rev-parse", "--is-inside-work-tree"];
@@ -48,16 +49,28 @@ export function inGitRepo(root) {
     throw new Error(`git was not found, but ${root} is in a git repository`);
   }
   if (run.error) throw new Error(`git could not run: ${run.error.message}`);
-  if (run.status === 0) return run.stdout.trim() === "true";
-  if (/not a git repository/i.test(run.stderr)) return false;
+  if (run.status === 0) {
+    if (run.stdout.trim() !== "true") return false;
+    // A project in a folder its repository ignores is not part of that repository: git lists none of its files.
+    const prefix = git(root, ["rev-parse", "--show-prefix"]).out.trim().replace(/\/$/, "");
+    if (!prefix) return true;
+    const top = git(root, ["rev-parse", "--show-toplevel"]).out.trim();
+    return git(top, ["check-ignore", "-q", "--", prefix], [0, 1]).status === 1;
+  }
+  if (/not a git repository/i.test(run.stderr) && !gitAbove(root)) return false;
   throw failure(args, run);
 }
 
-/** The commit `ref` names, or undefined when there is no such ref. A ref whose commit cannot be read throws. */
+/**
+ * The commit `ref` names (a tag gives the commit it tags), or undefined when there is no such ref. A ref that
+ * exists but whose commit cannot be read throws, and so does a ref git warns is broken. An expression such as
+ * `main^{commit}` reads its object to resolve, so for one git cannot tell "unreadable" from "not there".
+ */
 export function commitOf(root, ref) {
   const found = git(root, ["rev-parse", "--verify", "--quiet", ref], [0, 1]);
-  if (found.status) return undefined;
-  const id = found.out.trim();
-  git(root, ["cat-file", "-e", `${id}^{commit}`]);
-  return id;
+  if (found.status) {
+    if (found.err.trim()) throw new Error(`git rev-parse ${ref} failed: ${found.err.trim().split("\n")[0]}`);
+    return undefined;
+  }
+  return git(root, ["rev-parse", "--verify", `${found.out.trim()}^{commit}`]).out.trim();
 }

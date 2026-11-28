@@ -331,7 +331,7 @@ const CHECKS = [
         ? [`docaxioms.json pins docaxioms version ${version}, but the docaxioms running is version ${PACKAGE_VERSION}: run docaxioms update, or run version ${version}`]
         : [];
       const runningCommit = commit && FULL_SHA.test(commit) && existsSync(join(PACKAGE_ROOT, ".git"))
-        ? git(PACKAGE_ROOT, ["rev-parse", "HEAD"]).out.trim()
+        ? commitOf(PACKAGE_ROOT, "HEAD") ?? "no commit"
         : undefined;
       const commitProblem = runningCommit && runningCommit.toLowerCase() !== commit.toLowerCase()
         ? [`docaxioms.json pins docaxioms commit ${commit.slice(0, 8)}, but the docaxioms checkout running is at ${runningCommit.slice(0, 8)}: run docaxioms update, or check out ${commit.slice(0, 8)}`]
