@@ -201,7 +201,8 @@ export function update(project, commit, { acceptAxioms = false } = {}) {
     if (name !== basename(name)) stop(`docaxioms.json pins ${name}, which is not a file of the core folder`);
   }
   requireLfCore();
-  preflight(project, [...[...CORE(), ATTRIBUTES_FILE].map((name) => `${where}/${name}`), "docaxioms.json"]);
+  const names = new Set([...CORE(), ...Object.keys(pinned), ATTRIBUTES_FILE]);
+  preflight(project, [...[...names].map((name) => `${where}/${name}`), "docaxioms.json"]);
   for (const [name, pin] of Object.entries(pinned)) {
     // A copy that differs only in line endings, from a checkout that wrote CRLF, is the pinned one: update makes it LF.
     if (existsSync(join(dir, name)) && hash(join(dir, name)) !== pin && sha256Lf(readFileSync(join(dir, name))) !== pin) {

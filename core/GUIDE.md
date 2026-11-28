@@ -74,7 +74,7 @@ Every key is optional, and a check with nothing to look at passes. An unknown ke
 | `entries`, `reachable` | Where readers enter; the pattern of documents that must be reachable from there |
 | `codeExtensions`, `ignore` | What is code; folders to leave out |
 | `decisions` | `file`, `id` (the prefix, such as `ADR-`), `landedSection` (the heading from which rows have a status and a landing; none: all), `citeExempt` |
-| `log` | Dated log file(s) of finished steps, each a file or a glob (K1 records; excluded from K3 description checks and gardening) |
+| `log` | Dated log file(s) of finished steps, each a file or a glob, and the name of a file that is there means that file only (K1 records; excluded from K3 description checks and gardening) |
 | `sections` | Citations of numbered sections in code: `cite`, `files`, `document`, `rowTables` |
 | `pathPrefixes`, `pathExempt`, `gonePaths` | Paths named in documents that must exist; documents that may name other projects' paths; paths named as gone, which must stay gone |
 | `codeDocExempt` | Code that may name documents that are not there |

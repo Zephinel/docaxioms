@@ -122,3 +122,9 @@ test("a decisions file outside the current documents is looked at for ambiguous 
     assert.deepEqual(results.find((one) => one.name.startsWith(CHECK)).findings.map((one) => one.code), ["link-anchor-ambiguous"]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("a tag whose name only starts like script, style or textarea hides no anchor", () => {
+  for (const name of ["script-x", "style-guide", "textarea-box"]) {
+    assert.notEqual(passage([`<div><${name}><a id="real"></a></${name}></div>`], "real"), undefined, name);
+  }
+});
