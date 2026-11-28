@@ -16,7 +16,7 @@ npx --no-install docaxioms init . -d   # -d: the defaults, documents in docs/
 npx --no-install docaxioms check
 ```
 
-`init` writes `docaxioms/` (the pinned specification), `docaxioms.json` (the profile) and the starter documents it does not find, among them `CLAUDE.md` holding only `@AGENTS.md`, for a tool that reads that name: a bridge, not a dependency. The documents go in `docs/` unless `--docs <folder>` names another; at a terminal, `init` asks, and `-d` takes the defaults without asking. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
+`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and the starter documents it does not find, among them `CLAUDE.md` holding only `@AGENTS.md`, for a tool that reads that name: a bridge, not a dependency. The documents go in `docs/` unless `--docs <folder>` names another; at a terminal, `init` asks, and `-d` takes the defaults without asking. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
 
 ```text
 ok   core files are the pinned version (A4, A6)
@@ -35,7 +35,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `init <dir>` | Sets up a project; never overwrites its files. `--docs <folder>` puts the documents there instead of `docs/`; `-d` takes the defaults without asking |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
 
-`check`, `pin` and `garden` take `--root <dir>`; `check` and `garden` also take `--json`. In `check --json`, each result lists its `findings`, each with a `code` that names its kind, a `message`, and a `file` and `line` where it is in one place (a project check's findings have the code `project` and no place); `checked` counts the objects a check looked at, so that 0 shows it looked at nothing. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too.
+`check`, `pin` and `garden` take `--root <dir>`; `check` and `garden` also take `--json`. In `check --json`, each result lists its `findings`, each with a `code` that names its kind, a `message`, and a `file` and `line` where it is in one place (a project check's findings have the code `project` and no place); `checked` counts the objects a check looked at, so that 0 shows it looked at nothing. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too. The core is compared byte for byte; if a checkout wrote it with CRLF, `update` makes it LF again.
 
 ### Profile checks
 

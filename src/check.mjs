@@ -4,12 +4,12 @@
 // Per M2 (A6, A7), every check has a level:
 //   - "gate": predicate is precise; fails exit code 1 on any problem.
 //   - "aid":  review aid; prints findings and counts without failing exit code (unless --strict-aids).
-import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { toString } from "mdast-util-to-string";
 import picomatch from "picomatch";
+import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { extractLinkTargets, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { pinFindings } from "./pins.mjs";
@@ -124,6 +124,10 @@ export function project(root, given) {
     if (!cache.has(file)) cache.set(file, readFileSync(at(file), "utf8"));
     return cache.get(file);
   };
+  const bytes = (file) => {
+    if (!inside(file)) throw new Error(`${file} leads outside the repository`);
+    return readFileSync(at(file));
+  };
   // has, isFile and isFolder look only inside the repository: a path that leads outside is never there.
   const has = (file) => inside(file) && existsSync(at(file));
   const isFile = (file) => has(file) && statSync(at(file)).isFile();
@@ -187,6 +191,7 @@ export function project(root, given) {
     given,
     profile,
     read,
+    bytes,
     has,
     isFile,
     isFolder,
@@ -343,7 +348,7 @@ const CHECKS = [
     name: "core files are the pinned version",
     axioms: "A4, A6",
     level: "gate",
-    run: ({ read, inside, isFile, isFolder, all, inCore, profile }) => {
+    run: ({ bytes, inside, isFile, isFolder, all, inCore, profile }) => {
       const { dir = "", files = {}, version, commit } = profile.core ?? {};
       const at = (file) => (dir ? `${dir}/${file}` : file);
       const versionProblem = version && version !== PACKAGE_VERSION
@@ -355,16 +360,27 @@ const CHECKS = [
       const commitProblem = runningCommit && runningCommit.toLowerCase() !== commit.toLowerCase()
         ? [found("core-commit", `docaxioms.json pins docaxioms commit ${commit.slice(0, 8)}, but the docaxioms checkout running is at ${runningCommit.slice(0, 8)}: run docaxioms update, or check out ${commit.slice(0, 8)}`, "docaxioms.json")]
         : [];
+      const changed = (file, hash) => {
+        const content = bytes(at(file));
+        if (sha256(content) === hash) return [];
+        return sha256Lf(content) === hash
+          ? [found("core-line-endings", `${at(file)}: differs from the pinned version only in line endings: run docaxioms update`, at(file))]
+          : [found("core-changed", `${at(file)}: differs from the pinned version. It is a copy from docaxioms: change it in docaxioms, then run docaxioms update`, at(file))];
+      };
+      // The core folder's .gitattributes keeps its files LF; it is docaxioms's, and holds that one line.
+      const attributes = dir ? at(ATTRIBUTES_FILE) : undefined;
+      const attributesProblem = attributes && isFile(attributes) && toLf(bytes(attributes).toString("utf8")) !== ATTRIBUTES
+        ? [found("core-attributes", `${attributes}: does not hold the line docaxioms writes there (${ATTRIBUTES.trim()}); remove it, then run docaxioms update`, attributes)]
+        : [];
       const findings = [
+        ...attributesProblem,
         ...versionProblem,
         ...commitProblem,
         ...Object.entries(files).flatMap(([file, hash]) => (!isFile(at(file))
           ? [found("file-unreadable", fileFault({ inside, isFolder, isFile }, at(file), "core.files"), at(file))]
-          : createHash("sha256").update(read(at(file))).digest("hex") === hash
-            ? []
-            : [found("core-changed", `${at(file)}: differs from the pinned version. It is a copy from docaxioms: change it in docaxioms, then run docaxioms update`, at(file))])),
+          : changed(file, hash))),
         ...all
-          .filter((file) => inCore(file) && !(file.slice(dir.length + 1) in files))
+          .filter((file) => inCore(file) && file !== attributes && !(file.slice(dir.length + 1) in files))
           .map((file) => found("core-extra", `${file}: is in the core folder but is not one of the core files`, file)),
       ];
       return { findings, checked: Object.keys(files).length };
@@ -582,7 +598,7 @@ const CHECKS = [
         const open = until ? items.withoutCode.split("\n").slice(0, until.start).join("\n") : research.openUntil ? "" : items.withoutCode;
         for (const file of p.currentDocs.filter((name) => name.startsWith(`${research.dir}/`) && !name.endsWith("/README.md"))) {
           checked += 1;
-          if (!/^Status: open \(.+\)$/m.test(p.read(file).split("\n").slice(0, 12).join("\n"))) {
+          if (!/^Status: open \(.+\)$/m.test(toLf(p.read(file)).split("\n").slice(0, 12).join("\n"))) {
             findings.push(found("research-status", `${file}: open research must have \`Status: open (<item>)\` in its first lines; move done or dropped research to history`, file));
           } else if (!open.includes(file.split("/").pop())) {
             findings.push(found("research-unlinked", `${file}: no open item in ${research.items} links to this research`, file));
@@ -675,7 +691,7 @@ const CHECKS = [
       if (!card) return { findings: [], checked: 0 };
       const fault = fileFault(p, card.file, "card.file");
       if (fault) return { findings: [found("file-unreadable", fault, card.file)], checked: 0 };
-      const text = p.read(card.file);
+      const text = toLf(p.read(card.file));
       const lines = lineCount(text);
       const findings = [
         ...(card.maxLines && lines > card.maxLines ? [`${card.file}: ${lines} lines, more than the ${card.maxLines} allowed`] : []),
@@ -700,7 +716,7 @@ const CHECKS = [
         if (!measured.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document that is not exempt, so nothing was measured`);
         return measured
           .flatMap((file) => {
-            const text = p.read(file);
+            const text = toLf(p.read(file));
             const lines = lineCount(text);
             return [
               ...(rule.maxLines && lines > rule.maxLines ? [`${file}: ${lines} lines, more than the ${rule.maxLines} allowed`] : []),
@@ -722,8 +738,8 @@ const CHECKS = [
       const { base, degraded } = resolveBase(p.root, history.base);
       const notes = degraded ? [degraded] : [];
       if (!base) return { findings: [], notes, checked: 0 };
-      // Only a link's target may change: titles, code and prose are compared as they are.
-      const bare = (text) => withoutLinkTargets(text).replace(/\n+$/, "");
+      // Only a link's target may change: titles, code and prose are compared as they are, with CRLF read as LF.
+      const bare = (text) => withoutLinkTargets(toLf(text)).replace(/\n+$/, "");
       const diff = git(p.root, ["diff", "--name-status", "--no-renames", "--relative", "--diff-filter=MD", "-z", base, "--", history.dir]).out;
       const changed = diff
         .split("\0")

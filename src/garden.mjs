@@ -3,6 +3,7 @@
 // and codeToDocs mappings so a fresh reader or agent can run a structured fact-check audit.
 import { resolve } from "node:path";
 import { descriptionDocs, lineCount, project } from "./check.mjs";
+import { toLf } from "./eol.mjs";
 import { parsePinComment } from "./pins.mjs";
 
 export function gardenManifest(root, profile) {
@@ -11,7 +12,7 @@ export function gardenManifest(root, profile) {
   const mappings = p.profile.codeToDocs ?? [];
 
   const items = docs.map((file) => {
-    const text = p.read(file);
+    const text = toLf(p.read(file));
     const lines = lineCount(text);
     const pins = p.markdown(file).htmlComments.map(parsePinComment).filter((pin) => pin && !pin.malformed);
     const mappedCode = mappings
@@ -33,7 +34,7 @@ export function gardenManifest(root, profile) {
     ? {
       file: cardFile,
       lines: lineCount(p.read(cardFile)),
-      chars: p.read(cardFile).length,
+      chars: toLf(p.read(cardFile)).length,
     }
     : null;
 
