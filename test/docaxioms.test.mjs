@@ -309,3 +309,18 @@ inProject("a documents folder with a dot is matched as written, not as a pattern
   const reach = (await check(root, profile())).find((r) => r.name.startsWith("every current document is reachable"));
   assert.deepEqual(reach.problems, ["doc.v1/orphan.md"]);
 });
+
+inProject("a new project's decision prefix is D-, so that a D1 in prose cites no decision", async ({ root, at, profile }) => {
+  init(root, "c1");
+  assert.equal(profile().decisions.id, "D-");
+  appendFileSync(at("docs/README.md"), "\nThe D1 and D3 sizes.\n");
+  assert.deepEqual(await failing(root, profile()), []);
+  appendFileSync(at("docs/README.md"), "\nSee D-9.\n");
+  assert.deepEqual(await failing(root, profile()), ["decision numbers are unique, and every cited decision exists"]);
+});
+inProject("update keeps a project's own decision prefix", async ({ root, at, profile }) => {
+  init(root, "c1");
+  writeFileSync(at("docaxioms.json"), JSON.stringify({ ...profile(), decisions: { ...profile().decisions, id: "D" } }));
+  update(root, "c2");
+  assert.equal(profile().decisions.id, "D");
+});
