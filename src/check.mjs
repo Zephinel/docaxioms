@@ -4,13 +4,13 @@
 // Per M2 (A6, A7), every check has a level:
 //   - "gate": predicate is precise; fails exit code 1 on any problem.
 //   - "aid":  review aid; prints findings and counts without failing exit code (unless --strict-aids).
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { toString } from "mdast-util-to-string";
 import picomatch from "picomatch";
+import { commitOf, git, inGitRepo } from "./git.mjs";
 import { extractLinkTargets, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { verifyPins } from "./pins.mjs";
 import { profileProblems, usableProfile } from "./profile.mjs";
@@ -56,40 +56,15 @@ function makeMatcher(patterns) {
   return picomatch(list, { dot: true });
 }
 
-// Messages in English, so that "not a git repository" can be told from a failure; output of any size.
-const gitOptions = () => ({ encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 30 });
-
-/**
- * Runs git. An exit code not in `expected` throws: a failure is never read as an empty result (A6).
- * Returns the exit code and what git printed.
- */
-function git(root, args, expected = [0]) {
-  const run = spawnSync("git", ["-C", root, ...args], gitOptions());
-  if (run.error) throw new Error(`git ${args[0]} could not run: ${run.error.message}`);
-  if (!expected.includes(run.status)) {
-    throw new Error(`git ${args.join(" ")} failed: ${run.stderr.trim().split("\n")[0] || `exit code ${run.status}`}`);
-  }
-  return { status: run.status, out: run.stdout };
-}
-
-/** Whether `root` is in a git work tree. No git, or a folder outside any repository, is not; any other failure throws. */
-function inGitRepo(root) {
-  const run = spawnSync("git", ["-C", root, "rev-parse", "--is-inside-work-tree"], gitOptions());
-  if (run.error?.code === "ENOENT") return false;
-  if (run.status === 0) return run.stdout.trim() === "true";
-  if (/not a git repository/i.test(run.stderr)) return false;
-  return git(root, ["rev-parse", "--is-inside-work-tree"]).out.trim() === "true";
-}
-
 /** The commit to compare with: the merge base with `wantedBase`, else HEAD; any fallback is reported (A6). */
 function resolveBase(root, wantedBase) {
   const target = wantedBase ?? "origin/main";
   const none = { base: null, degraded: "there is no commit to compare with (this is not a git repository, or it has no commits yet), so nothing was compared" };
   if (!inGitRepo(root)) return none;
-  const head = git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], [0, 1]);
-  if (head.status) return none;
-  const fallback = { base: head.out.trim(), degraded: `base "${target}" was not found, or it shares no history with HEAD, so HEAD was used instead (committed changes were not compared)` };
-  if (git(root, ["rev-parse", "--verify", "--quiet", `${target}^{commit}`], [0, 1]).status) return fallback;
+  const head = commitOf(root, "HEAD");
+  if (!head) return none;
+  const fallback = { base: head, degraded: `base "${target}" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so HEAD was used instead (committed changes were not compared)` };
+  if (!commitOf(root, target)) return fallback;
   // Exit code 1: the two share no history. Anything else is a failure.
   const merged = git(root, ["merge-base", target, "HEAD"], [0, 1]);
   return merged.status ? fallback : { base: merged.out.trim(), degraded: null };
@@ -100,7 +75,8 @@ function changedFiles(root, baseRef) {
   const { base, degraded } = resolveBase(root, baseRef);
   if (!base) return { files: null, degraded };
   const files = new Set();
-  for (const file of git(root, ["diff", "--name-only", "-z", base]).out.split("\0")) if (file) files.add(file);
+  // Paths from the project's root, also when it is a folder inside a larger repository, as `ls-files` gives them.
+  for (const file of git(root, ["diff", "--name-only", "--relative", "-z", base]).out.split("\0")) if (file) files.add(file);
   for (const file of git(root, ["ls-files", "-z", "--others", "--exclude-standard"]).out.split("\0")) if (file) files.add(file);
   return { files, degraded };
 }
@@ -657,10 +633,9 @@ const CHECKS = [
       const problems = (p.profile.budgets ?? []).flatMap((rule) => {
         const isMatch = makeMatcher(rule.files);
         const isExempt = makeMatcher(rule.exempt);
-        const matched = p.currentDocs.filter(isMatch);
-        if (!matched.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document, so nothing was measured`);
-        return matched
-          .filter((file) => !isExempt(file))
+        const measured = p.currentDocs.filter((file) => isMatch(file) && !isExempt(file));
+        if (!measured.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document that is not exempt, so nothing was measured`);
+        return measured
           .flatMap((file) => {
             const text = p.read(file);
             const lines = lineCount(text);
@@ -686,7 +661,7 @@ const CHECKS = [
       if (!base) return { problems: [], notes };
       // Only a link's target may change: titles, code and prose are compared as they are.
       const bare = (text) => withoutLinkTargets(text).replace(/\n+$/, "");
-      const diff = git(p.root, ["diff", "--name-status", "--no-renames", "--diff-filter=MD", "-z", base, "--", history.dir]).out;
+      const diff = git(p.root, ["diff", "--name-status", "--no-renames", "--relative", "--diff-filter=MD", "-z", base, "--", history.dir]).out;
       const problems = diff
         .split("\0")
         .filter(Boolean)
@@ -694,7 +669,7 @@ const CHECKS = [
         .flatMap(([kind, file]) => {
           if (file.endsWith("/README.md")) return [];
           if (kind === "D") return [`${file}: a history file was deleted; history files are kept as records`];
-          const before = bare(git(p.root, ["show", `${base}:${file}`]).out);
+          const before = bare(git(p.root, ["show", `${base}:./${file}`]).out);
           const now = bare(p.read(file));
           // As it was, then nothing, or a dated erratum: the whole text, so that no line elsewhere can pass as part of it.
           const grown = now.startsWith(before) ? now.slice(before.length) : undefined;
@@ -729,14 +704,15 @@ const CHECKS = [
       const problems = [];
       const notes = [];
       for (const mapping of mappings) {
-        if (!p.all.some(makeMatcher(mapping.code))) notes.push(`codeToDocs code ${JSON.stringify(mapping.code)} matches no file, so no change can be noticed`);
+        const matchCode = makeMatcher(mapping.code);
         const { files: changed, degraded } = getChanged(mapping.base);
+        // A file deleted on this branch still counts: its deletion is a change.
+        if (!p.all.some(matchCode) && ![...(changed ?? [])].some(matchCode)) notes.push(`codeToDocs code ${JSON.stringify(mapping.code)} matches no file, so no change can be noticed`);
         if (degraded && !notedDegraded.has(degraded)) {
           notedDegraded.add(degraded);
           notes.push(degraded);
         }
         if (!changed || !changed.size) continue;
-        const matchCode = makeMatcher(mapping.code);
         const touchedCode = [...changed].filter((file) => matchCode(file));
         if (!touchedCode.length) continue;
         const sample = touchedCode.slice(0, 3).join(", ") + (touchedCode.length > 3 ? ` (+${touchedCode.length - 3})` : "");
@@ -823,7 +799,13 @@ export async function check(root, given) {
       ...rest.map(({ name, axioms, level = "gate" }) => ({ name, axioms, level, problems: [], notes: [], errors: ["not run: docaxioms.json is not a JSON object"] })),
     ];
   }
-  const p = project(resolve(root), given);
+  // When the repository cannot be read, for instance git fails to list its files, no check can run (A6).
+  let p;
+  try {
+    p = project(resolve(root), given);
+  } catch (error) {
+    return CHECKS.map(({ name, axioms, level = "gate" }) => ({ name, axioms, level, problems: [], notes: [], errors: [`not run: ${why(error)}`] }));
+  }
   const { profile } = p;
   const results = [];
   for (const one of CHECKS) results.push(await runCheck(one, p));
