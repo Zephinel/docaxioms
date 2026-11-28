@@ -100,7 +100,7 @@ test("each check of its own says how many objects it looked at", async () => {
     "core files are the pinned version": 1,
     "anchors are unique in a document": 7,
     "links and anchors resolve": 6,
-    "decision numbers are unique, and every cited decision exists": 3,
+    "decision numbers are unique, and every cited decision exists": 5,
     "cited sections exist": 1,
     "documents named in code exist": 1,
     "paths named in current documents exist": 1,
@@ -123,4 +123,15 @@ test("a check with nothing to look at says it looked at nothing", async () => {
   const idle = results.find((result) => result.name === "code pins match the current source");
   assert.equal(idle.checked, 0);
   assert.equal(results.find((result) => result.name === "the stage card stays within its size limits").checked, 0);
+});
+
+test("a check that reports something says it looked at something", async () => {
+  const results = await run(
+    { "README.md": "# p\n", "adr.md": "| ADR-1 | a |\n| ADR-1 | b |\n", "x/gone/a": "a" },
+    { entries: ["README.md"], decisions: { file: "adr.md", id: "ADR-", citeExempt: "." }, gonePaths: ["x/gone/"] },
+  );
+  for (const name of ["decision numbers", "paths named"]) {
+    const one = results.find((result) => result.name.startsWith(name));
+    assert.ok(one.findings.length && one.checked > 0, `${name}: ${one.findings.length} findings, ${one.checked} looked at`);
+  }
 });

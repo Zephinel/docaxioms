@@ -27,7 +27,7 @@ Documents are named here by their role. The profile says which file plays each r
 | What changed | Update | What to write | Why |
 |---|---|---|---|
 | The owner decided something | 1. The passage it changes<br>2. The decisions | In the passage: what is now so, with the decision's id. In the decisions: a new row with the id, what was asked, what was decided in the owner's words, its status, and its landing. Record only what the owner decided. | A0 |
-| A decision is overturned | The old decision's row | Set its status to `superseded by <id>` or `partly superseded (<what> by <id>)`. Leave the rest of the old row as it is. | A5 |
+| A decision is overturned | The old decision's row | Set its status to `superseded by <id>` or `partly superseded (<what> by <id>)`. Leave the rest of the old row as it is, except a landing link whose passage moved or is gone (as for a withdrawal). | A5 |
 | The owner withdrew a decision, and none replaces it | 1. The passage it changed<br>2. The old decision's row | In the passage: what is so now. In the row: status `withdrawn (<when, why>)`, and leave the rest as it is; if the passage its landing links to moved, change the link target, and if it is gone, write `-`. Never delete a row or reuse its id. A row with no status column stays as it is: record the withdrawal as a new row. | A0, A5, A8 |
 | How something behaves | The one description of it | Change it in the same task as the behaviour. Say what is true now. If the passage must mention past behaviour, mark that part as a record; better, leave past changes to the decisions or history. | A2, A3, M1 |
 | A limit became known | The document of limits, or the design | The limit, written there and not in the plan: the plan holds only what is still to be done. | M1 |
