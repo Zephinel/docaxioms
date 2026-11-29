@@ -3,6 +3,7 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { check, logFiles, makeMatcher, project, reachableFrom, resolveTarget } from "./check.mjs";
+import { relaxations } from "./relaxations.mjs";
 
 const AGENTS = "AGENTS.md";
 const BRIDGE = "CLAUDE.md";
@@ -136,8 +137,9 @@ function budgetFailures(p) {
 }
 
 /**
- * { replaced, failing }: what init renamed and where it is now, and everything that does not pass. Mechanical
- * acceptance passes when `failing` is empty. It does not show that what was moved is still right.
+ * { replaced, failing, pending, recorded, notes, inferred }: what init renamed and where it is now (undefined when
+ * there is no record of init, so that it is not known), everything that does not pass, and what is looser than the template (relaxations.mjs). Mechanical acceptance passes when `failing`
+ * is empty; the rest does not change that. It does not show that what was moved is still right.
  */
 export async function onboard(root, given) {
   const results = await check(root, given);
@@ -150,11 +152,12 @@ export async function onboard(root, given) {
     p = project(realpathSync(root), given);
   } catch (error) {
     // Every check has said why already; without them, say it here, so that this is never a pass.
-    return { replaced: [], failing: errors.length ? errors : [failure("check-not-run", error.message)] };
+    return { failing: errors.length ? errors : [failure("check-not-run", error.message)], pending: [], recorded: { count: 0, by: [] }, notes: [] };
   }
   const replaced = transitions(p);
   return {
-    replaced,
+    ...relaxations(p, new Set(replaced.filter((one) => one.state === "here").map((one) => one.to))),
+    replaced: p.profile.init ? replaced : undefined,
     failing: [
       ...errors,
       ...gates,

@@ -169,11 +169,25 @@ try {
   if (command === "onboard") {
     const { values } = parseArgs({ args: rest, options: { root: { type: "string", default: "." } } });
     const root = resolve(values.root);
-    const { replaced, failing } = await onboard(root, loadProfile(root));
+    const { replaced, failing, pending, recorded, notes, inferred } = await onboard(root, loadProfile(root));
     // First, what init replaced: a record that was cut short shows here and in the diff, nowhere else.
     const where = ({ from, to, archive, state }) => `${from} (${state === "here" ? `still at ${to}` : state === "retired" ? `retired to ${archive}` : `${to} is gone`})`;
-    console.log(`replaced at init: ${replaced.map(where).join(", ") || "nothing"}`);
+    console.log(`replaced at init: ${replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
     for (const { message } of failing) console.log(`FAIL ${message}`);
+    if (inferred !== undefined) {
+      console.log(`note the documents folder was not recorded and cannot be verified; compared as if it were ${inferred}/, which may list too much or too little`);
+    }
+    for (const note of notes) console.log(`note ${note}`);
+    // Reported, never a failure: whether to allow them is the owner's.
+    if (pending.length) {
+      console.log(`compared with the template of docaxioms ${packageVersion()}; owner to confirm: ${pending.length}`);
+      for (const line of pending) console.log(`  ${line}`);
+      console.log("to record what the owner allows: a decision with status active that links to a section, by its anchor,");
+      console.log("which mentions the decision and holds these lines in a ```docaxioms-allow block");
+    }
+    if (recorded.count) {
+      console.log(`${recorded.count} looser than the template and recorded in ${recorded.by.join(", ")}; only the repository's record was read, not who approved it`);
+    }
     console.log(failing.length
       ? `${failing.length} to fix before mechanical acceptance passes`
       : "mechanical acceptance passed; whether what was moved is still right is for the owner to spot-check");

@@ -366,3 +366,10 @@ export function extractLinkTargets(snippet, extraDefinitions = new Map()) {
   });
   return targets;
 }
+
+/** What each code block of `text` marked `lang` holds. */
+export function codeBlocks(text, lang) {
+  const found = [];
+  visit(parser.parse(text), "code", (node) => { if (node.lang === lang) found.push(node.value); });
+  return found;
+}
