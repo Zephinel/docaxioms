@@ -24,7 +24,7 @@ const MAX_PREVIEW_LINES = 12;
 export function parsePinComment(comment) {
   if (!PIN_ATTEMPT.test(comment.body)) return null;
   const match = PIN_PATTERN.exec(comment.body);
-  if (!match) {
+  if (!match || comment.open) {
     return { ...comment, malformed: true };
   }
   const [, rawPath, startStr, endStr, hash] = match;
@@ -122,7 +122,7 @@ export function inspectPins(p, wanted = () => true, wantedDoc = () => true) {
       const pin = parsePinComment(comment);
       if (!pin || !wanted(file, pin.line)) continue;
       if (pin.malformed) {
-        records.push({ file, pin, status: "malformed", detail: `pin comment \`${comment.raw.trim()}\` is not in the form <!-- pin: path#Lstart-Lend@hash -->` });
+        records.push({ file, pin, status: "malformed", detail: `pin comment \`${comment.raw.trim().split(/\r?\n/)[0]}\` is not in the form <!-- pin: path#Lstart-Lend@hash -->` });
         continue;
       }
       const resolved = resolvePinPath(file, pin.rawPath);
@@ -215,30 +215,36 @@ export function inspectPins(p, wanted = () => true, wantedDoc = () => true) {
   return records;
 }
 
+/** What is wrong with the pin of one record from `inspectPins`, without its location. */
+function pinMessage(record) {
+  const { file, pin, status } = record;
+  if (status === "unpinned") return `${pin.rawPath} has no hash yet (it would be @${record.actual}); review the passage, then run docaxioms pin --write --file ${file}`;
+  if (status === "moved") {
+    const [newStart, newEnd] = record.movedTo;
+    const oldRange = pin.startLine === pin.endLine ? `L${pin.startLine}` : `L${pin.startLine}-L${pin.endLine}`;
+    const newRange = newStart === newEnd ? `L${newStart}` : `L${newStart}-L${newEnd}`;
+    return `${pin.rawPath}#${oldRange} moved to #${newRange} unchanged (hash @${pin.hash}); run docaxioms pin --relocate to update the line numbers`;
+  }
+  if (status === "ambiguous-move") {
+    const locs = record.matches.map(([s, e]) => (s === e ? `L${s}` : `L${s}-L${e}`)).join(", ");
+    return `${pin.rawPath} @${pin.hash} now matches more than one place (${locs}); set the line range by hand`;
+  }
+  if (status === "changed") return `${pin.rawPath} changed (pinned @${pin.hash}, now @${record.actual}); review the passage, then run docaxioms pin --write --file ${file}`;
+  return record.detail;
+}
+
+/** Every pin of the current documents, and a finding for each one that does not match. */
+export function pinFindings(p) {
+  const records = inspectPins(p);
+  const findings = records
+    .filter((record) => record.status !== "ok")
+    .map((record) => ({ code: `pin-${record.status}`, message: `${record.file}:${record.pin.line}: ${pinMessage(record)}`, file: record.file, line: record.pin.line }));
+  return { findings, checked: records.length };
+}
+
 /** Hard gate (A2, A6): fail on any pin that does not match at its pinned location (including shifted lines). */
 export function verifyPins(p) {
-  const problems = [];
-  for (const record of inspectPins(p)) {
-    const { file, pin, status } = record;
-    const loc = `${file}:${pin.line}`;
-    if (status === "ok") continue;
-    if (status === "malformed" || status === "outside-root" || status === "missing" || status === "invalid-range") {
-      problems.push(`${loc}: ${record.detail}`);
-    } else if (status === "unpinned") {
-      problems.push(`${loc}: ${pin.rawPath} has no hash yet (it would be @${record.actual}); review the passage, then run docaxioms pin --write --file ${file}`);
-    } else if (status === "moved") {
-      const [newStart, newEnd] = record.movedTo;
-      const oldRange = pin.startLine === pin.endLine ? `L${pin.startLine}` : `L${pin.startLine}-L${pin.endLine}`;
-      const newRange = newStart === newEnd ? `L${newStart}` : `L${newStart}-L${newEnd}`;
-      problems.push(`${loc}: ${pin.rawPath}#${oldRange} moved to #${newRange} unchanged (hash @${pin.hash}); run docaxioms pin --relocate to update the line numbers`);
-    } else if (status === "ambiguous-move") {
-      const locs = record.matches.map(([s, e]) => (s === e ? `L${s}` : `L${s}-L${e}`)).join(", ");
-      problems.push(`${loc}: ${pin.rawPath} @${pin.hash} now matches more than one place (${locs}); set the line range by hand`);
-    } else if (status === "changed") {
-      problems.push(`${loc}: ${pin.rawPath} changed (pinned @${pin.hash}, now @${record.actual}); review the passage, then run docaxioms pin --write --file ${file}`);
-    }
-  }
-  return problems;
+  return pinFindings(p).findings.map((one) => one.message);
 }
 
 /**

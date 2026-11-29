@@ -4,15 +4,15 @@
 // Per M2 (A6, A7), every check has a level:
 //   - "gate": predicate is precise; fails exit code 1 on any problem.
 //   - "aid":  review aid; prints findings and counts without failing exit code (unless --strict-aids).
-import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { toString } from "mdast-util-to-string";
 import picomatch from "picomatch";
+import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
-import { extractLinkTargets, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
-import { verifyPins } from "./pins.mjs";
+import { clash, extractLinkTargets, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
+import { pinFindings } from "./pins.mjs";
 import { profileProblems, usableProfile } from "./profile.mjs";
 
 export { withoutFences };
@@ -26,6 +26,15 @@ const asArray = (value) => (Array.isArray(value) ? value : value ? [value] : [])
 const safeDecode = (text) => {
   try { return decodeURIComponent(text); } catch { return text; }
 };
+
+/**
+ * One finding: `code` names its kind and stays the same across versions, `message` is what a person reads, and
+ * `file` and `line` say where it is, when it is in one place.
+ */
+const found = (code, message, file, line) => ({ code, message, ...(file !== undefined && { file }), ...(line !== undefined && { line }) });
+
+/** The line of `index` in `text`. */
+const lineAt = (text, index) => text.slice(0, index).split("\n").length;
 
 /** Why a file that docaxioms.json names at `setting` cannot be read, or undefined when it can. */
 function fileFault(p, file, setting) {
@@ -115,6 +124,10 @@ export function project(root, given) {
     if (!cache.has(file)) cache.set(file, readFileSync(at(file), "utf8"));
     return cache.get(file);
   };
+  const bytes = (file) => {
+    if (!inside(file)) throw new Error(`${file} leads outside the repository`);
+    return readFileSync(at(file));
+  };
   // has, isFile and isFolder look only inside the repository: a path that leads outside is never there.
   const has = (file) => inside(file) && existsSync(at(file));
   const isFile = (file) => has(file) && statSync(at(file)).isFile();
@@ -166,8 +179,11 @@ export function project(root, given) {
   const sections = (file) => markdown(file).sections;
   const passage = (file, anchor) => markdown(file).passage(anchor);
   const links = (file) => markdown(file)
-    .links()
-    .map((target) => targetOf(file, target))
+    .linkSites()
+    .map(({ url, line, image }) => {
+      const target = targetOf(file, url);
+      return target && { ...target, line, image };
+    })
     .filter(Boolean);
 
   return {
@@ -175,6 +191,7 @@ export function project(root, given) {
     given,
     profile,
     read,
+    bytes,
     has,
     isFile,
     isFolder,
@@ -229,6 +246,7 @@ export function decisionRows(p) {
       rowsByLine.set(lineIndex, {
         number: Number(match[1]),
         name: `${id}${match[1]}`,
+        line: lineIndex + 1,
         status,
         landing,
         landingTargets: landed && cells[4] ? md.linksIn(cells[4]) : undefined,
@@ -249,6 +267,7 @@ export function decisionRows(p) {
     rowsByLine.set(lineIndex, {
       number: Number(match[1]),
       name: `${id}${match[1]}`,
+      line: lineIndex + 1,
       status: landed ? cells[3] : undefined,
       landing,
       landingTargets: landing !== undefined ? extractLinkTargets(landing, md.definitions) : undefined,
@@ -296,16 +315,20 @@ export function descriptionDocs(p, extraExempt = []) {
   const { core, decisions, log, research, card } = p.profile;
   const coreDir = core?.dir ?? "";
   const pinnedCore = Object.keys(core?.files ?? {}).map((name) => (coreDir ? `${coreDir}/${name}` : name));
+  // A leading `./` names the same file, so it is dropped before the log is compared with a file's name.
+  const logs = asArray(log).map((one) => one.replace(/^(?:\.\/)+/, ""));
   const skipFiles = new Set([
     ...pinnedCore,
     decisions?.file,
-    ...asArray(log),
+    ...logs,
     research?.items,
     card?.file,
   ].filter(Boolean));
+  // A log is a file or a glob. A name of a file that is there is that file only, so that `[1]` in one stays a name.
+  const isLog = makeMatcher(logs.filter((one) => !p.has(one)));
   const isExempt = makeMatcher(extraExempt);
   return p.currentDocs.filter((file) => {
-    if (skipFiles.has(file)) return false;
+    if (skipFiles.has(file) || isLog(file)) return false;
     if (research?.dir && file.startsWith(`${research.dir}/`)) return false;
     if (isExempt(file)) return false;
     return true;
@@ -317,37 +340,55 @@ const CHECKS = [
     name: "the profile has only known keys and valid values",
     axioms: "A6",
     level: "gate",
-    run: ({ given }) => profileProblems(given),
+    run: ({ given }) => ({
+      findings: profileProblems(given).map((message) => found("profile-invalid", message, "docaxioms.json")),
+      checked: 1,
+    }),
   },
 
   {
     name: "core files are the pinned version",
     axioms: "A4, A6",
     level: "gate",
-    run: ({ read, inside, isFile, isFolder, all, inCore, profile }) => {
+    run: ({ at: at_, bytes, inside, isFile, isFolder, all, inCore, profile }) => {
       const { dir = "", files = {}, version, commit } = profile.core ?? {};
       const at = (file) => (dir ? `${dir}/${file}` : file);
       const versionProblem = version && version !== PACKAGE_VERSION
-        ? [`docaxioms.json pins docaxioms version ${version}, but the docaxioms running is version ${PACKAGE_VERSION}: run docaxioms update, or run version ${version}`]
+        ? [found("core-version", `docaxioms.json pins docaxioms version ${version}, but the docaxioms running is version ${PACKAGE_VERSION}: run docaxioms update, or run version ${version}`, "docaxioms.json")]
         : [];
       const runningCommit = commit && FULL_SHA.test(commit) && existsSync(join(PACKAGE_ROOT, ".git"))
         ? commitOf(PACKAGE_ROOT, "HEAD") ?? "no commit"
         : undefined;
       const commitProblem = runningCommit && runningCommit.toLowerCase() !== commit.toLowerCase()
-        ? [`docaxioms.json pins docaxioms commit ${commit.slice(0, 8)}, but the docaxioms checkout running is at ${runningCommit.slice(0, 8)}: run docaxioms update, or check out ${commit.slice(0, 8)}`]
+        ? [found("core-commit", `docaxioms.json pins docaxioms commit ${commit.slice(0, 8)}, but the docaxioms checkout running is at ${runningCommit.slice(0, 8)}: run docaxioms update, or check out ${commit.slice(0, 8)}`, "docaxioms.json")]
         : [];
-      return [
+      const changed = (file, hash) => {
+        const content = bytes(at(file));
+        if (sha256(content) === hash) return [];
+        return sha256Lf(content) === hash
+          ? [found("core-line-endings", `${at(file)}: differs from the pinned version only in line endings: run docaxioms update`, at(file))]
+          : [found("core-changed", `${at(file)}: differs from the pinned version. It is a copy from docaxioms: change it in docaxioms, then run docaxioms update`, at(file))];
+      };
+      // The core folder's .gitattributes keeps its files LF; it is docaxioms's, and holds that one line.
+      const attributes = dir ? at(ATTRIBUTES_FILE) : undefined;
+      // A core folder that leads outside is reported file by file below, and not looked into here.
+      const there = attributes && inside(dir) && lstatSync(at_(attributes), { throwIfNoEntry: false });
+      const attributesProblem = there && !(there.isFile() && toLf(bytes(attributes).toString("utf8")) === ATTRIBUTES)
+        ? [found("core-attributes", `${attributes}: does not hold the line docaxioms writes there (${ATTRIBUTES.trim()}); remove it, then run docaxioms update`, attributes)]
+        : [];
+      const extra = all.filter((file) => inCore(file) && file !== attributes && !(file.slice(dir.length + 1) in files));
+      const findings = [
+        ...attributesProblem,
         ...versionProblem,
         ...commitProblem,
         ...Object.entries(files).flatMap(([file, hash]) => (!isFile(at(file))
-          ? [fileFault({ inside, isFolder, isFile }, at(file), "core.files")]
-          : createHash("sha256").update(read(at(file))).digest("hex") === hash
-            ? []
-            : [`${at(file)}: differs from the pinned version. It is a copy from docaxioms: change it in docaxioms, then run docaxioms update`])),
-        ...all
-          .filter((file) => inCore(file) && !(file.slice(dir.length + 1) in files))
-          .map((file) => `${file}: is in the core folder but is not one of the core files`),
+          ? [found("file-unreadable", fileFault({ inside, isFolder, isFile }, at(file), "core.files"), at(file))]
+          : changed(file, hash))),
+        ...extra.map((file) => found("core-extra", `${file}: is in the core folder but is not one of the core files`, file)),
       ];
+      // The pinned files, the version and commit it pins, and what else is in the core folder.
+      const checked = Object.keys(files).length + [version, runningCommit, there].filter(Boolean).length + extra.length;
+      return { findings, checked };
     },
   },
 
@@ -355,15 +396,58 @@ const CHECKS = [
     name: "links and anchors resolve",
     axioms: "A2, A4",
     level: "gate",
-    run: (p) => p.currentDocs.flatMap((file) => p.links(file).flatMap(({ target, path, anchor, outside }) => {
-      if (outside) return [`${file}: ${target} leads outside the repository`];
-      if (!p.has(path)) return [`${file}: ${target} leads to a file that does not exist`];
-      if (!anchor) return [];
-      // A folder's headings are those of its README.
-      const doc = p.isFolder(path) ? readmeOf(path) : path;
-      if (!doc.endsWith(".md")) return [];
-      return p.isFile(doc) && p.passage(doc, anchor) !== undefined ? [] : [`${file}: ${target} names a heading that does not exist`];
-    })),
+    run: (p) => {
+      const all = p.currentDocs.flatMap((file) => p.links(file).map((link) => ({ file, ...link })));
+      const findings = all.flatMap(({ file, target, path, anchor, outside, line }) => {
+        if (outside) return [found("link-outside", `${file}: ${target} leads outside the repository`, file, line)];
+        if (!p.has(path)) return [found("link-missing", `${file}: ${target} leads to a file that does not exist`, file, line)];
+        if (!anchor) return [];
+        // A folder's headings are those of its README.
+        const doc = p.isFolder(path) ? readmeOf(path) : path;
+        if (!doc.endsWith(".md")) return [];
+        return p.isFile(doc) && p.passage(doc, anchor) !== undefined ? [] : [found("link-anchor-missing", `${file}: ${target} names a heading that does not exist`, file, line)];
+      });
+      return { findings, checked: all.length };
+    },
+  },
+
+  // A check of its own, so that it is not part of what "links and anchors resolve" holds.
+  {
+    name: "anchors are unique in a document",
+    axioms: "A2, A4",
+    level: "gate",
+    run: (p) => {
+      let checked = 0;
+      const findings = p.currentDocs.flatMap((file) => {
+        const groups = new Map();
+        for (const anchor of p.markdown(file).anchors) {
+          const key = anchor.name.toLowerCase();
+          groups.set(key, [...(groups.get(key) ?? []), anchor]);
+        }
+        checked += groups.size;
+        return [...groups.values()].flatMap((declarations) => {
+          const twice = clash(declarations);
+          if (!twice) return [];
+          const { first, second } = twice;
+          const other = first.heading ? `is also the anchor of the heading on line ${first.line}` : `is declared on line ${first.line} too`;
+          return [found("anchor-duplicate", `${file}:${second.line}: anchor "${second.name}" ${other}; a name names one place`, file, second.line)];
+        });
+      });
+      // Documents not read above, such as history: only where a current document leads to an anchor of theirs.
+      const current = new Set(p.currentDocs);
+      const table = p.profile.decisions?.file;
+      for (const file of new Set([...p.currentDocs, ...(table && p.isFile(table) ? [table] : [])])) {
+        for (const { target, path, anchor, outside, line } of p.links(file)) {
+          if (outside || !anchor) continue;
+          const doc = p.isFolder(path) ? readmeOf(path) : path;
+          if (current.has(doc) || !doc.endsWith(".md") || !p.isFile(doc)) continue;
+          checked += 1;
+          if (!p.markdown(doc).ambiguous(anchor)) continue;
+          findings.push(found("link-anchor-ambiguous", `${file}: ${target} names more than one place`, file, line));
+        }
+      }
+      return { findings, checked };
+    },
   },
 
   {
@@ -371,21 +455,29 @@ const CHECKS = [
     axioms: "A4",
     level: "gate",
     run: (p) => {
-      if (!p.profile.decisions) return [];
-      const fault = fileFault(p, p.profile.decisions.file, "decisions.file");
-      if (fault) return [fault];
+      if (!p.profile.decisions) return { findings: [], checked: 0 };
+      const { file: table, id, citeExempt } = p.profile.decisions;
+      const fault = fileFault(p, table, "decisions.file");
+      if (fault) return { findings: [found("file-unreadable", fault, table)], checked: 0 };
       const rows = decisionRows(p);
-      const names = rows.map((row) => row.name);
-      const known = new Set(names);
-      const problems = names.filter((name, index) => names.indexOf(name) !== index).map((name) => `${name} has more than one row`);
-      const cite = new RegExp(`\\b${escape(p.profile.decisions.id)}(\\d{1,4})\\b`, "g");
-      const exempt = new RegExp(p.profile.decisions.citeExempt ?? "^$");
-      const missing = new Set();
+      const known = new Set(rows.map((row) => row.name));
+      const findings = rows
+        .filter((row, index) => rows.findIndex((one) => one.name === row.name) !== index)
+        .map((row) => found("decision-duplicate", `${row.name} has more than one row`, table, row.line));
+      const cite = new RegExp(`\\b${escape(id)}(\\d{1,4})\\b`, "g");
+      const exempt = new RegExp(citeExempt ?? "^$");
+      const missing = new Map();
+      // Each row is looked at for its number, and each citation for its row.
+      let checked = rows.length;
       for (const file of [...p.code, ...p.currentDocs].filter((name) => !exempt.test(name))) {
         const text = file.endsWith(".md") ? p.markdown(file).withoutFences : withoutFences(p.read(file));
-        for (const [name] of text.matchAll(cite)) if (!known.has(name)) missing.add(`${file}: cites ${name}, which is not in ${p.profile.decisions.file}`);
+        for (const match of text.matchAll(cite)) {
+          checked += 1;
+          const message = `${file}: cites ${match[0]}, which is not in ${table}`;
+          if (!known.has(match[0]) && !missing.has(message)) missing.set(message, found("decision-unknown", message, file, lineAt(text, match.index)));
+        }
       }
-      return [...problems, ...missing];
+      return { findings: [...findings, ...missing.values()], checked };
     },
   },
 
@@ -395,9 +487,10 @@ const CHECKS = [
     level: "gate",
     run: (p) => {
       const notes = [];
-      const problems = (p.profile.sections ?? []).flatMap(({ cite, files, document, rowTables = {} }) => {
+      let checked = 0;
+      const findings = (p.profile.sections ?? []).flatMap(({ cite, files, document, rowTables = {} }) => {
         const fault = fileFault(p, document, "sections[].document");
-        if (fault) return [fault];
+        if (fault) return [found("file-unreadable", fault, document)];
         const searched = p.code.filter((file) => new RegExp(files).test(file));
         if (!searched.length) notes.push(`section files ${JSON.stringify(files)} match no code file, so nothing was searched for citations`);
         const heads = new Set(
@@ -415,14 +508,19 @@ const CHECKS = [
             ),
           ]),
         );
-        return searched.flatMap((file) => [...p.read(file).matchAll(new RegExp(cite, "g"))].flatMap(([whole, section]) => {
-          const [head, row] = section.split("-");
-          return row && rows[head]
-            ? (rows[head].has(row) ? [] : [`${file}: cites "${whole}", but that table row is not in ${document}`])
-            : heads.has(head) ? [] : [`${file}: cites "${whole}", but that section is not in ${document}`];
-        }));
+        return searched.flatMap((file) => {
+          const text = p.read(file);
+          return [...text.matchAll(new RegExp(cite, "g"))].flatMap((match) => {
+            const [whole, section] = match;
+            const [head, row] = section.split("-");
+            checked += 1;
+            const unknown = (what) => [found("section-unknown", `${file}: cites "${whole}", but that ${what} is not in ${document}`, file, lineAt(text, match.index))];
+            if (row && rows[head]) return rows[head].has(row) ? [] : unknown("table row");
+            return heads.has(head) ? [] : unknown("section");
+          });
+        });
       });
-      return { problems, notes };
+      return { findings, notes, checked };
     },
   },
 
@@ -434,11 +532,19 @@ const CHECKS = [
     run: (p) => {
       const folders = new Set(p.all.filter((file) => file.endsWith(".md") && file.includes("/")).map((file) => dirname(file)));
       const exempt = new RegExp(p.profile.codeDocExempt ?? "^$");
-      return p.code
+      let checked = 0;
+      const findings = p.code
         .filter((file) => !exempt.test(file))
-        .flatMap((file) => [...p.read(file).matchAll(/(?<![\w./-])((?:[\w.-]+\/)+[\w.-]+\.md)\b/g)]
-          .filter(([, path]) => folders.has(dirname(path)) && !p.has(path))
-          .map(([, path]) => `${file}: names ${path}, which does not exist`));
+        .flatMap((file) => {
+          const text = p.read(file);
+          return [...text.matchAll(/(?<![\w./-])((?:[\w.-]+\/)+[\w.-]+\.md)\b/g)]
+            .filter(([, path]) => folders.has(dirname(path)))
+            .flatMap((match) => {
+              checked += 1;
+              return p.has(match[1]) ? [] : [found("named-doc-missing", `${file}: names ${match[1]}, which does not exist`, file, lineAt(text, match.index))];
+            });
+        });
+      return { findings, checked };
     },
   },
 
@@ -449,33 +555,33 @@ const CHECKS = [
     level: "gate",
     run: (p) => {
       const prefixes = (p.profile.pathPrefixes ?? []).map(escape).join("|");
-      if (!prefixes) return [];
       const named = new RegExp(`^(?:${prefixes})[^\\s]*$`);
       const gone = p.profile.gonePaths ?? [];
       const elsewhere = new RegExp(p.profile.pathExempt ?? "^$");
       const back = gone
         .filter((path) => p.has(path.replace(/\/$/, "")))
-        .map((path) => `${path} is listed in gonePaths in docaxioms.json, but it still exists`);
+        .map((path) => found("gone-path-exists", `${path} is listed in gonePaths in docaxioms.json, but it still exists`, path.replace(/\/$/, "")));
       const card = p.profile.card?.file;
-      return [
-        ...back,
-        ...[...descriptionDocs(p), ...(card && p.currentDocs.includes(card) ? [card] : [])]
-          .filter((file) => !elsewhere.test(file))
-          .flatMap((file) => p.markdown(file).inlineCodes.flatMap(({ value: path }) => {
-            if (!named.test(path)) return [];
-            // A placeholder anywhere, even in `#<line>`, marks an example. A `#fragment` after a name is not part of the path.
-            if (/[*<>{}…()|$]|\.\.\./.test(path)) return [];
-            const literal = path.replace(/(?<=[^/])#.*$/, "").replace(/(:\d+)+(-\d+)?$/, "").replace(/\/$/, "");
-            const lexical = normalize(literal).replace(/\\/g, "/");
-            if (lexical === ".." || lexical.startsWith("../") || isAbsolute(literal) || !p.inside(lexical)) {
-              return [`${file}: \`${path}\` leads outside the repository`];
-            }
-            return p.has(lexical)
-              || gone.some((one) => `${lexical}/`.startsWith(one.replace(/\/?$/, "/")))
-              ? []
-              : [`${file}: \`${path}\` does not exist`];
-          })),
-      ];
+      let checked = gone.length;
+      const searched = prefixes ? [...descriptionDocs(p), ...(card && p.currentDocs.includes(card) ? [card] : [])] : [];
+      const findings = searched
+        .filter((file) => !elsewhere.test(file))
+        .flatMap((file) => p.markdown(file).inlineCodes.flatMap(({ value: path, line }) => {
+          if (!named.test(path)) return [];
+          // A placeholder anywhere, even in `#<line>`, marks an example. A `#fragment` after a name is not part of the path.
+          if (/[*<>{}…()|$]|\.\.\./.test(path)) return [];
+          checked += 1;
+          const literal = path.replace(/(?<=[^/])#.*$/, "").replace(/(:\d+)+(-\d+)?$/, "").replace(/\/$/, "");
+          const lexical = normalize(literal).replace(/\\/g, "/");
+          if (lexical === ".." || lexical.startsWith("../") || isAbsolute(literal) || !p.inside(lexical)) {
+            return [found("path-outside", `${file}: \`${path}\` leads outside the repository`, file, line)];
+          }
+          return p.has(lexical)
+            || gone.some((one) => `${lexical}/`.startsWith(one.replace(/\/?$/, "/")))
+            ? []
+            : [found("path-missing", `${file}: \`${path}\` does not exist`, file, line)];
+        }));
+      return { findings: [...back, ...findings], checked };
     },
   },
 
@@ -483,7 +589,7 @@ const CHECKS = [
     name: "code pins match the current source",
     axioms: "A2, A6, A7",
     level: "gate",
-    run: (p) => verifyPins(p),
+    run: (p) => pinFindings(p),
   },
 
   // K3 descriptions only: plans (K4) and research may name commands that do not exist yet (M1, A7).
@@ -491,26 +597,31 @@ const CHECKS = [
     name: "commands named in current documents exist",
     axioms: "A2, A7",
     level: "gate",
-    run: (p) => (p.profile.commands ?? []).flatMap((rule) => {
-      const { valid, error } = allowedCommands(p, rule);
-      if (error) return [error];
-      if (!valid) return [];
-      const problems = [];
-      for (const file of descriptionDocs(p, rule.exempt)) {
-        for (const { value, line } of p.markdown(file).inlineCodes) {
-          // When the prefix has no trailing space, it must be a whole word: the prefix `make` does not match `makefile`.
-          if (!value.startsWith(rule.prefix) || /\S/.test(value[rule.prefix.length] ?? " ") && /\S$/.test(rule.prefix)) continue;
-          const rest = value.slice(rule.prefix.length).trim();
-          // The first word that is not an option, such as `--silent`, names the command.
-          const command = rest.split(/\s+/).find((word) => !word.startsWith("-"));
-          if (!command || /[*<>{}…()|$#]|\.\.\./.test(command)) continue;
-          if (!valid.has(command)) {
-            problems.push(`${file}:${line}: \`${rule.prefix}${/\s$/.test(rule.prefix) ? "" : " "}${command}\` is not a defined command`);
+    run: (p) => {
+      let checked = 0;
+      const findings = (p.profile.commands ?? []).flatMap((rule) => {
+        const { valid, error } = allowedCommands(p, rule);
+        if (error) return [found("file-unreadable", error, rule.jsonFile ?? rule.makefile)];
+        if (!valid) return [];
+        const problems = [];
+        for (const file of descriptionDocs(p, rule.exempt)) {
+          for (const { value, line } of p.markdown(file).inlineCodes) {
+            // When the prefix has no trailing space, it must be a whole word: the prefix `make` does not match `makefile`.
+            if (!value.startsWith(rule.prefix) || /\S/.test(value[rule.prefix.length] ?? " ") && /\S$/.test(rule.prefix)) continue;
+            const rest = value.slice(rule.prefix.length).trim();
+            // The first word that is not an option, such as `--silent`, names the command.
+            const command = rest.split(/\s+/).find((word) => !word.startsWith("-"));
+            if (!command || /[*<>{}…()|$#]|\.\.\./.test(command)) continue;
+            checked += 1;
+            if (!valid.has(command)) {
+              problems.push(found("command-unknown", `${file}:${line}: \`${rule.prefix}${/\s$/.test(rule.prefix) ? "" : " "}${command}\` is not a defined command`, file, line));
+            }
           }
         }
-      }
-      return problems;
-    }),
+        return problems;
+      });
+      return { findings, checked };
+    },
   },
 
   {
@@ -518,33 +629,42 @@ const CHECKS = [
     axioms: "A3, A5",
     level: "gate",
     run: (p) => {
-      const problems = [];
+      const findings = [];
+      let checked = 0;
       const { research, history } = p.profile;
       if (research && fileFault(p, research.items, "research.items")) {
-        problems.push(fileFault(p, research.items, "research.items"));
+        findings.push(found("file-unreadable", fileFault(p, research.items, "research.items"), research.items));
       } else if (research) {
         const items = p.markdown(research.items);
-        // Open items end at the heading whose whole line is `openUntil`.
-        const until = research.openUntil && items.sections.find((one) => one.line.trim() === research.openUntil.trim());
-        if (research.openUntil && !until) problems.push(`${research.items} has no heading "${research.openUntil}" (research.openUntil in docaxioms.json)`);
+        // Open items end at the heading whose whole line is `openUntil`, outside any list item or quote.
+        const until = research.openUntil && items.sections.find((one) => one.top && one.line.trim() === research.openUntil.trim());
+        if (research.openUntil && !until) findings.push(found("items-heading-missing", `${research.items} has no heading "${research.openUntil}" (research.openUntil in docaxioms.json)`, research.items));
         // If the heading that ends the open items is missing, treat no item as open, so that unlinked research still fails.
-        const open = until ? items.withoutCode.split("\n").slice(0, until.start).join("\n") : research.openUntil ? "" : items.withoutCode;
-        for (const file of p.currentDocs.filter((name) => name.startsWith(`${research.dir}/`) && !name.endsWith("/README.md"))) {
-          if (!/^Status: open \(.+\)$/m.test(p.read(file).split("\n").slice(0, 12).join("\n"))) {
-            problems.push(`${file}: open research must have \`Status: open (<item>)\` in its first lines; move done or dropped research to history`);
-          } else if (!open.includes(file.split("/").pop())) {
-            problems.push(`${file}: no open item in ${research.items} links to this research`);
+        const lastOpenLine = until ? until.start : research.openUntil ? 0 : Infinity;
+        // What an open item links to, as the link resolves; an image is not a link to research, and neither is a
+        // folder. A link by reference counts where it is written, wherever its definition is.
+        const linked = new Set(p.links(research.items)
+          .filter((link) => !link.image && !link.outside && link.line <= lastOpenLine)
+          .map((link) => link.path));
+        // Only the folder's own index needs no status.
+        for (const file of p.currentDocs.filter((name) => name.startsWith(`${research.dir}/`) && name !== `${research.dir}/README.md`)) {
+          checked += 1;
+          if (!/^Status: open \(.+\)$/m.test(toLf(p.read(file)).split("\n").slice(0, 12).join("\n"))) {
+            findings.push(found("research-status", `${file}: open research must have \`Status: open (<item>)\` in its first lines; move done or dropped research to history`, file));
+          } else if (!linked.has(file)) {
+            findings.push(found("research-unlinked", `${file}: no open item in ${research.items} links to this research`, file));
           }
         }
       }
       if (history) {
         for (const file of p.all.filter((name) => p.inHistory(name) && name.endsWith(".md") && !name.endsWith("/README.md"))) {
+          checked += 1;
           if (!p.read(file).split("\n").slice(0, 10).join("\n").includes(history.banner)) {
-            problems.push(`${file}: a history file needs the banner "${history.banner}" under its title (within its first 10 lines)`);
+            findings.push(found("history-banner", `${file}: a history file needs the banner "${history.banner}" under its title (within its first 10 lines)`, file));
           }
         }
       }
-      return problems;
+      return { findings, checked };
     },
   },
 
@@ -556,7 +676,7 @@ const CHECKS = [
       const entries = p.profile.entries ?? [];
       const seen = new Set(entries.filter(p.isFile));
       // The entries are candidates: a project need not have all of them, but it must have at least one.
-      if (entries.length && !seen.size) return [`none of the entries in docaxioms.json exists (${entries.join(", ")}); create one of them or change "entries"`];
+      if (entries.length && !seen.size) return { findings: [found("entries-missing", `none of the entries in docaxioms.json exists (${entries.join(", ")}); create one of them or change "entries"`, "docaxioms.json")], checked: 0 };
       const queue = [...seen];
       while (queue.length) {
         for (const { path, outside } of p.links(queue.pop())) {
@@ -569,7 +689,11 @@ const CHECKS = [
         }
       }
       const wanted = new RegExp(p.profile.reachable ?? "^docs/");
-      return p.currentDocs.filter((file) => wanted.test(file) && !seen.has(file));
+      const documents = p.currentDocs.filter((file) => wanted.test(file));
+      return {
+        findings: documents.filter((file) => !seen.has(file)).map((file) => found("unreachable", file, file)),
+        checked: documents.length,
+      };
     },
   },
 
@@ -579,30 +703,33 @@ const CHECKS = [
     level: "gate",
     run: (p) => {
       // A missing decisions file is already reported by the decision numbers check.
-      if (!p.profile.decisions || !p.isFile(p.profile.decisions.file)) return [];
-      return decisionRows(p)
-        .filter((row) => row.landing !== undefined)
-        .flatMap(({ name, status, landingTargets }) => {
-          const id = escape(p.profile.decisions.id);
-          const problems = new RegExp(`^(active|superseded by ${id}\\d+|partly superseded \\(.+ by ${id}\\d+\\)|withdrawn)$`).test(status)
-            ? []
-            : [`${name}: status "${status}" must be one of: active, superseded by <id>, partly superseded (<what> by <id>), withdrawn`];
-          if (!/^(active|partly superseded)/.test(status)) return problems;
-          const targets = landingTargets ?? [];
-          if (!targets.length) problems.push(`${name}: has no landing; an active decision links to the passage where it landed`);
-          for (const target of targets) {
-            const where = p.targetOf(p.profile.decisions.file, target);
-            if (!where) { problems.push(`${name}: landing ${target} is an external link; a decision must land in a document in the repository`); continue; }
-            const { path: file, anchor, outside } = where;
-            if (outside) { problems.push(`${name}: landing ${target} leads outside the repository`); continue; }
-            if (!p.has(file)) { problems.push(`${name}: landing ${target} does not exist`); continue; }
-            if (!file.endsWith(".md") || !p.isFile(file)) { problems.push(`${name}: landing ${target} is not a Markdown document`); continue; }
-            const text = anchor ? p.passage(file, anchor) : p.read(file);
-            if (text === undefined) problems.push(`${name}: landing ${target} names a heading that does not exist`);
-            else if (!new RegExp(`\\b${escape(name)}\\b`).test(text)) problems.push(`${name}: landing ${target} does not mention ${name}`);
-          }
-          return problems;
-        });
+      if (!p.profile.decisions || !p.isFile(p.profile.decisions.file)) return { findings: [], checked: 0 };
+      const table = p.profile.decisions.file;
+      const rows = decisionRows(p).filter((row) => row.landing !== undefined);
+      const findings = rows.flatMap(({ name, line, status, landingTargets }) => {
+        const id = escape(p.profile.decisions.id);
+        const problems = [];
+        const report = (code, message) => problems.push(found(code, `${name}: ${message}`, table, line));
+        if (!new RegExp(`^(active|superseded by ${id}\\d+|partly superseded \\(.+ by ${id}\\d+\\)|withdrawn( \\(\\S.*\\))?)$`).test(status)) {
+          report("decision-status", `status "${status}" must be one of: active, superseded by <id>, partly superseded (<what> by <id>), withdrawn, withdrawn (<when, why>)`);
+        }
+        if (!/^(active|partly superseded)/.test(status)) return problems;
+        const targets = landingTargets ?? [];
+        if (!targets.length) report("landing-none", "has no landing; an active decision links to the passage where it landed");
+        for (const target of targets) {
+          const where = p.targetOf(table, target);
+          if (!where) { report("landing-external", `landing ${target} is an external link; a decision must land in a document in the repository`); continue; }
+          const { path: file, anchor, outside } = where;
+          if (outside) { report("landing-outside", `landing ${target} leads outside the repository`); continue; }
+          if (!p.has(file)) { report("landing-missing", `landing ${target} does not exist`); continue; }
+          if (!file.endsWith(".md") || !p.isFile(file)) { report("landing-not-document", `landing ${target} is not a Markdown document`); continue; }
+          const text = anchor ? p.passage(file, anchor) : p.read(file);
+          if (text === undefined) report("landing-anchor-missing", `landing ${target} names a heading that does not exist`);
+          else if (!new RegExp(`\\b${escape(name)}\\b`).test(text)) report("landing-unmentioned", `landing ${target} does not mention ${name}`);
+        }
+        return problems;
+      });
+      return { findings, checked: rows.length };
     },
   },
 
@@ -612,15 +739,16 @@ const CHECKS = [
     level: "gate",
     run: (p) => {
       const { card } = p.profile;
-      if (!card) return [];
+      if (!card) return { findings: [], checked: 0 };
       const fault = fileFault(p, card.file, "card.file");
-      if (fault) return [fault];
-      const text = p.read(card.file);
+      if (fault) return { findings: [found("file-unreadable", fault, card.file)], checked: 0 };
+      const text = toLf(p.read(card.file));
       const lines = lineCount(text);
-      return [
+      const findings = [
         ...(card.maxLines && lines > card.maxLines ? [`${card.file}: ${lines} lines, more than the ${card.maxLines} allowed`] : []),
         ...(card.maxChars && text.length > card.maxChars ? [`${card.file}: ${text.length} characters, more than the ${card.maxChars} allowed`] : []),
-      ];
+      ].map((message) => found("card-too-long", message, card.file));
+      return { findings, checked: 1 };
     },
   },
 
@@ -630,22 +758,24 @@ const CHECKS = [
     level: "gate",
     run: (p) => {
       const notes = [];
-      const problems = (p.profile.budgets ?? []).flatMap((rule) => {
+      let checked = 0;
+      const findings = (p.profile.budgets ?? []).flatMap((rule) => {
         const isMatch = makeMatcher(rule.files);
         const isExempt = makeMatcher(rule.exempt);
         const measured = p.currentDocs.filter((file) => isMatch(file) && !isExempt(file));
+        checked += measured.length;
         if (!measured.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document that is not exempt, so nothing was measured`);
         return measured
           .flatMap((file) => {
-            const text = p.read(file);
+            const text = toLf(p.read(file));
             const lines = lineCount(text);
             return [
               ...(rule.maxLines && lines > rule.maxLines ? [`${file}: ${lines} lines, more than the ${rule.maxLines} allowed`] : []),
               ...(rule.maxChars && text.length > rule.maxChars ? [`${file}: ${text.length} characters, more than the ${rule.maxChars} allowed`] : []),
-            ];
+            ].map((message) => found("budget-exceeded", message, file));
           });
       });
-      return { problems, notes };
+      return { findings, notes, checked };
     },
   },
 
@@ -655,33 +785,33 @@ const CHECKS = [
     level: "gate",
     run: (p) => {
       const { history } = p.profile;
-      if (!history) return [];
+      if (!history) return { findings: [], checked: 0 };
       const { base, degraded } = resolveBase(p.root, history.base);
       const notes = degraded ? [degraded] : [];
-      if (!base) return { problems: [], notes };
-      // Only a link's target may change: titles, code and prose are compared as they are.
-      const bare = (text) => withoutLinkTargets(text).replace(/\n+$/, "");
+      if (!base) return { findings: [], notes, checked: 0 };
+      // Only a link's target may change: titles, code and prose are compared as they are, with CRLF read as LF.
+      const bare = (text) => withoutLinkTargets(toLf(text)).replace(/\n+$/, "");
       const diff = git(p.root, ["diff", "--name-status", "--no-renames", "--relative", "--diff-filter=MD", "-z", base, "--", history.dir]).out;
-      const problems = diff
+      const changed = diff
         .split("\0")
         .filter(Boolean)
         .reduce((pairs, part, index, parts) => (index % 2 ? pairs : [...pairs, [part, parts[index + 1]]]), [])
-        .flatMap(([kind, file]) => {
-          if (file.endsWith("/README.md")) return [];
-          if (kind === "D") return [`${file}: a history file was deleted; history files are kept as records`];
-          const before = bare(git(p.root, ["show", `${base}:./${file}`]).out);
-          const now = bare(p.read(file));
-          // As it was, then nothing, or a dated erratum: the whole text, so that no line elsewhere can pass as part of it.
-          const grown = now.startsWith(before) ? now.slice(before.length) : undefined;
-          if (
-            grown === ""
-            || (grown?.trimStart().startsWith(history.erratum)
-              && /^\n/.test(grown)
-              && /^\d{4}-\d{2}-\d{2}/.test(grown.trimStart().slice(history.erratum.length)))
-          ) return [];
-          return [`${file}: a history file may change only in its link targets, or by adding a dated erratum at its end`];
-        });
-      return { problems, notes };
+        .filter(([, file]) => !file.endsWith("/README.md"));
+      const findings = changed.flatMap(([kind, file]) => {
+        if (kind === "D") return [found("history-deleted", `${file}: a history file was deleted; history files are kept as records`, file)];
+        const before = bare(git(p.root, ["show", `${base}:./${file}`]).out);
+        const now = bare(p.read(file));
+        // As it was, then nothing, or a dated erratum: the whole text, so that no line elsewhere can pass as part of it.
+        const grown = now.startsWith(before) ? now.slice(before.length) : undefined;
+        if (
+          grown === ""
+          || (grown?.trimStart().startsWith(history.erratum)
+            && /^\n/.test(grown)
+            && /^\d{4}-\d{2}-\d{2}/.test(grown.trimStart().slice(history.erratum.length)))
+        ) return [];
+        return [found("history-changed", `${file}: a history file may change only in its link targets, or by adding a dated erratum at its end`, file)];
+      });
+      return { findings, notes, checked: changed.length };
     },
   },
 
@@ -693,7 +823,6 @@ const CHECKS = [
     level: "aid",
     run: (p) => {
       const mappings = p.profile.codeToDocs ?? [];
-      if (!mappings.length) return { problems: [], notes: [] };
       const diffCache = new Map();
       const notedDegraded = new Set();
       const getChanged = (baseRef) => {
@@ -701,30 +830,33 @@ const CHECKS = [
         if (!diffCache.has(key)) diffCache.set(key, changedFiles(p.root, key));
         return diffCache.get(key);
       };
-      const problems = [];
+      const findings = [];
       const notes = [];
+      let checked = 0;
       for (const mapping of mappings) {
         const matchCode = makeMatcher(mapping.code);
         const { files: changed, degraded } = getChanged(mapping.base);
         // A file deleted on this branch still counts: its deletion is a change.
-        if (!p.all.some(matchCode) && ![...(changed ?? [])].some(matchCode)) notes.push(`codeToDocs code ${JSON.stringify(mapping.code)} matches no file, so no change can be noticed`);
+        const matches = p.all.some(matchCode) || [...(changed ?? [])].some(matchCode);
+        if (!matches) notes.push(`codeToDocs code ${JSON.stringify(mapping.code)} matches no file, so no change can be noticed`);
         if (degraded && !notedDegraded.has(degraded)) {
           notedDegraded.add(degraded);
           notes.push(degraded);
         }
+        if (matches && changed) checked += 1;
         if (!changed || !changed.size) continue;
         const touchedCode = [...changed].filter((file) => matchCode(file));
         if (!touchedCode.length) continue;
         const sample = touchedCode.slice(0, 3).join(", ") + (touchedCode.length > 3 ? ` (+${touchedCode.length - 3})` : "");
         for (const doc of asArray(mapping.docs)) {
           if (!p.has(doc)) {
-            problems.push(`${doc}: is listed in codeToDocs but does not exist`);
+            findings.push(found("mapped-doc-missing", `${doc}: is listed in codeToDocs but does not exist`, doc));
           } else if (!changed.has(doc)) {
-            problems.push(`${doc}: code it describes changed (${sample}); review this document against it`);
+            findings.push(found("mapped-doc-unchanged", `${doc}: code it describes changed (${sample}); review this document against it`, doc));
           }
         }
       }
-      return { problems, notes };
+      return { findings, notes, checked };
     },
   },
 
@@ -734,7 +866,7 @@ const CHECKS = [
     level: "aid",
     run: (p) => {
       const config = p.profile.evolutionary;
-      if (!config?.phrases?.length) return [];
+      if (!config?.phrases?.length) return { findings: [], checked: 0 };
       const docs = descriptionDocs(p, config.exempt);
       const matchers = config.phrases.map((phrase) => ({
         phrase,
@@ -742,7 +874,7 @@ const CHECKS = [
           ? new RegExp(`\\b${escape(phrase)}\\b`, "gi")
           : new RegExp(escape(phrase), "gi"),
       }));
-      const problems = [];
+      const findings = [];
       for (const file of docs) {
         const seen = new Set();
         for (const { value, line } of p.markdown(file).proseSegments) {
@@ -752,27 +884,36 @@ const CHECKS = [
               const key = `${exactLine}:${phrase}`;
               if (!seen.has(key)) {
                 seen.add(key);
-                problems.push(`${file}:${exactLine}: contains "${phrase}" (state what is now, or mark past behaviour as a record)`);
+                findings.push(found("narrates-past", `${file}:${exactLine}: contains "${phrase}" (state what is now, or mark past behaviour as a record)`, file, exactLine));
               }
             }
           }
         }
       }
-      return problems;
+      return { findings, checked: docs.length };
     },
   },
 ];
 
 const isFindings = (value) => Array.isArray(value) && Array.from(value).every((one) => typeof one === "string");
 
-/** A check's result as { problems, notes }. Anything else, even an empty object, is an error, not "no findings" (A6). */
-function normalizeOutcome(outcome) {
-  if (isFindings(outcome)) return { problems: [...outcome], notes: [] };
+/**
+ * A project check's result as { findings, notes }. Anything else, even an empty object, is an error, not "no
+ * findings" (A6). Its findings are text, so they all have the code `project` and no place.
+ */
+function projectOutcome(outcome) {
+  const findingsOf = (problems) => problems.map((message) => found("project", message));
+  if (isFindings(outcome)) return { findings: findingsOf(outcome), notes: [] };
   if (outcome !== null && typeof outcome === "object" && isFindings(outcome.problems) && (outcome.notes === undefined || isFindings(outcome.notes))) {
-    return { problems: [...outcome.problems], notes: [...(outcome.notes ?? [])] };
+    return { findings: findingsOf(outcome.problems), notes: [...(outcome.notes ?? [])] };
   }
   throw new Error("it returned neither a list of findings (text) nor { problems, notes } with lists of findings");
 }
+
+/** One result: `problems` is the messages of `findings`. `checked` is there for a check of docaxioms that ran. */
+const result = (name, axioms, level, { findings = [], notes = [], errors = [], checked } = {}) => ({
+  name, axioms, level, problems: findings.map((one) => one.message), findings, notes, errors, ...(checked !== undefined && { checked }),
+});
 
 /** Any thrown value as text, even null or an object without a prototype; this function itself never throws. */
 function why(error) {
@@ -780,12 +921,12 @@ function why(error) {
 }
 
 /** One check's result. A check that could not run says why in `errors`, and the others still run (A6). */
-async function runCheck(one, p) {
+async function runCheck(one, p, outcomeOf = (outcome) => outcome) {
   const { name = "a project check", axioms = "", level = "gate" } = one ?? {};
   try {
-    return { name, axioms, level, ...normalizeOutcome(await one.run(p)), errors: [] };
+    return result(name, axioms, level, outcomeOf(await one.run(p)));
   } catch (error) {
-    return { name, axioms, level, problems: [], notes: [], errors: [why(error)] };
+    return result(name, axioms, level, { errors: [why(error)] });
   }
 }
 
@@ -795,8 +936,8 @@ export async function check(root, given) {
   if (!usableProfile(given)) {
     const [first, ...rest] = CHECKS;
     return [
-      { name: first.name, axioms: first.axioms, level: first.level, problems: invalid, notes: [], errors: [] },
-      ...rest.map(({ name, axioms, level = "gate" }) => ({ name, axioms, level, problems: [], notes: [], errors: ["not run: docaxioms.json is not a JSON object"] })),
+      result(first.name, first.axioms, first.level, { findings: invalid.map((message) => found("profile-invalid", message, "docaxioms.json")), checked: 1 }),
+      ...rest.map(({ name, axioms, level = "gate" }) => result(name, axioms, level, { errors: ["not run: docaxioms.json is not a JSON object"] })),
     ];
   }
   // When the repository cannot be read, for instance git fails to list its files, no check can run (A6).
@@ -804,7 +945,7 @@ export async function check(root, given) {
   try {
     p = project(resolve(root), given);
   } catch (error) {
-    return CHECKS.map(({ name, axioms, level = "gate" }) => ({ name, axioms, level, problems: [], notes: [], errors: [`not run: ${why(error)}`] }));
+    return CHECKS.map(({ name, axioms, level = "gate" }) => result(name, axioms, level, { errors: [`not run: ${why(error)}`] }));
   }
   const { profile } = p;
   const results = [];
@@ -825,9 +966,9 @@ export async function check(root, given) {
     }
     if (failure) {
       own = [];
-      results.push({ name: "project checks load", axioms: "A6", level: "gate", problems: [], notes: [], errors: [failure] });
+      results.push(result("project checks load", "A6", "gate", { errors: [failure] }));
     }
-    for (const one of own) results.push(await runCheck(one, p));
+    for (const one of own) results.push(await runCheck(one, p, projectOutcome));
   }
   return results;
 }

@@ -2,17 +2,17 @@
 // A project holds a copy of core/ (pure-text axioms, guide, gardening protocol, licence),
 // pinned in its docaxioms.json by package version (and commit when from git) plus each file's SHA-256 (A4).
 // Nothing of a project's own is ever overwritten.
-import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { commitOf, git } from "./git.mjs";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIR = "docaxioms";
 const DOCS = "docs";
 const AXIOMS = "AXIOMS.lock.md";
-const hash = (file) => createHash("sha256").update(readFileSync(file, "utf8")).digest("hex");
+const hash = (file) => sha256(readFileSync(file));
 const stop = (why) => { throw new Error(why); };
 
 export function packageVersion(from = HERE) {
@@ -43,6 +43,12 @@ export function checkCommand(project, cwd = process.cwd()) {
 }
 
 const CORE = () => readdirSync(join(HERE, "core")).filter((name) => !name.startsWith(".")).sort();
+
+/** Before anything is written: the core to copy is LF. A project pins its bytes, so CRLF would be pinned with them. */
+function requireLfCore() {
+  const crlf = CORE().filter((name) => readFileSync(join(HERE, "core", name)).includes("\r\n"));
+  if (crlf.length) stop(`this docaxioms has CRLF line endings in core/${crlf[0]}: check it out with LF, or install the package`);
+}
 
 /** Where a project holds the core: a folder of its own, inside the project. */
 function folder(project, profile) {
@@ -75,6 +81,12 @@ function putCore(project, profile, commit) {
     ...(commit ? { commit } : {}),
     files: Object.fromEntries(CORE().map((name) => [name, hash(join(core, name))])),
   };
+  // Written only when it differs, and made writable first: a read-only one must not stop update halfway.
+  const attributes = join(core, ATTRIBUTES_FILE);
+  if (!existsSync(attributes) || readFileSync(attributes, "utf8") !== ATTRIBUTES) {
+    if (existsSync(attributes)) chmodSync(attributes, 0o644);
+    writeFileSync(attributes, ATTRIBUTES);
+  }
   profile.core = coreMeta;
   writeFileSync(join(project, "docaxioms.json"), `${JSON.stringify(profile, null, 2)}\n`);
 }
@@ -141,7 +153,7 @@ function preflight(project, targets) {
       if (!there.includes(part)) break;
       const stat = lstatSync(at);
       const where = parts.slice(0, index + 1).join("/");
-      if (stat.isSymbolicLink()) stop(`${where} is a symbolic link; init writes only through real folders`);
+      if (stat.isSymbolicLink()) stop(`${where} is a symbolic link; init and update write only through real folders`);
       if (index < parts.length - 1 && !stat.isDirectory()) stop(`${where} is not a folder, but ${target} is to be made in it`);
       if (index === parts.length - 1 && stat.isDirectory()) stop(`${where} is a folder, but init would make a file there`);
     }
@@ -152,6 +164,7 @@ export function init(project, commit, { docs = DOCS } = {}) {
   const folder = docsFolder(docs);
   const refusal = initRefusal(project);
   if (refusal) stop(refusal);
+  requireLfCore();
   // The templates keep their documents in docs/; a project that chose another folder gets them there, and the
   // files and settings that name them point there too.
   const moved = (text) => text.replace(/(?<![\w./-])docs\//g, () => `${folder}/`);
@@ -163,7 +176,7 @@ export function init(project, commit, { docs = DOCS } = {}) {
     }
   };
   list(join(HERE, "templates"), "", true);
-  preflight(project, [...plan.map((one) => one.to), ...CORE().map((name) => `${DIR}/${name}`), "docaxioms.json"]);
+  preflight(project, [...plan.map((one) => one.to), ...[...CORE(), ATTRIBUTES_FILE].map((name) => `${DIR}/${name}`), "docaxioms.json"]);
   const made = [];
   for (const { from, to, top } of plan) {
     const target = join(project, to);
@@ -187,13 +200,22 @@ export function update(project, commit, { acceptAxioms = false } = {}) {
   for (const name of Object.keys(pinned)) {
     if (name !== basename(name)) stop(`docaxioms.json pins ${name}, which is not a file of the core folder`);
   }
+  requireLfCore();
+  const names = new Set([...CORE(), ...Object.keys(pinned), ATTRIBUTES_FILE]);
+  preflight(project, [...[...names].map((name) => `${where}/${name}`), "docaxioms.json"]);
   for (const [name, pin] of Object.entries(pinned)) {
-    if (existsSync(join(dir, name)) && hash(join(dir, name)) !== pin) {
+    // A copy that differs only in line endings, from a checkout that wrote CRLF, is the pinned one: update makes it LF.
+    if (existsSync(join(dir, name)) && hash(join(dir, name)) !== pin && sha256Lf(readFileSync(join(dir, name))) !== pin) {
       stop(`${where}/${name} was changed in the project: make that change in docaxioms first, then update`);
     }
   }
   if (existsSync(dir)) {
-    for (const name of readdirSync(dir).filter((one) => one !== ".DS_Store")) {
+    const attributes = join(dir, ATTRIBUTES_FILE);
+    const there = lstatSync(attributes, { throwIfNoEntry: false });
+    if (there && !(there.isFile() && toLf(readFileSync(attributes, "utf8")) === ATTRIBUTES)) {
+      stop(`${where}/${ATTRIBUTES_FILE} does not hold the line docaxioms writes there (${ATTRIBUTES.trim()}): move it first`);
+    }
+    for (const name of readdirSync(dir).filter((one) => one !== ".DS_Store" && one !== ATTRIBUTES_FILE)) {
       if (!(name in pinned)) stop(`${where}/${name} is not one of the core files: move it out of ${where}/ first`);
     }
   }

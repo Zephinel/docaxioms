@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/docaxioms)](https://www.npmjs.com/package/docaxioms) [![check](https://github.com/Zephinel/docaxioms/actions/workflows/check.yml/badge.svg)](https://github.com/Zephinel/docaxioms/actions/workflows/check.yml) [![licence](https://img.shields.io/npm/l/docaxioms)](LICENSE) [![node](https://img.shields.io/node/v/docaxioms)](package.json)
 
-**Checks a project's documentation against its code: it fails on broken links and anchors, stale code pins, decisions without a landing, and documents over budget.**
+**Checks a project's documentation against its code: it fails on broken links, broken or doubled anchors, stale code pins, decisions without a landing, and documents over budget.**
 
 > **Status**: pre-release (`0.x`); commands and profile keys may still change. This README describes `main`, which can be ahead of the npm package; installing from GitHub gets `main`.
 
@@ -16,7 +16,7 @@ npx --no-install docaxioms init . -d   # -d: the defaults, documents in docs/
 npx --no-install docaxioms check
 ```
 
-`init` writes `docaxioms/` (the pinned specification), `docaxioms.json` (the profile) and the starter documents it does not find, among them `CLAUDE.md` holding only `@AGENTS.md`, for a tool that reads that name: a bridge, not a dependency. The documents go in `docs/` unless `--docs <folder>` names another; at a terminal, `init` asks, and `-d` takes the defaults without asking. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
+`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and the starter documents it does not find, among them `CLAUDE.md` holding only `@AGENTS.md`, for a tool that reads that name: a bridge, not a dependency. The documents go in `docs/` unless `--docs <folder>` names another; at a terminal, `init` asks, and `-d` takes the defaults without asking. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
 
 ```text
 ok   core files are the pinned version (A4, A6)
@@ -35,17 +35,19 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `init <dir>` | Sets up a project; never overwrites its files. `--docs <folder>` puts the documents there instead of `docs/`; `-d` takes the defaults without asking |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
 
-`check`, `pin` and `garden` take `--root <dir>`; `check` and `garden` also take `--json`. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too.
+`check`, `pin` and `garden` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, `check` gives each finding a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too. If a checkout wrote the core with CRLF, `update` makes it LF again.
 
 ### Profile checks
 
-- **Code pins (`gate`):** a comment such as `<!-- pin: path/to/file#L10-L30@<hash> -->` anchors a passage to the code it describes. Any mismatch fails, shifted lines included: `pin --relocate` fixes a shift, `pin --write --file <doc>` re-pins after review ([the guide](core/GUIDE.md#code-pins-review-aids-and-gardening)).
+- **Code pins (`gate`):** a comment such as `<!-- pin: path/to/file#L10-L30@<hash> -->` anchors a passage to the code it describes. Any mismatch fails, shifted lines and a comment left open included: `pin --relocate` fixes a shift, `pin --write --file <doc>` re-pins after review ([the guide](core/GUIDE.md#code-pins-review-aids-and-gardening)).
 - **Code-to-docs mapping (`aid`):** `codeToDocs` globs flag documents left untouched when mapped source files change in git.
 - **Budgets (`gate`):** `budgets` (and `card`) cap entry documents such as `AGENTS.md` and the stage card `CURRENT.md`.
 - **Commands (`gate`):** `commands` checks backticked commands in current descriptions against a JSON file's keys (such as `package.json` scripts), a `Makefile`, or a list.
 - **Project checks:** `projectChecks` names a module whose default export is a list of `{ name, axioms, level?, run(project) }`. `run` returns its findings as a list of text, or as `{ problems, notes }` with lists of text; anything else, even an empty object, is reported as an error.
 
 Every key is in [the profile](core/GUIDE.md#the-profile).
+
+`init` sets the decision prefix `D-`. `update` keeps a project's own, such as `D`: rows written with one prefix are not read under another.
 
 ### Run the check
 
