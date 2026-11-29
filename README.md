@@ -16,7 +16,7 @@ npx --no-install docaxioms init . -d   # -d: the defaults, documents in docs/
 npx --no-install docaxioms check
 ```
 
-`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and the starter documents it does not find, among them `CLAUDE.md` holding only `@AGENTS.md`, for a tool that reads that name: a bridge, not a dependency. The documents go in `docs/` unless `--docs <folder>` names another; at a terminal, `init` asks, and `-d` takes the defaults without asking. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
+`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and the starter documents it does not find, among them `CLAUDE.md` holding only `@AGENTS.md`, a bridge for tools that read that name. The documents go in `docs/` unless `--docs <folder>` names another; at a terminal, `init` asks, and `-d` takes the defaults without asking. A new profile caps every `AGENTS.md` and `CLAUDE.md` and wants documents under any `docs/` reachable (with `--docs`, not the root `docs/`). `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
 
 ```text
 ok   core files are the pinned version (A4, A6)
@@ -41,7 +41,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 
 - **Code pins (`gate`):** a comment such as `<!-- pin: path/to/file#L10-L30@<hash> -->` anchors a passage to the code it describes. Any mismatch fails, shifted lines and a comment left open included: `pin --relocate` fixes a shift, `pin --write --file <doc>` re-pins after review ([the guide](core/GUIDE.md#code-pins-review-aids-and-gardening)).
 - **Code-to-docs mapping (`aid`):** `codeToDocs` globs flag documents left untouched when mapped source files change in git.
-- **Budgets (`gate`):** `budgets` (and `card`) cap entry documents such as `AGENTS.md` and the stage card `CURRENT.md`. A new profile caps each `AGENTS.md` and `CLAUDE.md`, and requires each `docs/` folder to be linked; `update` keeps yours.
+- **Budgets (`gate`):** `budgets` (and `card`) cap entry documents such as `AGENTS.md` and the stage card `CURRENT.md`.
 - **Commands (`gate`):** `commands` checks backticked commands in current descriptions against a JSON file's keys (such as `package.json` scripts), a `Makefile`, or a list.
 - **Project checks:** `projectChecks` names a module whose default export is a list of `{ name, axioms, level?, run(project) }`. `run` returns its findings as a list of text, or as `{ problems, notes }` with lists of text; anything else, even an empty object, is reported as an error.
 

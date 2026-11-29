@@ -236,7 +236,7 @@ inProject("init keeps the documents in the folder it is given, and the new proje
     assert.equal(existsSync(at("docs")), false);
     const { entries, reachable, pathPrefixes, decisions, log, research, history } = profile();
     assert.deepEqual([entries, reachable, pathPrefixes, decisions.file, log, research, history.dir], [
-      ["AGENTS.md", "README.md", `${folder}/README.md`], `(^|/)${folder}/|/docs/`, [`${folder}/`], `${folder}/decisions.md`,
+      ["AGENTS.md", "README.md", `${folder}/README.md`], `^(?:${folder}/|(?!docs/).+/(?:${folder}|docs)/)`, [`${folder}/`], `${folder}/decisions.md`,
       `${folder}/log.md`, { dir: `${folder}/research`, items: `${folder}/plan.md` }, `${folder}/history`,
     ]);
     assert.match(read("AGENTS.md"), new RegExp(`\\]\\(${folder}/README\\.md\\)`));
@@ -301,7 +301,7 @@ inProject("init checks every place it would write before writing anything", asyn
 
 inProject("a documents folder with a dot is matched as written, not as a pattern", async ({ root, at, profile }) => {
   init(root, "c1", { docs: "doc.v1" });
-  assert.equal(profile().reachable, "(^|/)doc\\.v1/|/docs/");
+  assert.equal(profile().reachable, "^(?:doc\\.v1/|(?!docs/).+/(?:doc\\.v1|docs)/)");
   mkdirSync(at("docXv1"));
   writeFileSync(at("docXv1/stray.md"), "# Stray\n");
   mkdirSync(at("doc.v1"), { recursive: true });
@@ -336,7 +336,8 @@ inProject("a new project's profile reaches the documents and agent files of its 
   for (const [docs, orphans, free] of [
     ["docs", ["docs/a.md", "frontend/docs/a.md", "packages/x/docs/deep/a.md"], ["frontend/notes/a.md", "olddocs/a.md"]],
     // A project that keeps its documents elsewhere may use its root docs/ for something else.
-    ["notes", ["frontend/docs/a.md", "frontend/notes/a.md", "notes/a.md"], ["docs/a.md"]],
+    ["notes", ["frontend/docs/a.md", "frontend/notes/a.md", "notes/a.md"], ["docs/a.md", "docs/notes/a.md", "docs/site/docs/a.md"]],
+    ["docs/dev", ["docs/dev/a.md", "frontend/docs/a.md", "frontend/docs/dev/a.md"], ["docs/a.md", "docs/site/docs/a.md"]],
   ]) {
     rmSync(root, { recursive: true, force: true });
     mkdirSync(root);
