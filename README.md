@@ -34,7 +34,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `garden` | Lists current descriptions, the stage card, their pins and mapped code, for the audit |
 | `init <dir>` | Sets up a project; never overwrites its files. `--docs` and `--core` name folders other than `docs/` and `docaxioms/`. At a terminal it asks for the first; `-d` skips that |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
-| `onboard` | Lists what still fails in a move to docaxioms, such as a renamed file not yet retired; exits 1, writes nothing |
+| `onboard` | Exits 1 while a move to docaxioms is unfinished; lists settings looser than a new profile for the owner. Writes nothing |
 
 `check`, `pin`, `garden` and `onboard` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, `check` gives each finding a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too. If a checkout wrote the core with CRLF, `update` makes it LF again.
 
