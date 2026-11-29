@@ -116,12 +116,12 @@ function differences(template, now) {
  * decision links to, before the next heading, in a current document; that stretch mentions the decision. Paths are
  * compared as `identity` gives them. Returns { lines: canonical line -> ids, notes }.
  */
-function recorded(p, moving, identity) {
+function recorded(p, moving, identity, isOld) {
   const lines = new Map();
   const notes = [];
   const { decisions } = p.profile;
   if (!decisions || !p.isFile(decisions.file)) return { lines, notes };
-  const current = new Set(p.currentDocs.map(identity));
+  const current = new Set(p.currentDocs.map(identity).filter((path) => !isOld(path)));
   for (const { name, status, landingTargets = [] } of decisionRows(p)) {
     if (status !== "active") continue;
     for (const target of landingTargets) {
@@ -158,9 +158,9 @@ function recorded(p, moving, identity) {
  * { pending, recorded: { count, by }, notes, inferred }: the lines the owner has still to confirm, and how many are
  * already recorded, by which decisions. `moving` holds the files still to be retired, which record nothing.
  */
-export function relaxations(p, moving, identity) {
+export function relaxations(p, moving, identity, isOld) {
   const { template, inferred } = baseline(p);
-  const found = recorded(p, moving, identity);
+  const found = recorded(p, moving, identity, isOld);
   const pending = [];
   const by = new Set();
   let count = 0;

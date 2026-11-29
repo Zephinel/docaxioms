@@ -55,16 +55,18 @@ function fileAt(p, path) {
 function resolveImport(p, from, written) {
   if (written.startsWith("~")) return undefined;
   const absolute = isAbsolute(written);
-  const lexical = absolute ? relative(p.root, written) : join(dirname(from), written);
-  // From the machine's root, another way to write the project's folder may lead into it.
-  const target = absolute ? written : lexical;
-  const path = absolute || !leaves(lexical) ? actual(p, target) : undefined;
-  const file = path === undefined ? undefined : fileAt(p, path);
+  // From the importing file's folder; it may leave the project's folder and come back, or name it another way.
+  const target = absolute ? written : join(dirname(from), written);
+  const file = fileAt(p, target);
   if (file !== undefined) return { written, path: file };
-  if ((absolute && leaves(lexical) && path === undefined) || !/\.md$/i.test(written)) return undefined;
-  // Written out of the project, or there but leading out of it through a link.
-  const out = path === undefined && (leaves(lexical) || realPath(resolve(p.root, target)) !== undefined);
-  return { written, problem: out ? "outside" : "missing" };
+  if (!/\.md$/i.test(written)) return undefined;
+  // Where the nearest part of it that is there really is.
+  const whole = resolve(p.root, target);
+  let probe = whole;
+  while (realPath(probe) === undefined && dirname(probe) !== probe) probe = dirname(probe);
+  if (actual(p, probe) !== undefined) return { written, problem: "missing" };
+  // Written into the project, it leads out of it through a link; from the machine's root to elsewhere, it is not ours.
+  return absolute && leaves(relative(p.root, written)) ? undefined : { written, problem: "outside" };
 }
 
 const text = (p, path) => {
@@ -98,14 +100,27 @@ function loaded(p, file, isOld) {
   return { found, files };
 }
 
+/** Whether a real path is in history, also when the profile's history folder is a link or spelled another way. */
+function oldness(p) {
+  const history = p.profile.history && identity(p, p.profile.history.dir);
+  return (path) => p.inHistory(path) || Boolean(history) && within(path, history);
+}
+
+/** Whether a file is a log, by its name or by the file a name the profile gives leads to. */
+function logs(p) {
+  const matches = logFiles(p);
+  const named = new Set([p.profile.log ?? []].flat().filter(p.isFile).map((file) => identity(p, file)));
+  return (file) => matches(file) || named.has(identity(p, file));
+}
+
 /** Where each file that init renamed is now: still to retire, retired into history, there but unread, or gone. */
 function transitions(p) {
   const history = p.profile.history?.dir;
-  const read = new Set(p.all);
+  const read = new Set(p.all.map((file) => identity(p, file)));
   return Object.entries(p.profile.init?.replaced ?? {}).map(([from, to]) => {
     const archive = history ? `${history}/onboarding/${to}` : undefined;
     const state = there(p.at(to)) && !p.inHistory(to) ? "here"
-      : archive && there(p.at(archive)) ? (read.has(archive) ? "retired" : "unread")
+      : archive && there(p.at(archive)) ? (!there(p.at(archive)).isSymbolicLink() && read.has(identity(p, archive)) ? "retired" : "unread")
         : "gone";
     return { from, to, archive, state };
   });
@@ -135,8 +150,7 @@ function entryFailures(p, replaced) {
   const current = new Set(p.currentDocs.map((file) => identity(p, file)));
   // A file of its own that is checked, in whatever letters the disk has its name.
   const isRead = (file) => !there(p.at(file)).isSymbolicLink() && current.has(identity(p, file));
-  const history = p.profile.history && identity(p, p.profile.history.dir);
-  const isOld = (path) => p.inHistory(path) || Boolean(history) && within(path, history);
+  const isOld = oldness(p);
   const unread = "is not a file the check reads (a link, ignored by git, or under \"ignore\"), so nothing measures it";
   if (!there(p.at(AGENTS))) {
     failures.push(failure("entry-missing", `${AGENTS}: does not exist: write the entry, with links to the specification`, AGENTS));
@@ -176,26 +190,32 @@ function entryFailures(p, replaced) {
   return failures;
 }
 
-/** The lines of the decision table whose decision no longer holds: records, whose links may lead to what is retired. */
+/**
+ * The rows of the decision table that are records: of a decision that no longer holds, or from before the table had a
+ * status. What they say may name what was retired. Returns (file, line) -> whether that line is one.
+ */
 function oldRows(p) {
   const { decisions } = p.profile;
   if (!decisions || !p.isFile(decisions.file)) return () => false;
-  const lines = new Set(decisionRows(p).filter((row) => /^(superseded|withdrawn)\b/.test(row.status ?? "")).map((row) => row.line));
+  const lines = new Set(decisionRows(p)
+    .filter((row) => row.status === undefined || /^(superseded|withdrawn)\b/.test(row.status))
+    .map((row) => row.line));
   const table = identity(p, decisions.file);
-  return (file, line) => identity(p, file) === table && lines.has(line);
+  return (file, line) => lines.has(line) && identity(p, file) === table;
 }
 
 /** Once nothing is left to retire, no current document leads to what was retired. The log records where things came from. */
 function archiveFailures(p, replaced) {
   const history = p.profile.history?.dir;
   if (!history || replaced.some((one) => one.state === "here")) return [];
-  const isLog = logFiles(p);
+  const isLog = logs(p);
   const isRecord = oldRows(p);
   const archive = identity(p, `${history}/onboarding`);
   return p.currentDocs.filter((file) => !isLog(file)).flatMap((file) => {
     const links = p.links(file).filter((link) => !link.outside && !isRecord(file, link.line)).map((link) => identity(p, link.path));
+    const current = () => text(p, file).split("\n").map((line, index) => (isRecord(file, index + 1) ? "" : line)).join("\n");
     // Imports under CLAUDE.md are reported where they are loaded.
-    const imports = named(file, BRIDGE) ? [] : importsIn(text(p, file)).map((written) => resolveImport(p, file, written)?.path).filter(Boolean);
+    const imports = named(file, BRIDGE) ? [] : importsIn(current()).map((written) => resolveImport(p, file, written)?.path).filter(Boolean);
     return [...links, ...imports].filter((path) => within(path, archive))
       .map((path) => failure("archive-linked", `${file}: leads to ${path}, which is out of date: link the current document instead; only the log says where things came from`, file));
   });
@@ -205,7 +225,7 @@ function archiveFailures(p, replaced) {
 function coverageFailures(p, replaced) {
   const { reachable, card, decisions, research } = p.profile;
   const wanted = new RegExp(reachable ?? "^docs/");
-  const isLog = logFiles(p);
+  const isLog = logs(p);
   const own = [card?.file, decisions?.file, research?.items, ...replaced.map((one) => one.to)].filter(Boolean);
   const placed = new Set([...reachableFrom(p), ...own].map((file) => identity(p, file)));
   return p.currentDocs
@@ -246,7 +266,7 @@ export async function onboard(root, given) {
   }
   const replaced = transitions(p);
   const moving = replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to));
-  const allowances = relaxations(p, new Set(moving), (path) => identity(p, path));
+  const allowances = relaxations(p, new Set(moving), (path) => identity(p, path), oldness(p));
   return {
     ...allowances,
     notes: [...notes, ...allowances.notes],

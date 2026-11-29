@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { init, templateProfile } from "../src/manage.mjs";
@@ -622,4 +622,66 @@ inProject("the guide shows a confirmation as onboard reads it", async ({ root, r
   write("docs/allowed.md", `# Allowed\n\n## Limits\n\nD-1.\n\n\`\`\`docaxioms-allow\n${example}\`\`\`\n`);
   write("docs/decisions.md", `${read("docs/decisions.md").trimEnd()}\n| D-1 | Limits | Looser | active | [here](allowed.md#limits) |\n`);
   assert.deepEqual([(await run()).recorded.count, (await run()).pending], [1, []]);
+});
+
+posix("a confirmation in history records nothing, also when history is a link", async ({ root, at, read, write, run, set }) => {
+  init(root, null);
+  set((p) => { p.card.maxLines = 60; });
+  const [card] = (await run()).pending;
+  rmSync(at("docs/history"), { recursive: true });
+  write("attic/allowed.md", `# Allowed\n\nOut of date.\n\n## Limits\n\nD-1.\n\n\`\`\`docaxioms-allow\n${card}\n\`\`\`\n`);
+  alias(at, "docs/history", "../attic");
+  write("docs/decisions.md", `${read("docs/decisions.md").trimEnd()}\n| D-1 | Limits | Looser | active | [here](history/allowed.md#limits) |\n`);
+  assert.equal((await run()).recorded.count, 0);
+});
+
+posix("the log is the log by whatever path the profile names it", async ({ root, at, write, run, set }) => {
+  init(root, null);
+  write("docs/history/onboarding/old.md", "# Old\n\nOut of date.\n");
+  write("docs/log.md", "# Log\n\n[before](history/onboarding/old.md)\n");
+  alias(at, "seen", "docs");
+  set((p) => { p.log = "seen/log.md"; });
+  assert.deepEqual(codes(await run()), []);
+});
+
+inProject("an import that leaves the project's folder and comes back is one of its files", async ({ root, at, write, run }) => {
+  init(root, null);
+  write("CLAUDE.md", `@../${basename(root)}/AGENTS.md\n`);
+  assert.deepEqual((await run()).failing, []);
+  write("CLAUDE.md", `@AGENTS.md\n@../${basename(root)}/missing.md\n@../elsewhere/missing.md\n`);
+  assert.deepEqual(codes(await run()), ["import-missing CLAUDE.md", "import-outside CLAUDE.md"]);
+  if (process.platform === "win32") return;
+  const whole = `${root}-alias`;
+  symlinkSync(root, whole);
+  try {
+    write("CLAUDE.md", `@AGENTS.md\n@${whole}/missing.md\n@/nowhere/missing.md\n`);
+    assert.deepEqual(codes(await run()), ["import-missing CLAUDE.md"]);
+  } finally {
+    rmSync(whole);
+  }
+});
+
+inProject("a record in the decisions table may name what was retired, also as an import", async ({ root, read, write, run, set }) => {
+  init(root, null);
+  write("docs/history/onboarding/old.md", "# Old\n\nOut of date.\n");
+  const table = read("docs/decisions.md").trimEnd();
+  const archive = async () => codes(await run()).filter((one) => one.startsWith("archive"));
+  write("docs/decisions.md", `${table}\n| D-1 | Old | Load @history/onboarding/old.md first | withdrawn (later) | - |\n`);
+  assert.deepEqual(await archive(), []);
+  write("docs/decisions.md", `${table}\n| D-1 | Old | Load @history/onboarding/old.md first | active | - |\n`);
+  assert.deepEqual(await archive(), ["archive-linked docs/decisions.md"]);
+  // Rows from before the table had a status are records too.
+  set((p) => { p.decisions.landedSection = "## Landed"; });
+  write("docs/decisions.md", `# Decisions\n\n| Id | What |\n|---|---|\n| D-1 | [then](history/onboarding/old.md) |\n\n## Landed\n`);
+  assert.deepEqual(await archive(), []);
+});
+
+inProject("a retired file is retired however the disk spells its name", async ({ root, at, write, run }) => {
+  write("CURRENT.md", "# Ours\n");
+  init(root, null);
+  write("docs/history/onboarding/CURRENT.Project.md", "# Ours\n\nOut of date.\n");
+  rmSync(at("CURRENT.project.md"));
+  // Only a disk that ignores case gives the same file for both names.
+  const same = existsSync(at("docs/history/onboarding/CURRENT.project.md"));
+  assert.equal((await run()).replaced[0].state, same ? "retired" : "gone");
 });
