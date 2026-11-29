@@ -1,17 +1,24 @@
 // Brings docaxioms's pinned specification core into a project, and keeps it up to date.
 // A project holds a copy of core/ (pure-text axioms, guide, gardening protocol, licence),
 // pinned in its docaxioms.json by package version (and commit when from git) plus each file's SHA-256 (A4).
-// Nothing of a project's own is ever overwritten.
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
+// Nothing of a project's own is ever overwritten: init renames aside a file whose place a template takes.
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { decodeString } from "micromark-util-decode-string";
+import { resolveTarget } from "./check.mjs";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
-import { commitOf, git } from "./git.mjs";
+import { commitOf, git, inGitRepo } from "./git.mjs";
+import { rewriteDestinations } from "./markdown.mjs";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIR = "docaxioms";
 const DOCS = "docs";
 const AXIOMS = "AXIOMS.lock.md";
+// The templates whose place a project's own file of that name gives up: entry, card, index and plan. Its decisions,
+// log and history README are records, and stay.
+const REPLACED = ["AGENTS.md", "CLAUDE.md", "CURRENT.md", `${DOCS}/README.md`, `${DOCS}/plan.md`];
+const aside = (file) => file.replace(/\.md$/, ".project.md");
 const hash = (file) => sha256(readFileSync(file));
 const stop = (why) => { throw new Error(why); };
 
@@ -53,9 +60,21 @@ function requireLfCore() {
 /** Where a project holds the core: a folder of its own, inside the project. */
 function folder(project, profile) {
   const dir = profile.core?.dir ?? DIR;
-  const inside = typeof dir === "string" && dir !== "" && !isAbsolute(dir) && normalize(dir) === dir && !dir.split("/").includes("..") && dir !== ".";
+  // Its parts are separated by `/` on every system; a `\\` would be read as a separator by Windows alone.
+  const inside = typeof dir === "string" && dir !== "" && !dir.includes("\\") && !isAbsolute(dir) && posix.normalize(dir) === dir && !dir.split("/").includes("..") && dir !== ".";
   return inside ? dir : stop(`core.dir "${dir}" is not a folder inside the project`);
 }
+
+/** What the profile records of the core this package copies into `dir`. */
+const coreRecord = (dir, commit) => ({
+  dir,
+  source: "https://github.com/Zephinel/docaxioms",
+  version: packageVersion(),
+  ...(commit ? { commit } : {}),
+  files: Object.fromEntries(CORE().map((name) => [name, hash(join(HERE, "core", name))])),
+});
+const coreMode = (name) => (name === AXIOMS ? 0o444 : 0o644);
+const profileText = (profile) => `${JSON.stringify(profile, null, 2)}\n`;
 
 function putCore(project, profile, commit) {
   const dir = folder(project, profile);
@@ -72,15 +91,9 @@ function putCore(project, profile, commit) {
       chmodSync(to, 0o644);
     }
     copyFileSync(join(HERE, "core", name), to);
-    chmodSync(to, name === AXIOMS ? 0o444 : 0o644);
+    chmodSync(to, coreMode(name));
   }
-  const coreMeta = {
-    dir,
-    source: "https://github.com/Zephinel/docaxioms",
-    version: packageVersion(),
-    ...(commit ? { commit } : {}),
-    files: Object.fromEntries(CORE().map((name) => [name, hash(join(core, name))])),
-  };
+  const coreMeta = coreRecord(dir, commit);
   // Written only when it differs, and made writable first: a read-only one must not stop update halfway.
   const attributes = join(core, ATTRIBUTES_FILE);
   if (!existsSync(attributes) || readFileSync(attributes, "utf8") !== ATTRIBUTES) {
@@ -88,24 +101,35 @@ function putCore(project, profile, commit) {
     writeFileSync(attributes, ATTRIBUTES);
   }
   profile.core = coreMeta;
-  writeFileSync(join(project, "docaxioms.json"), `${JSON.stringify(profile, null, 2)}\n`);
+  writeFileSync(join(project, "docaxioms.json"), profileText(profile));
 }
 
-/**
- * The documents folder a project chooses at init: a folder inside the project, apart from the core's. Each part of
- * its path is letters, digits, `_`, `.` or `-`, so that it reads the same in a Markdown link, a glob and a path.
- */
-export function docsFolder(value = DOCS) {
+/** A folder inside the project, named so that it reads the same in a Markdown link, a glob and a path. */
+function chosen(value, what, example) {
   const dir = String(value).replace(/\/+$/, "");
   const parts = dir.split("/");
   if (!dir || !parts.every((part) => /^[\w.-]+$/.test(part) && part !== "." && part !== "..")) {
-    stop(`the documents folder "${value}" is not a folder inside the project named with letters, digits, _, . or -, such as docs or doc/dev`);
+    stop(`the ${what} folder "${value}" is not a folder inside the project named with letters, digits, _, . or -, such as ${example}`);
   }
-  // Compared without case: on a file system that ignores case, Docaxioms/ is docaxioms/.
-  if (parts[0].toLowerCase() === DIR) stop(`the documents folder cannot be in ${DIR}/, which holds the pinned specification`);
   const skipped = parts.find((part) => [".git", "node_modules"].includes(part.toLowerCase()));
-  if (skipped) stop(`the documents folder cannot be in ${skipped}/, which the check does not read`);
+  if (skipped) stop(`the ${what} folder cannot be in ${skipped}/, which the check does not read`);
   return dir;
+}
+
+// Compared without case: on a file system that ignores case, Docaxioms/ is docaxioms/.
+const within = (dir, outer) => `${dir.toLowerCase()}/`.startsWith(`${outer.toLowerCase()}/`);
+
+/** The folder a project chooses at init for its documents, apart from the core's. */
+export function docsFolder(value = DOCS, core = DIR) {
+  const dir = chosen(value, "documents", "docs or doc/dev");
+  if (within(dir, core)) stop(`the documents folder cannot be in ${core}/, which holds the pinned specification`);
+  if (within(core, dir)) stop(`the core folder ${core}/ cannot be in the documents folder ${dir}/`);
+  return dir;
+}
+
+/** The folder a project chooses at init for the pinned specification. */
+export function coreFolder(value = DIR) {
+  return chosen(value, "core", "docaxioms or spec/docaxioms");
 }
 
 /** The profile a new project starts from, with its documents in `folder`. */
@@ -120,10 +144,10 @@ export function templateProfile(folder = DOCS) {
 }
 
 /** Why `project` cannot be set up, or undefined when it can. */
-export function initRefusal(project) {
+export function initRefusal(project, core = DIR) {
   if (!existsSync(project) || !statSync(project).isDirectory()) return `${project} is not a folder`;
   if (existsSync(join(project, "docaxioms.json"))) return "the project already has a docaxioms.json: run docaxioms update instead";
-  if (existsSync(join(project, DIR))) return `the project already has a ${DIR}/ folder of its own; move it first`;
+  if (existsSync(join(project, core))) return `the project already has a ${core}/ folder of its own; move it first, or name another with --core`;
   return undefined;
 }
 
@@ -134,8 +158,12 @@ export function initRefusal(project) {
  */
 function preflight(project, targets) {
   // The plan itself first: no file where another planned path needs a folder, and no two paths that differ only in case.
-  const folders = new Map(targets.flatMap((target) => target.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/")))
-    .map((folder) => [folder.toLowerCase(), folder]));
+  const folders = new Map();
+  for (const folder of targets.flatMap((target) => target.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/")))) {
+    const other = folders.get(folder.toLowerCase());
+    if (other && other !== folder) stop(`${other}/ and ${folder}/ differ only in case`);
+    folders.set(folder.toLowerCase(), folder);
+  }
   const files = new Map();
   for (const target of targets) {
     const key = target.toLowerCase();
@@ -161,34 +189,227 @@ function preflight(project, targets) {
   }
 }
 
-export function init(project, commit, { docs = DOCS } = {}) {
-  const folder = docsFolder(docs);
-  const refusal = initRefusal(project);
-  if (refusal) stop(refusal);
-  requireLfCore();
-  // The templates keep their documents in docs/; a project that chose another folder gets them there, and the
-  // files and settings that name them point there too.
-  const moved = (text) => text.replace(/(?<![\w./-])docs\//g, () => `${folder}/`);
-  const plan = [];
-  const list = (from, to, top) => {
-    for (const entry of readdirSync(from, { withFileTypes: true })) {
-      if (entry.isDirectory()) list(join(from, entry.name), top && entry.name === DOCS ? folder : (to ? `${to}/${entry.name}` : entry.name), false);
-      else if (entry.name !== "docaxioms.json") plan.push({ from: join(from, entry.name), to: to ? `${to}/${entry.name}` : entry.name, top });
+/**
+ * Before anything is written: which of the project's own files make room for a template. A CLAUDE.md that only
+ * imports AGENTS.md is what the template would be, so it stays.
+ */
+function toRename(project, plan, targets) {
+  const renames = new Map(plan
+    .filter(({ rel, to }) => REPLACED.includes(rel) && existsSync(join(project, to))
+      // Only a file is opened: reading a pipe would wait for whoever writes to it.
+      && !(rel === "CLAUDE.md" && lstatSync(join(project, to)).isFile() && readFileSync(join(project, to), "utf8").trim() === "@AGENTS.md"))
+    .map(({ to }) => [to, aside(to)]));
+  // The new names are places to write too: a link, or a name that differs only in case, stops it.
+  preflight(project, [...targets, ...renames.values()]);
+  const repository = renames.size > 0 && inGitRepo(project);
+  for (const [from, to] of renames) {
+    if (!lstatSync(join(project, from)).isFile()) stop(`${from} is not a file, so it cannot make room for the template`);
+    if (existsSync(join(project, to))) stop(`${to} already exists: move it first, so that ${from} can be renamed to it`);
+    // Renaming an ignored file would let it be committed; an ignored new name would take it out of git and the check.
+    for (const path of repository ? [from, to] : []) {
+      if (git(project, ["check-ignore", "-q", "--", path], [0, 1]).status === 0) stop(`${path} is ignored by git, so init would not rename ${from} to ${to}`);
+    }
+  }
+  return renames;
+}
+
+const safeDecode = (text) => {
+  try { return decodeURIComponent(text); } catch { return text; }
+};
+
+/**
+ * The new spelling of a link destination of `file` that leads to a renamed file, or undefined. It is read and
+ * resolved as the link check does it, an anchor of a folder being looked for in its README. A query and an anchor
+ * stay as written. Where the path names the file itself and ends in `.md`, only `.project` is put into it;
+ * otherwise the path is written anew.
+ */
+function redirected(project, file, written, renames) {
+  const url = decodeString(written);
+  if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return undefined;
+  const path = url.split("#")[0].split("?")[0];
+  if (!path) return undefined;
+  const { path: target, outside } = resolveTarget(file, path);
+  if (outside) return undefined;
+  // The renamed file a path leads to: through symbolic links, and through another case of its name where the file
+  // system does not tell case apart.
+  const renamed = (name) => {
+    if (!existsSync(join(project, name))) return undefined;
+    const real = relative(realpathSync(project), realpathSync(join(project, name))).split(sep).join("/");
+    return renames.has(real) ? real : [...renames.keys()].find((from) => from.toLowerCase() === real.toLowerCase());
+  };
+  let from = renamed(target);
+  // An anchor of a folder is one of its README.
+  if (!from && url.split("#")[1] && existsSync(join(project, target)) && statSync(join(project, target)).isDirectory()) {
+    from = renamed(posix.join(target, "README.md"));
+  }
+  if (!from) return undefined;
+  // Where, in the destination as written, the part that reads as `text` ends.
+  const endOf = (text, read) => {
+    for (let at = 1; at <= written.length; at += 1) if (read(decodeString(written.slice(0, at))) === text) return at;
+    return undefined;
+  };
+  const name = safeDecode(path);
+  if (from.toLowerCase() === target.toLowerCase() && /\.md$/i.test(name)) {
+    const stem = endOf(name.slice(0, -3), safeDecode);
+    if (stem !== undefined) return `${written.slice(0, stem)}.project${written.slice(stem)}`;
+  }
+  const end = endOf(path, (text) => text);
+  return end === undefined ? undefined : `${posix.relative(posix.dirname(file), renames.get(from))}${written.slice(end)}`;
+}
+
+/** What a renamed file is to hold: `bytes`, with links to renamed files pointing at their new names. */
+function relinked(project, file, renames, bytes) {
+  const text = bytes.toString("utf8");
+  // Bytes that are not UTF-8 would not survive being written back.
+  if (!Buffer.from(text, "utf8").equals(bytes)) return bytes;
+  const next = rewriteDestinations(text, (written) => redirected(project, file, written, renames));
+  return next === text ? bytes : Buffer.from(next, "utf8");
+}
+
+/**
+ * Runs `steps`, which change the project only through the operations given to them. No operation overwrites what
+ * it did not make. When a step fails, what was done is undone, newest first, and only where it is still as this run
+ * left it: what someone else wrote meanwhile stays, and the error says what could not be undone.
+ */
+export function allOrNothing(project, steps) {
+  const undo = [];
+  const at = (path) => join(project, path);
+  // A rename keeps the file itself: its content, its mode and its other names. Making the new name first, which
+  // fails when it is taken, is what keeps the rename from overwriting anyone.
+  const rename = (from, to) => {
+    closeSync(openSync(at(to), "wx"));
+    try { renameSync(at(from), at(to)); } catch (error) { unlinkSync(at(to)); throw error; }
+  };
+  // A new file under the same name, so that a file known by another name too is not written into. The old content
+  // is compared at the last moment, once the new one is ready.
+  const replace = (path, expected, data, otherwise) => {
+    const { mode } = statSync(at(path));
+    const next = `${path}.${process.pid}.tmp`;
+    const file = openSync(at(next), "wx", 0o600);
+    try {
+      try { writeFileSync(file, data); } finally { closeSync(file); }
+      chmodSync(at(next), mode);
+      if (!readFileSync(at(path)).equals(expected)) throw new Error(otherwise);
+      renameSync(at(next), at(path));
+    } catch (error) {
+      rmSync(at(next), { force: true });
+      throw error;
     }
   };
-  list(join(HERE, "templates"), "", true);
-  preflight(project, [...plan.map((one) => one.to), ...[...CORE(), ATTRIBUTES_FILE].map((name) => `${DIR}/${name}`), "docaxioms.json"]);
-  const made = [];
-  for (const { from, to, top } of plan) {
-    const target = join(project, to);
-    if (existsSync(target)) continue;
-    mkdirSync(dirname(target), { recursive: true });
-    if (top) writeFileSync(target, moved(readFileSync(from, "utf8")));
-    else copyFileSync(from, target);
-    made.push(to);
+  const operations = {
+    /** Makes each missing folder of `path`. */
+    folders(path) {
+      const parts = path.split("/");
+      for (let end = 1; end <= parts.length; end += 1) {
+        const folder = parts.slice(0, end).join("/");
+        if (existsSync(at(folder))) continue;
+        mkdirSync(at(folder));
+        undo.push(() => rmdirSync(at(folder)));
+      }
+    },
+    /** Makes the folder `path`, which must not be there. */
+    own(path) {
+      if (path.includes("/")) this.folders(posix.dirname(path));
+      mkdirSync(at(path));
+      undo.push(() => rmdirSync(at(path)));
+    },
+    /** Makes a file that is not there. */
+    create(path, data, mode) {
+      const file = openSync(at(path), "wx", mode ?? 0o666);
+      let whole = false;
+      undo.push(() => {
+        if (whole && !readFileSync(at(path)).equals(Buffer.from(data))) throw new Error(`${path} was changed, so it stays`);
+        unlinkSync(at(path));
+      });
+      try { writeFileSync(file, data); } finally { closeSync(file); }
+      whole = true;
+      if (mode !== undefined) chmodSync(at(path), mode);
+    },
+    /** Gives the file `from` the name `to`, which must be free. */
+    move(from, to) {
+      rename(from, to);
+      undo.push(() => rename(to, from));
+    },
+    /** Writes `next` into the file that holds `expected`. */
+    rewrite(path, expected, next) {
+      replace(path, expected, next, `${path} changed while init was running; run it again`);
+      undo.push(() => replace(path, next, expected, `${path} was changed, so its links stay as rewritten`));
+    },
+  };
+  try {
+    steps(operations);
+  } catch (error) {
+    const left = [];
+    for (const one of undo.reverse()) {
+      try { one(); } catch (failure) { left.push(failure.message); }
+    }
+    if (left.length) error.message += `; not everything could be undone: ${left.join("; ")}`;
+    throw error;
   }
-  putCore(project, templateProfile(folder), commit);
-  return made;
+}
+
+/** What the new entry says first while the project's own files, renamed, still hold what it requires. */
+const readFirst = (renames) => `**Read first.** This project is moving to docaxioms. These are its own files from before; read all of them before any work, and keep to what they require until it has moved:
+
+${[...renames.values()].map((file) => `- [\`${file}\`](${file})`).join("\n")}
+`;
+
+export function init(project, commit, { docs = DOCS, core = DIR } = {}) {
+  const dir = coreFolder(core);
+  const folder = docsFolder(docs, dir);
+  const refusal = initRefusal(project, dir);
+  if (refusal) stop(refusal);
+  requireLfCore();
+  // The templates keep their documents in docs/ and the specification in docaxioms/; a project that chose other
+  // folders gets them there, and the links and settings that name them point there too.
+  const folders = { [DOCS]: folder, [DIR]: dir };
+  const moved = (text) => text.replace(new RegExp(`(?<![\\w./-])(${DOCS}|${DIR})/`, "g"), (_, name) => `${folders[name]}/`);
+  const plan = [];
+  const list = (from, rel, to, top) => {
+    for (const entry of readdirSync(from, { withFileTypes: true })) {
+      const inner = rel ? `${rel}/${entry.name}` : entry.name;
+      const place = top && entry.name === DOCS ? folder : (to ? `${to}/${entry.name}` : entry.name);
+      if (entry.isDirectory()) list(join(from, entry.name), inner, place, false);
+      else if (entry.name !== "docaxioms.json") plan.push({ from: join(from, entry.name), rel: inner, to: place, top });
+    }
+  };
+  list(join(HERE, "templates"), "", "", true);
+  const targets = [...plan.map((one) => one.to), ...[...CORE(), ATTRIBUTES_FILE].map((name) => `${dir}/${name}`), "docaxioms.json"];
+  preflight(project, targets);
+  const renames = toRename(project, plan, targets);
+  // Everything to be written is worked out before anything is.
+  const relinks = [...renames].map(([from, to]) => {
+    const bytes = readFileSync(join(project, from));
+    const next = relinked(project, from, renames, bytes);
+    // Windows does not rename over a read-only file, and making it writable would reach its other names too.
+    if (process.platform === "win32" && next !== bytes && !(statSync(join(project, from)).mode & 0o200)) {
+      stop(`${from} is read-only and its links need rewriting: make it writable first`);
+    }
+    return { from, to, bytes, next };
+  });
+  const templates = plan.filter(({ to }) => renames.has(to) || !existsSync(join(project, to))).map(({ from, rel, to, top }) => {
+    let data = top ? moved(readFileSync(from, "utf8")) : readFileSync(from);
+    if (rel === "AGENTS.md" && renames.size) data = data.replace("\n\n", () => `\n\n${readFirst(renames)}\n`);
+    if (rel === "CLAUDE.md" && renames.has(to)) data += `@${renames.get(to)}\n`;
+    return { to, data };
+  });
+  const specification = CORE().map((name) => ({ name, data: readFileSync(join(HERE, "core", name)) }));
+  const record = { docs: folder, ...(renames.size ? { replaced: Object.fromEntries(renames) } : {}) };
+  const profile = { core: coreRecord(dir, commit), ...templateProfile(folder), init: record };
+  allOrNothing(project, (change) => {
+    // First, and only if it is not there: of two runs at once, one stops here.
+    change.own(dir);
+    for (const { from, to } of relinks) change.move(from, to);
+    for (const { to, bytes, next } of relinks) if (next !== bytes) change.rewrite(to, bytes, next);
+    for (const { to, data } of templates) {
+      if (to.includes("/")) change.folders(posix.dirname(to));
+      change.create(to, data);
+    }
+    for (const { name, data } of specification) change.create(`${dir}/${name}`, data, coreMode(name));
+    change.create(`${dir}/${ATTRIBUTES_FILE}`, ATTRIBUTES);
+    change.create("docaxioms.json", profileText(profile));
+  });
+  return templates.map(({ to }) => to);
 }
 
 export function update(project, commit, { acceptAxioms = false } = {}) {

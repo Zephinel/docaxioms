@@ -327,6 +327,25 @@ export function withoutLinkTargets(text) {
   return out + text.slice(cursor);
 }
 
+const DESTINATION_STRINGS = new Set(["resourceDestinationString", "definitionDestinationString"]);
+
+/** `text` with each link, image and definition destination that `change` gives a new one for; nothing else changes. */
+export function rewriteDestinations(text, change) {
+  // The parser drops one byte order mark and counts offsets without it; a second one is text, as the check reads it.
+  const dropped = text.startsWith("\uFEFF") ? 1 : 0;
+  let out = "";
+  let cursor = 0;
+  for (const [kind, token] of postprocess(parse({ extensions: [gfm()] }).document().write(preprocess()(text, undefined, true)))) {
+    if (kind !== "enter" || !DESTINATION_STRINGS.has(token.type)) continue;
+    const [start, end] = [token.start.offset + dropped, token.end.offset + dropped];
+    const next = change(text.slice(start, end));
+    if (next === undefined) continue;
+    out += text.slice(cursor, start) + next;
+    cursor = end;
+  }
+  return out + text.slice(cursor);
+}
+
 /** Blank ONLY fenced code blocks (``` / ~~~) from arbitrary text while preserving line numbers and indented code. */
 export function withoutFences(text) {
   return text.replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, (block) => block.replace(/[^\n]/g, ""));

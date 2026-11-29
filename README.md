@@ -16,7 +16,7 @@ npx --no-install docaxioms init . -d   # -d: the defaults, documents in docs/
 npx --no-install docaxioms check
 ```
 
-`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and the starter documents it does not find, among them `CLAUDE.md` holding only `@AGENTS.md`, a bridge for tools that read that name. The documents go in `docs/` unless `--docs <folder>` names another; at a terminal, `init` asks. A new profile caps every `AGENTS.md` and `CLAUDE.md`, and wants documents in any `docs/` or folder named like the documents folder reachable, save the rest of a root `docs/`. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
+`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and starter documents, among them `CLAUDE.md` importing `AGENTS.md`. Your own entry, card, index or plan becomes `.project.md`, read first; records stay. The documents go in `docs/` unless `--docs <folder>` names another. A new profile caps every `AGENTS.md` and `CLAUDE.md`, and wants reachable the documents of any `docs/` or folder named like yours, save the rest of a root `docs/`. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
 
 ```text
 ok   core files are the pinned version (A4, A6)
@@ -32,7 +32,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `check` | Runs every check; exits 1 on a failing gate. `--strict-aids` also fails on review aids; `--report` does not fail on findings (errors still exit 1) |
 | `pin` | Lists code pins that no longer match; `--relocate` and `--write` update them (see code pins below) |
 | `garden` | Lists current descriptions, the stage card, their pins and mapped code, for the audit |
-| `init <dir>` | Sets up a project; never overwrites its files. `--docs <folder>` puts the documents there instead of `docs/`; `-d` takes the defaults without asking |
+| `init <dir>` | Sets up a project; never overwrites its files. `--docs` and `--core` name folders other than `docs/` and `docaxioms/`. At a terminal it asks for the first; `-d` skips that |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
 
 `check`, `pin` and `garden` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, `check` gives each finding a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too. If a checkout wrote the core with CRLF, `update` makes it LF again.

@@ -6,7 +6,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { check } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
 import { init, update } from "../src/manage.mjs";
@@ -122,6 +122,7 @@ test("docaxioms itself checks out its core and templates with LF", () => {
 test("a docaxioms whose own core has CRLF puts nothing in a project", () => inRepository(async ({ base, root, at }) => {
   const pkg = join(base, "pkg");
   for (const part of ["src", "core", "templates", "package.json"]) cpSync(new URL(`../${part}`, import.meta.url), join(pkg, part), { recursive: true });
+  symlinkSync(fileURLToPath(new URL("../node_modules", import.meta.url)), join(pkg, "node_modules"));
   init(root, undefined);
   const before = readFileSync(at("docaxioms/GUIDE.md"));
   writeFileSync(join(pkg, "core/GUIDE.md"), crlf(readFileSync(join(pkg, "core/GUIDE.md"), "utf8")));
