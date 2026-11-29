@@ -315,15 +315,17 @@ export function descriptionDocs(p, extraExempt = []) {
   const { core, decisions, log, research, card } = p.profile;
   const coreDir = core?.dir ?? "";
   const pinnedCore = Object.keys(core?.files ?? {}).map((name) => (coreDir ? `${coreDir}/${name}` : name));
+  // A leading `./` names the same file, so it is dropped before the log is compared with a file's name.
+  const logs = asArray(log).map((one) => one.replace(/^(?:\.\/)+/, ""));
   const skipFiles = new Set([
     ...pinnedCore,
     decisions?.file,
-    ...asArray(log),
+    ...logs,
     research?.items,
     card?.file,
   ].filter(Boolean));
   // A log is a file or a glob. A name of a file that is there is that file only, so that `[1]` in one stays a name.
-  const isLog = makeMatcher(asArray(log).filter((one) => !p.has(one)));
+  const isLog = makeMatcher(logs.filter((one) => !p.has(one)));
   const isExempt = makeMatcher(extraExempt);
   return p.currentDocs.filter((file) => {
     if (skipFiles.has(file) || isLog(file)) return false;
@@ -385,7 +387,7 @@ const CHECKS = [
         ...extra.map((file) => found("core-extra", `${file}: is in the core folder but is not one of the core files`, file)),
       ];
       // The pinned files, the version and commit it pins, and what else is in the core folder.
-      const checked = Object.keys(files).length + [version, commit, there].filter(Boolean).length + extra.length;
+      const checked = Object.keys(files).length + [version, runningCommit, there].filter(Boolean).length + extra.length;
       return { findings, checked };
     },
   },
