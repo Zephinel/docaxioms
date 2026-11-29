@@ -41,7 +41,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 
 - **Code pins (`gate`):** a comment such as `<!-- pin: path/to/file#L10-L30@<hash> -->` anchors a passage to the code it describes. Any mismatch fails, shifted lines and a comment left open included: `pin --relocate` fixes a shift, `pin --write --file <doc>` re-pins after review ([the guide](core/GUIDE.md#code-pins-review-aids-and-gardening)).
 - **Code-to-docs mapping (`aid`):** `codeToDocs` globs flag documents left untouched when mapped source files change in git.
-- **Budgets (`gate`):** `budgets` (and `card`) cap entry documents such as `AGENTS.md` and the stage card `CURRENT.md`.
+- **Budgets (`gate`):** `budgets` (and `card`) cap entry documents such as `AGENTS.md` and the stage card `CURRENT.md`. A new profile caps each `AGENTS.md` and `CLAUDE.md`, and requires each `docs/` folder to be linked; `update` keeps yours.
 - **Commands (`gate`):** `commands` checks backticked commands in current descriptions against a JSON file's keys (such as `package.json` scripts), a `Makefile`, or a list.
 - **Project checks:** `projectChecks` names a module whose default export is a list of `{ name, axioms, level?, run(project) }`. `run` returns its findings as a list of text, or as `{ problems, notes }` with lists of text; anything else, even an empty object, is reported as an error.
 

@@ -113,7 +113,8 @@ export function templateProfile(folder = DOCS) {
   const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return JSON.parse(readFileSync(join(HERE, "templates", "docaxioms.json"), "utf8"), (key, value) => {
     if (typeof value !== "string") return value;
-    if (key === "reachable") return value.replace(`${DOCS}/`, () => `${escaped}/`);
+    // The chosen folder wherever it is, and the docs/ of a subproject; a root docs/ may then hold something else.
+    if (key === "reachable") return folder === DOCS ? value : `${value.replace(`${DOCS}/`, () => `${escaped}/`)}|/${DOCS}/`;
     return value.startsWith(`${DOCS}/`) ? `${folder}/${value.slice(DOCS.length + 1)}` : value;
   });
 }
