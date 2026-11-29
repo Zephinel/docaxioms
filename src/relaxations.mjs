@@ -1,0 +1,177 @@
+// What a profile allows that the template it started from does not, and which of it the project's decisions record.
+// One difference is one line of JSON. A confirmation holds that line, so a value that changes is confirmed again.
+// This only reads what the repository says: it cannot tell who approved anything.
+import { decisionRows } from "./check.mjs";
+import { docsFolder, templateProfile } from "./manage.mjs";
+
+const BLOCK = "docaxioms-allow";
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const list = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
+const unique = (value) => [...new Set(list(value))].sort();
+// A value as one string, whatever order its keys are written in.
+const canonical = (value) => JSON.stringify(value, (_, one) => (one && typeof one === "object" && !Array.isArray(one)
+  ? Object.fromEntries(Object.entries(one).sort(([a], [b]) => (a < b ? -1 : 1)))
+  : one));
+const same = (a, b) => canonical(a) === canonical(b);
+const difference = (set, template, now, files) => ({ set, ...(files !== undefined && { files }), template, now });
+const allowed = (set, now, files) => ({ set, ...(files !== undefined && { files }), now });
+
+/** The template profile this one is compared with, and the documents folder taken when init did not record it. */
+function baseline(p) {
+  if (p.profile.init?.docs) return { template: templateProfile(p.profile.init.docs) };
+  const core = p.profile.core?.dir ?? "docaxioms";
+  const accepted = (dir) => {
+    try { return docsFolder(dir, core); } catch { return undefined; }
+  };
+  const beside = /^(.+)\/decisions\.md$/.exec(p.profile.decisions?.file ?? "")?.[1];
+  const docs = (beside && accepted(beside)) || "docs";
+  return { template: templateProfile(docs), inferred: docs };
+}
+
+const CAPS = ["maxLines", "maxChars"];
+const parsed = (written) => {
+  try { return JSON.parse(written); } catch { return undefined; }
+};
+
+/** A cap of the template that is gone or larger. */
+const looserCaps = (set, template, now, files) => CAPS
+  .filter((cap) => template[cap] !== undefined && !(now[cap] <= template[cap]))
+  .map((cap) => difference(`${set}.${cap}`, template[cap], now[cap] ?? null, files));
+
+/**
+ * The template's budgets, pattern by pattern. Every rule of the project is measured on its own, so one rule over the
+ * pattern that is at least as strict holds the template's whatever else there is.
+ */
+function looserBudgets(template, now) {
+  return (template.budgets ?? []).flatMap((rule) => list(rule.files).flatMap((files) => {
+    const over = (now.budgets ?? []).filter((one) => list(one.files).includes(files));
+    const exempted = (one) => unique(one.exempt).filter((member) => !list(rule.exempt).includes(member));
+    if (over.some((one) => !exempted(one).length && !looserCaps("budgets", rule, one).length)) return [];
+    const caps = Object.fromEntries(CAPS.filter((cap) => rule[cap] !== undefined).map((cap) => [cap, rule[cap]]));
+    if (!over.length) return [difference("budgets", caps, null, files)];
+    if (over.length === 1) {
+      return [...looserCaps("budgets", rule, over[0], files), ...exempted(over[0]).map((member) => allowed("budgets.exempt", member, files))];
+    }
+    const rules = over.map((one) => ({
+      files: unique(one.files),
+      ...Object.fromEntries(CAPS.filter((cap) => one[cap] !== undefined).map((cap) => [cap, one[cap]])),
+      ...(unique(one.exempt).length && { exempt: unique(one.exempt) }),
+    })).sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1));
+    return [difference("budgets", caps, rules, files)];
+  }));
+}
+
+/**
+ * Every difference that lets through what the template would not, or that cannot be told from one. What only makes the
+ * check stricter (a command rule, a code extension, another path prefix) is not one. A rule a project added and then
+ * removed cannot be seen against the template.
+ */
+function differences(template, now) {
+  const out = [];
+  // A whole object of a role that is gone is one difference; nothing in it is compared again.
+  const gone = (key) => Boolean(template[key]) && !now[key];
+  if (!gone("card")) out.push(...looserCaps("card", template.card ?? {}, now.card ?? {}));
+  out.push(...looserBudgets(template, now));
+
+  // What is left out or let through: each one the template does not have.
+  const added = (set, before, after) => unique(after).filter((one) => !list(before).includes(one)).map((one) => allowed(set, one));
+  out.push(...added("ignore", template.ignore, now.ignore));
+  out.push(...added("gonePaths", template.gonePaths, now.gonePaths));
+  out.push(...added("garden.exempt", template.garden?.exempt, now.garden?.exempt));
+  for (const [set, before, after] of [
+    ["pathExempt", template.pathExempt, now.pathExempt],
+    ["codeDocExempt", template.codeDocExempt, now.codeDocExempt],
+    ["decisions.citeExempt", template.decisions?.citeExempt, now.decisions?.citeExempt],
+    ["decisions.landedSection", template.decisions?.landedSection, now.decisions?.landedSection],
+  ]) {
+    if (after !== undefined && after !== before) out.push(allowed(set, after));
+  }
+
+  // One more entry makes more documents reachable, and one fewer leaves some unchecked as an entry.
+  for (const one of unique(template.entries).filter((entry) => !list(now.entries).includes(entry))) out.push(difference("entries", one, null));
+  for (const one of unique(now.entries).filter((entry) => !list(template.entries).includes(entry))) out.push(difference("entries", null, one));
+  for (const one of unique(template.pathPrefixes).filter((prefix) => !list(now.pathPrefixes).includes(prefix))) out.push(difference("pathPrefixes", one, null));
+
+  // Where things are and what is covered: no way to tell looser from stricter, so any change. A missing key is what
+  // the check takes for it.
+  const scope = (set, before, after) => {
+    if (before !== undefined && !same(before, after ?? null)) out.push(difference(set, before, after ?? null));
+  };
+  scope("reachable", template.reachable, now.reachable ?? "^docs/");
+  const logs = (value) => unique(list(value).map((one) => one.replace(/^(?:\.\/)+/, "")));
+  const role = (key, fields, fallbacks = {}) => {
+    if (gone(key)) return void out.push(difference(key, template[key], null));
+    for (const field of fields) scope(`${key}.${field}`, template[key]?.[field], now[key]?.[field] ?? fallbacks[field]);
+  };
+  role("decisions", ["file", "id"]);
+  scope("log", template.log === undefined ? undefined : logs(template.log), logs(now.log));
+  role("research", ["dir", "items"]);
+  role("history", ["dir", "banner", "erratum", "base"], { base: "origin/main" });
+  role("card", ["file"]);
+  return out;
+}
+
+/**
+ * The lines that the project's decisions record: those in a `docaxioms-allow` block under the heading an active
+ * decision links to, before the next heading, in a current document; that stretch mentions the decision. Paths are
+ * compared as `identity` gives them. Returns { lines: canonical line -> ids, notes }.
+ */
+function recorded(p, moving, identity) {
+  const lines = new Map();
+  const notes = [];
+  const { decisions } = p.profile;
+  if (!decisions || !p.isFile(decisions.file)) return { lines, notes };
+  const current = new Set(p.currentDocs.map(identity));
+  for (const { name, status, landingTargets = [] } of decisionRows(p)) {
+    if (status !== "active") continue;
+    for (const target of landingTargets) {
+      const where = p.targetOf(decisions.file, target);
+      if (!where?.anchor || where.outside) continue;
+      const path = identity(where.path);
+      if (!current.has(path) || moving.has(path)) continue;
+      if (!p.isFile(where.path)) continue;
+      const document = p.markdown(where.path);
+      const section = document.under(where.anchor, BLOCK);
+      if (!section) {
+        if (document.hasBlock(BLOCK)) notes.push(`${name}: lands on ${target}, which is not a heading, so no ${BLOCK} block is read there`);
+        continue;
+      }
+      if (!new RegExp(`\\b${escape(name)}\\b`).test(section.text)) {
+        if (section.blocks.length) notes.push(`${name}: the ${BLOCK} block under ${target} is not read: mention ${name} under that heading, before the next one`);
+        continue;
+      }
+      for (const written of section.blocks.flatMap((block) => block.split("\n")).map((one) => one.trim()).filter(Boolean)) {
+        const line = parsed(written);
+        if (typeof line?.set !== "string") {
+          notes.push(`${name}: in its ${BLOCK} block, this is not a line onboard prints: ${written}`);
+          continue;
+        }
+        const key = canonical(line);
+        lines.set(key, (lines.get(key) ?? new Set()).add(name));
+      }
+    }
+  }
+  return { lines, notes };
+}
+
+/**
+ * { pending, recorded: { count, by }, notes, inferred }: the lines the owner has still to confirm, and how many are
+ * already recorded, by which decisions. `moving` holds the files still to be retired, which record nothing.
+ */
+export function relaxations(p, moving, identity) {
+  const { template, inferred } = baseline(p);
+  const found = recorded(p, moving, identity);
+  const pending = [];
+  const by = new Set();
+  let count = 0;
+  for (const one of differences(template, p.profile)) {
+    const ids = found.lines.get(canonical(one));
+    if (!ids) {
+      pending.push(JSON.stringify(one));
+      continue;
+    }
+    count += 1;
+    for (const id of ids) by.add(id);
+  }
+  return { pending, recorded: { count, by: [...by].sort() }, notes: found.notes, inferred };
+}
