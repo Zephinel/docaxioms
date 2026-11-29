@@ -230,6 +230,9 @@ FAULTS.push(
   ["open research", (p) => { plan("[n]: ideas/wind.md")(p); p.add("docs/todo.md", "\n## Done\n\nSee [notes][n].\n"); }, DONE],
   ["open research", ({ put, add }) => { put("docs/ideas/sub/README.md", "# Sub\n\nStatus: open (sub)\n"); add("docs/index.md", "\n[s](ideas/sub/README.md)\n"); }],
 );
+// A pin is a comment where HTML reads one: `<!--` in a quoted value opens none, so it hides no pin after it.
+FAULTS.push(["code pins", ({ add }) => add("docs/design.md", '\n<div title="<!--">\n<!-- pin: weather/cli.py@000000000000 -->\n</div>\n')]);
+FAULTS.push(["code pins", ({ add }) => add("docs/design.md", "\r\n> <div>\r\n> text\r\n> <!-- pin: weather/cli.py@000000000000 -->\r\n> </div>\r\n")]);
 // A decision withdrawn with no replacement says when and why in its status.
 FAULTS.push(["a decision links", ({ add }) => add("docs/adr.md", "| ADR-3 | x | y | withdrawn () | - |\n")]);
 // A log that names a file that is there is that file only: `[1]` in its name is not a set of characters.

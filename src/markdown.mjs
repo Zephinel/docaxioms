@@ -4,7 +4,7 @@ import GithubSlugger from "github-slugger";
 import { parse, postprocess, preprocess } from "micromark";
 import { gfm } from "micromark-extension-gfm";
 import { toString } from "mdast-util-to-string";
-import { Tokenizer, TokenizerMode } from "parse5";
+import { html, parseFragment } from "parse5";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -77,11 +77,13 @@ export function parseMarkdown(text) {
   visit(tree, "html", (node) => {
     const baseOffset = node.position.start.offset;
     const rawSlice = text.slice(baseOffset, node.position.end.offset);
-    for (const match of rawSlice.matchAll(/<!--([\s\S]*?)-->/g)) {
-      const start = baseOffset + match.index;
-      const end = start + match[0].length;
+    for (const comment of htmlContent(rawSlice).comments) {
+      const raw = rawSlice.slice(comment.start, comment.end);
+      // `<!x>` and `<?x>` are read as comments too, but are not written as one.
+      if (!raw.startsWith("<!--")) continue;
+      const start = baseOffset + comment.start;
       const line = text.slice(0, start).split("\n").length;
-      htmlComments.push({ raw: match[0], body: match[1], start, end, line });
+      htmlComments.push({ raw, body: raw.replace(/^<!--|--!?>$/g, ""), start, end: baseOffset + comment.end, line });
     }
   });
 
@@ -132,15 +134,20 @@ export function parseMarkdown(text) {
   });
 
   // The declarations a link to `anchor` can mean: those of exactly that name, else those that differ only in case.
+  // A fragment is read as written first, then percent-decoded, as a browser reads it.
+  const readings = (anchor) => [anchor, safeDecode(anchor)];
   const named = (anchor) => {
-    const wanted = safeDecode(anchor);
-    const exact = anchors.filter((one) => one.name === wanted);
-    return exact.length ? exact : anchors.filter((one) => one.name.toLowerCase() === wanted.toLowerCase());
+    for (const wanted of readings(anchor)) {
+      const exact = anchors.filter((one) => one.name === wanted);
+      const found = exact.length ? exact : anchors.filter((one) => one.name.toLowerCase() === wanted.toLowerCase());
+      if (found.length) return found;
+    }
+    return [];
   };
   const passage = (anchor) => named(anchor)[0]?.passage;
   // Whether `anchor` is a name that names more than one place, in any case of letters.
   const ambiguous = (anchor) => {
-    const wanted = safeDecode(anchor).toLowerCase();
+    const wanted = named(anchor)[0]?.name.toLowerCase();
     return Boolean(clash(anchors.filter((one) => one.name.toLowerCase() === wanted)));
   };
 
@@ -165,58 +172,47 @@ export function parseMarkdown(text) {
   };
 }
 
-// The elements whose content HTML reads as text, so that no tag is in it, and the state the tokenizer reads it in.
-const TEXT_CONTENT = new Map([
-  ["textarea", TokenizerMode.RCDATA], ["title", TokenizerMode.RCDATA],
-  ["style", TokenizerMode.RAWTEXT], ["xmp", TokenizerMode.RAWTEXT], ["iframe", TokenizerMode.RAWTEXT],
-  ["noembed", TokenizerMode.RAWTEXT], ["noframes", TokenizerMode.RAWTEXT],
-  ["script", TokenizerMode.SCRIPT_DATA], ["plaintext", TokenizerMode.PLAINTEXT],
-]);
-
 /**
- * What a piece of HTML holds, read by an HTML tokenizer: its start tags, and whether a reader sees anything besides
- * `<a>` tags and comments. Inside `<svg>` and `<math>` no element's content is text.
+ * What a piece of HTML holds, read by an HTML parser: its elements in the order they are written, its comments, and
+ * whether a reader sees anything besides `<a>` tags and comments. The content of a `<template>` is not part of the
+ * document, so it gives no element.
  */
-function htmlContent(html) {
-  const tags = [];
+function htmlContent(source) {
+  const elements = new Map();
+  const comments = [];
   let seen = false;
-  let foreign = 0;
-  const shown = () => { seen = true; };
-  const tokenizer = new Tokenizer({ sourceCodeLocationInfo: true }, {
-    onStartTag(tag) {
-      tags.push(tag);
-      if (tag.tagName !== "a") seen = true;
-      if ((tag.tagName === "svg" || tag.tagName === "math") && !tag.selfClosing) foreign += 1;
-      if (!foreign && TEXT_CONTENT.has(tag.tagName)) {
-        tokenizer.state = TEXT_CONTENT.get(tag.tagName);
-        tokenizer.lastStartTagName = tag.tagName;
+  const walk = (parent, inert) => {
+    for (const node of parent.childNodes) {
+      const at = node.sourceCodeLocation;
+      if (node.nodeName === "#comment") {
+        if (at) comments.push({ start: at.startOffset, end: at.endOffset, line: at.startLine });
+      } else if (node.nodeName === "#text") {
+        if (/[^\t\n\f\r ]/.test(node.value)) seen = true;
+      } else if (node.childNodes) {
+        if (node.tagName !== "a") seen = true;
+        // HTML can rebuild one written tag as several elements, all at the place it is written.
+        if (!inert && at && !elements.has(at.startOffset)) elements.set(at.startOffset, node);
+        walk(node, inert);
+        if (node.content) walk(node.content, true);
       }
-    },
-    onEndTag(tag) {
-      if (tag.tagName !== "a") seen = true;
-      if (foreign && (tag.tagName === "svg" || tag.tagName === "math")) foreign -= 1;
-    },
-    onCharacter: shown,
-    onNullCharacter: shown,
-    onWhitespaceCharacter() {},
-    onComment() {},
-    onDoctype() {},
-    onEof() {},
-  });
-  tokenizer.write(html, true);
-  return { tags, seen };
+    }
+  };
+  walk(parseFragment(source, { sourceCodeLocationInfo: true }), false);
+  return { elements: [...elements].sort(([a], [b]) => a - b).map(([, node]) => node), comments: comments.sort((a, b) => a.start - b.start), seen };
 }
 
-/** The names each `<a>` of `html` declares with `id` or `name`, and the line of `html` the tag starts on (from 0). */
-function* declared(html) {
-  for (const tag of htmlContent(html).tags) {
-    if (tag.tagName !== "a") continue;
+/** The names each `<a>` of `source` declares with `id` or `name`, and the line of `source` the tag starts on (from 0). */
+function* declared(source) {
+  for (const element of htmlContent(source).elements) {
+    if (element.tagName !== "a") continue;
     // `id` and `name` of one tag that differ only in case are one name, as names are read without case.
     const names = new Map();
-    for (const { name: key, value } of tag.attrs) {
-      if ((key === "id" || key === "name") && value && !names.has(value.toLowerCase())) names.set(value.toLowerCase(), value);
+    for (const { name: key, value } of element.attrs) {
+      // `name` names a place only on an `<a>` of HTML, not on one of SVG or MathML.
+      const naming = key === "id" || (key === "name" && element.namespaceURI === html.NS.HTML);
+      if (naming && value && !names.has(value.toLowerCase())) names.set(value.toLowerCase(), value);
     }
-    if (names.size) yield { names: [...names.values()], line: tag.location.startLine - 1 };
+    if (names.size) yield { names: [...names.values()], line: element.sourceCodeLocation.startLine - 1 };
   }
 }
 
