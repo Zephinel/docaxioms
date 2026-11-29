@@ -221,11 +221,13 @@ function* declared(source) {
 /**
  * The source of a piece of HTML with the prefix of its container on each line (the `>` of a quote, the indent of a
  * list item) blanked, so that it reads as the HTML the parser gave as `value` and every offset stays where it was.
+ * The space a line starts with in `value` is left out of the comparison: a tab that is partly prefix becomes spaces
+ * there that the source does not have.
  */
 function withoutPrefixes(source, value) {
   const lines = value.split("\n");
   return source.split("\n").map((line, index) => {
-    const held = lines[index];
+    const held = lines[index]?.replace(/^[ \t]+/, "");
     return held !== undefined && line.endsWith(held) ? " ".repeat(line.length - held.length) + held : line;
   }).join("\n");
 }

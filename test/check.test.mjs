@@ -235,6 +235,10 @@ FAULTS.push(["code pins", ({ add }) => add("docs/design.md", '\n<div title="<!--
 FAULTS.push(["code pins", ({ add }) => add("docs/design.md", "\r\n> <div>\r\n> text\r\n> <!-- pin: weather/cli.py@000000000000 -->\r\n> </div>\r\n")]);
 // The `>` of a quote is no part of the HTML in it, so a tag written over several of its lines ends where it says.
 for (const value of ["<script>", "<!--"]) FAULTS.push(["code pins", ({ add }) => add("docs/design.md", `\n> <div\n> title="${value}">\n> <!-- pin: weather/cli.py@000000000000 -->\n> </div>\n`)]);
+// A tab after `>`, or before what a list item holds, is partly prefix: the rest of its width is read as spaces.
+for (const [open, next, eol] of [[">\t", ">\t", "\n"], ["> ", ">\t", "\r\n"], ["- ", "\t", "\n"]]) {
+  FAULTS.push(["code pins", ({ add }) => add("docs/design.md", ["", `${open}<div`, `${next}title="<script>">`, `${next}<!-- pin: weather/cli.py@000000000000 -->`, `${next}</div>`, ""].join(eol))]);
+}
 // A comment that is never closed is no pin, even when what it says matches.
 FAULTS.push(["code pins", ({ add }) => add("docs/design.md", `\n<!-- pin: weather/cli.py@${hashSourceSlice(CLI_PY).short}\n`)]);
 // A decision withdrawn with no replacement says when and why in its status.
