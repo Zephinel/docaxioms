@@ -8,7 +8,7 @@
 
 ## Use it in a project
 
-Needs Node 22 or later; the project's own code may be in any language. Projects pin only the pure-text specification from `core/` and run the checks through this CLI.
+Needs Node 22 or later; the project's own code may be in any language.
 
 ```bash
 npm install --save-dev docaxioms   # or: npm install --save-dev github:Zephinel/docaxioms
@@ -16,7 +16,7 @@ npx --no-install docaxioms init . -d   # -d: the defaults, documents in docs/
 npx --no-install docaxioms check
 ```
 
-`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and starter documents, among them `CLAUDE.md` importing `AGENTS.md`. Your own entry, card, index or plan becomes `.project.md`, read first; records stay. The documents go in `docs/` unless `--docs <folder>` names another. A new profile caps every `AGENTS.md` and `CLAUDE.md`, and wants reachable the documents of any `docs/` or folder named like yours, save the rest of a root `docs/`. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
+`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and starter documents, among them `CLAUDE.md` importing `AGENTS.md`. Your own entry, card, index or plan becomes `.project.md`, read first; records stay. The documents go in `docs/` unless `--docs <folder>` names another. A new profile caps every `AGENTS.md` and `CLAUDE.md`, and wants reachable the documents of any `docs/` or folder named like yours, save the rest of a root `docs/`. `check` prints one line per check, for example after a broken link:
 
 ```text
 ok   core files are the pinned version (A4, A6)
@@ -34,8 +34,9 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `garden` | Lists current descriptions, the stage card, their pins and mapped code, for the audit |
 | `init <dir>` | Sets up a project; never overwrites its files. `--docs` and `--core` name folders other than `docs/` and `docaxioms/`. At a terminal it asks for the first; `-d` skips that |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
+| `onboard` | Lists what still fails in a move to docaxioms, such as a renamed file not yet retired; exits 1, writes nothing |
 
-`check`, `pin` and `garden` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, `check` gives each finding a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too. If a checkout wrote the core with CRLF, `update` makes it LF again.
+`check`, `pin`, `garden` and `onboard` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, `check` gives each finding a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too. If a checkout wrote the core with CRLF, `update` makes it LF again.
 
 ### Profile checks
 
@@ -81,9 +82,9 @@ While docaxioms is in development, `npm run check` runs the tests, which hold th
 |---|---|
 | [`core/`](core) | The specification projects pin: the axioms, [`GUIDE.md`](core/GUIDE.md), [`GARDEN.md`](core/GARDEN.md), and licence |
 | [`bin/docaxioms.mjs`](bin/docaxioms.mjs) | The CLI |
-| [`src/`](src) | The engine: checks, pins, gardening, `init` and `update`; also the package's export |
+| [`src/`](src) | The engine: checks, pins, gardening, `init`, `update`, `onboard`; also the package's export |
 | [`templates/`](templates) | Starter documents, the `CLAUDE.md` bridge, and the profile |
-| [`test/`](test) | Seeded faults on a Python fixture, plus init, update, pin and aid tests |
+| [`test/`](test) | Tests, with seeded faults on a Python fixture |
 | [`docs/decisions.md`](docs/decisions.md) | What the owner decided about docaxioms; its ids, statuses and landings are in the check's report |
 
 ## Licence

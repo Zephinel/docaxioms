@@ -59,7 +59,7 @@ export function resolveTarget(fromFile, rawPath) {
   return path === ".." || path.startsWith("../") || isAbsolute(path) ? { path, outside: true } : { path };
 }
 
-function makeMatcher(patterns) {
+export function makeMatcher(patterns) {
   const list = asArray(patterns);
   if (!list.length) return () => false;
   return picomatch(list, { dot: true });
@@ -310,22 +310,27 @@ function allowedCommands(p, rule) {
   return { valid: null };
 }
 
+/** Whether a file is a log of the project. */
+export function logFiles(p) {
+  // A leading `./` names the same file, so it is dropped before the log is compared with a file's name.
+  const logs = asArray(p.profile.log).map((one) => one.replace(/^(?:\.\/)+/, ""));
+  // A log is a file or a glob. A name of a file that is there is that file only, so that `[1]` in one stays a name.
+  const matches = makeMatcher(logs.filter((one) => !p.has(one)));
+  return (file) => logs.includes(file) || matches(file);
+}
+
 /** Identify K3 description documents (excluding pinned core files, decisions, logs, plans, research, history, stage card, and explicit exemptions). */
 export function descriptionDocs(p, extraExempt = []) {
-  const { core, decisions, log, research, card } = p.profile;
+  const { core, decisions, research, card } = p.profile;
   const coreDir = core?.dir ?? "";
   const pinnedCore = Object.keys(core?.files ?? {}).map((name) => (coreDir ? `${coreDir}/${name}` : name));
-  // A leading `./` names the same file, so it is dropped before the log is compared with a file's name.
-  const logs = asArray(log).map((one) => one.replace(/^(?:\.\/)+/, ""));
   const skipFiles = new Set([
     ...pinnedCore,
     decisions?.file,
-    ...logs,
     research?.items,
     card?.file,
   ].filter(Boolean));
-  // A log is a file or a glob. A name of a file that is there is that file only, so that `[1]` in one stays a name.
-  const isLog = makeMatcher(logs.filter((one) => !p.has(one)));
+  const isLog = logFiles(p);
   const isExempt = makeMatcher(extraExempt);
   return p.currentDocs.filter((file) => {
     if (skipFiles.has(file) || isLog(file)) return false;
@@ -333,6 +338,23 @@ export function descriptionDocs(p, extraExempt = []) {
     if (isExempt(file)) return false;
     return true;
   });
+}
+
+/** Every document the profile's entries lead to through links, the entries that exist included; history is not walked into. */
+export function reachableFrom(p) {
+  const seen = new Set((p.profile.entries ?? []).filter(p.isFile));
+  const queue = [...seen];
+  while (queue.length) {
+    for (const { path, outside } of p.links(queue.pop())) {
+      if (outside) continue;
+      const next = p.isFolder(path) ? readmeOf(path) : path;
+      if (next.endsWith(".md") && p.isFile(next) && !p.inHistory(next) && !seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return seen;
 }
 
 const CHECKS = [
@@ -674,20 +696,9 @@ const CHECKS = [
     level: "gate",
     run: (p) => {
       const entries = p.profile.entries ?? [];
-      const seen = new Set(entries.filter(p.isFile));
       // The entries are candidates: a project need not have all of them, but it must have at least one.
-      if (entries.length && !seen.size) return { findings: [found("entries-missing", `none of the entries in docaxioms.json exists (${entries.join(", ")}); create one of them or change "entries"`, "docaxioms.json")], checked: 0 };
-      const queue = [...seen];
-      while (queue.length) {
-        for (const { path, outside } of p.links(queue.pop())) {
-          if (outside) continue;
-          const next = p.isFolder(path) ? readmeOf(path) : path;
-          if (next.endsWith(".md") && p.isFile(next) && !p.inHistory(next) && !seen.has(next)) {
-            seen.add(next);
-            queue.push(next);
-          }
-        }
-      }
+      if (entries.length && !entries.some(p.isFile)) return { findings: [found("entries-missing", `none of the entries in docaxioms.json exists (${entries.join(", ")}); create one of them or change "entries"`, "docaxioms.json")], checked: 0 };
+      const seen = reachableFrom(p);
       const wanted = new RegExp(p.profile.reachable ?? "^docs/");
       const documents = p.currentDocs.filter((file) => wanted.test(file));
       return {
