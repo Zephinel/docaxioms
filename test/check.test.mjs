@@ -753,9 +753,11 @@ test("withoutFences strips fenced blocks while preserving 4-space indented code"
   assert.doesNotMatch(out, /ignored/);
 });
 
-test("the core names no project: no path of a machine, no address, no tool, no other script", async () => {
+test("the core holds none of the listed names: a machine's path, an address, another tool, another script; the axioms do not name docaxioms either", async () => {
   const core = ["GUIDE.md", "GARDEN.md", "AXIOMS.lock.md"].map((file) => readFileSync(new URL(`../core/${file}`, import.meta.url), "utf8"));
   for (const text of core) assert.doesNotMatch(text, /\/(?:Users|home)\/|@\w+\.\w|https?:|\b(?:Claude|Codex|Gemini|GPT|npm|cargo|pip|git)\b|\p{Script=Han}|\b[A-Z]{1,3}\d{2,}\b|\bAD-/u);
+  // The guide and the garden page may name docaxioms' own commands and profile; the axioms name nothing of it (AD-15).
+  assert.doesNotMatch(core[2], /docaxioms/i);
 });
 
 // A git that fails on purpose: a script ahead of git on PATH that exits 128 for the named subcommand, and runs the

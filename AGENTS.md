@@ -2,7 +2,8 @@
 
 Read [`core/AXIOMS.lock.md`](core/AXIOMS.lock.md), [`core/GUIDE.md`](core/GUIDE.md), [`core/GARDEN.md`](core/GARDEN.md), and [`README.md`](README.md). The axioms file is locked (AD-1).
 
-- This repository is the source of the pure-text specification that other projects hold as a pinned copy, so nothing in `core/` may name a project, a tool, a path of one, or a language; a test holds that for the words it lists (AD-2, AD-3, AD-4).
+- This repository is the source of the pure-text specification that other projects hold as a pinned copy, so nothing in `core/` may name a project, another tool, a path of one, or a language; a test holds that for the words it lists (AD-2, AD-3, AD-4).
+- The guide and the garden page may name docaxioms' own commands, profile file and formats; the axioms name nothing of it (AD-15).
 - `npm run check` must pass before a commit.
 - `init` puts a new project's documents in the folder it is given, `docs/` by default, and checks every place it would write before writing anything (AD-8).
 - `init` renames a project's own entry, card, index or plan aside, and never overwrites it (AD-14).
