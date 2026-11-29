@@ -1,7 +1,7 @@
 // onboard: read-only mechanical acceptance of a project's move to docaxioms.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -99,7 +99,7 @@ inProject("the entry leads to the specification, and CLAUDE.md loads the entry a
 
   // Through another import it loads too; in code, and as a person's name, `@` imports nothing.
   write("CLAUDE.md", "@docs/bridge.md\n\n`@docs/history/no.md` and ask @alice or a@b.md.\n\n```\n@docs/history/no.md\n```\n");
-  write("docs/bridge.md", "# Bridge\n\nSee @../AGENTS.md.\n");
+  write("docs/bridge.md", "# Bridge\n\nSee @../AGENTS.md now.\n");
   write("docs/README.md", `${read("docs/README.md")}\n[bridge](bridge.md)\n`);
   assert.deepEqual((await run()).failing, []);
 
@@ -177,7 +177,7 @@ inProject("a CLAUDE.md that is a link is read where it leads, and an import into
   if (process.platform !== "win32") {
     rmSync(at("CLAUDE.md"));
     symlinkSync("shared.md", at("CLAUDE.md"));
-    assert.deepEqual(codes(await run()), ["bridge-import CLAUDE.md", "import-history CLAUDE.md"]);
+    assert.deepEqual(codes(await run()), ["bridge-import CLAUDE.md", "bridge-unread CLAUDE.md", "import-history CLAUDE.md"]);
     rmSync(at("CLAUDE.md"));
     symlinkSync("AGENTS.md", at("CLAUDE.md"));
     assert.deepEqual((await run()).failing, []);
@@ -205,7 +205,7 @@ test("every key of the template profile has a rule for what is looser than it", 
 inProject("a new project has nothing for the owner to confirm, whatever its folders", async ({ root, run }) => {
   init(root, null, { docs: "handbook", core: "spec/docaxioms" });
   const out = await run();
-  assert.deepEqual([out.pending, out.recorded, out.notes, out.inferred], [[], { count: 0, by: [] }, [], undefined]);
+  assert.deepEqual([out.pending, out.recorded, out.inferred], [[], { count: 0, by: [] }, undefined]);
 });
 
 inProject("what is looser than the template is listed, and what is stricter is not", async (project) => {
@@ -367,4 +367,138 @@ inProject("the command lists what the owner has to confirm without failing on it
   assert.match(out, /owner to confirm: 1\n  \{"set":"card\.maxLines","template":45,"now":60\}\n/);
   assert.match(out, /status active[\s\S]*docaxioms-allow/);
   assert.match(out, /mechanical acceptance passed/);
+});
+
+// What the tool that loads CLAUDE.md takes as an import, and what it does not.
+inProject("an import is read as the tool that loads CLAUDE.md reads it", async ({ root, write, read, run }) => {
+  init(root, null);
+  write("docs/history/old.md", "# Old\n\nOut of date.\n");
+  const index = read("docs/README.md");
+  const found = async (bridge) => {
+    write("CLAUDE.md", bridge);
+    return codes(await run());
+  };
+  // Nothing of these imports: the quote and the full stop are read as part of the path, and `@` needs a space before it.
+  for (const bridge of ['"@AGENTS.md"\n', "See @AGENTS.md.\n", "见@AGENTS.md\n", "<!-- @AGENTS.md -->\n", "<div>\n@AGENTS.md\n</div>\n"]) {
+    assert.deepEqual(await found(bridge), ["bridge-import CLAUDE.md"], bridge);
+  }
+  assert.deepEqual(await found("---\nnote: @docs/history/old.md\n---\n\n<!-- @docs/history/old.md -->\n@AGENTS.md\n"), []);
+
+  // A space escaped, and a file of another kind of text, are followed.
+  write("Design Docs/bridge.md", "@../docs/history/old.md\n");
+  write("docs/bridge.txt", "@../AGENTS.md\n@history/old.md\n");
+  write("docs/README.md", `${index}\n[design](../Design%20Docs/bridge.md)\n`);
+  assert.deepEqual(await found("@AGENTS.md\n@Design\\ Docs/bridge.md\n"), ["import-history Design Docs/bridge.md"]);
+  assert.deepEqual(await found("@docs/bridge.txt\n"), ["import-history docs/bridge.txt"]);
+
+  // Four files deep is loaded, and no further.
+  for (const n of [1, 2, 3, 4]) write(`docs/b${n}.md`, n < 4 ? `@b${n + 1}.md\n` : "@../AGENTS.md\n");
+  write("docs/README.md", `${index}\n[design](../Design%20Docs/bridge.md) [a](b1.md) [b](b2.md) [c](b3.md) [d](b4.md)\n`);
+  assert.deepEqual(await found("@docs/b2.md\n"), []);
+  assert.deepEqual(await found("@docs/b1.md\n"), ["bridge-import CLAUDE.md"]);
+});
+
+inProject("an import is followed to the file it really is, and one that leads nowhere is reported", async ({ root, at, write, run }) => {
+  init(root, null);
+  write("docs/history/old.md", "# Old\n\nOut of date.\n");
+  write("CLAUDE.md", "@AGENTS.md\n@../elsewhere.md\n@~/mine.md\n");
+  assert.deepEqual(codes(await run()), ["import-outside CLAUDE.md"]);
+  if (process.platform === "win32") return;
+  symlinkSync("docs/history/old.md", at("old.md"));
+  symlinkSync("nowhere.md", at("broken.md"));
+  write("CLAUDE.md", "@AGENTS.md\n@old.md\n@broken.md\n");
+  assert.deepEqual(codes(await run()), ["import-history CLAUDE.md", "import-missing CLAUDE.md"]);
+});
+
+inProject("what is loaded in every session must be a file the check reads", async ({ root, at, write, read, run, set }) => {
+  init(root, null);
+  set((p) => { p.ignore = ["AGENTS.md"]; });
+  assert.deepEqual(codes(await run()), ["entry-unread AGENTS.md"]);
+  set((p) => { delete p.ignore; });
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  write(".gitignore", "CLAUDE.md\n");
+  assert.deepEqual(codes(await run()), ["bridge-unread CLAUDE.md"]);
+  write(".gitignore", "");
+  write("docs/history/old.md", "# Old\n\nOut of date.\n");
+  write("sub/claude.md", "@../docs/history/old.md\n");
+  set((p) => { p.budgets.push({ files: "**/claude.md", maxLines: 100 }); });
+  assert.deepEqual(codes(await run()), ["import-history sub/claude.md"]);
+  if (process.platform === "win32") return;
+  rmSync(at("sub/claude.md"));
+  write("docs/entry.md", read("AGENTS.md").replace(/\]\(/g, "](../"));
+  rmSync(at("AGENTS.md"));
+  symlinkSync("docs/entry.md", at("AGENTS.md"));
+  assert.ok(codes(await run()).includes("entry-unread AGENTS.md"));
+});
+
+inProject("a retired file must be one the check reads, and nothing current leads to it however it is written", async ({ root, at, write, read, run, set }) => {
+  write("CURRENT.md", "# Ours\n");
+  init(root, null);
+  write("AGENTS.md", read("AGENTS.md").replace(/\*\*Read first\.\*\*[\s\S]*?\n\n(?:- .*\n)+\n/, ""));
+  rmSync(at("CURRENT.project.md"));
+  write("docs/history/onboarding/CURRENT.project.md", "# Ours\n\nOut of date.\n");
+  assert.deepEqual((await run()).failing, []);
+  set((p) => { p.ignore = ["docs/history/onboarding"]; });
+  assert.deepEqual(codes(await run()), ["transition-unread docs/history/onboarding/CURRENT.project.md"]);
+  set((p) => { delete p.ignore; });
+
+  const index = read("docs/README.md");
+  write("docs/notes.md", "# Notes\n\nAs before: @history/onboarding/CURRENT.project.md\n");
+  write("docs/README.md", `${index}\n[notes](notes.md)\n`);
+  assert.deepEqual(codes(await run()), ["archive-linked docs/notes.md"]);
+  write("docs/notes.md", "# Notes\n");
+  // Without the record of what was renamed, the archive is no more current.
+  write("docs/README.md", `${index}\n[notes](notes.md) [old](history/onboarding/CURRENT.project.md)\n`);
+  set((p) => { delete p.init.replaced; });
+  assert.deepEqual(codes(await run()), ["archive-linked docs/README.md"]);
+  // Another case of the name is the same file where the file system says so.
+  write("docs/README.md", `${index}\n[notes](notes.md) [old](HISTORY/Onboarding/current.project.md)\n`);
+  if (existsSync(at("DOCS/README.MD"))) assert.deepEqual(codes(await run()), ["archive-linked docs/README.md"]);
+});
+
+inProject("the specification stays pinned whole", async ({ root, run, set, profile }) => {
+  init(root, null);
+  const { core } = profile();
+  set((p) => { delete p.core.version; });
+  assert.deepEqual(codes(await run()), ["core-unpinned docaxioms.json"]);
+  set((p) => { p.core = { ...core, files: { "AXIOMS.lock.md": core.files["AXIOMS.lock.md"] } }; });
+  assert.ok(codes(await run()).includes("core-unpinned docaxioms.json"));
+  set((p) => { delete p.core; p.ignore = ["docaxioms"]; });
+  assert.ok(codes(await run()).includes("core-unpinned docaxioms.json"));
+});
+
+inProject("what the check could not compare is said", async ({ root, run }) => {
+  init(root, null);
+  assert.match((await run()).notes.join("\n"), /a history file .*no commit to compare with/);
+});
+
+inProject("a confirmation is read under the heading it links to, and no further", async ({ root, read, write, run, set }) => {
+  init(root, null);
+  set((p) => { p.card.maxLines = 60; });
+  const [card] = (await run()).pending;
+  const table = read("docs/decisions.md");
+  write("docs/README.md", `${read("docs/README.md")}\n[allowed](allowed.md)\n`);
+  const block = (line) => `\`\`\`docaxioms-allow\n${line}\n\`\`\`\n`;
+  const decide = async (body, link = "allowed.md#allowed") => {
+    write("docs/decisions.md", `${table.trimEnd()}\n| D-1 | Limits | Looser | active | [here](${link}) |\n`);
+    write("docs/allowed.md", body);
+    return run();
+  };
+  // A block under a lower heading belongs to that heading, here one of a decision since withdrawn.
+  let out = await decide(`# Allowed\n\nD-1 is about something else.\n\n## Before\n\nD-2, withdrawn.\n\n${block(card)}`);
+  assert.deepEqual(out.pending, [card]);
+  // In a list item too, a block is read as it stands in the document.
+  out = await decide(`# Allowed\n\n1. D-1 allows:\n\n    \`\`\`docaxioms-allow\n    ${card}\n    \`\`\`\n`);
+  assert.deepEqual(out.pending, []);
+  out = await decide(`# Notes\n\n<a id="allowed"></a>D-1 allows this:\n\n${block(card)}`);
+  assert.deepEqual(out.pending, [card]);
+  assert.match(out.notes.join("\n"), /D-1: .*not a heading/);
+  out = await decide(`# Allowed\n\nD-1.\n\n${block('"card.maxLines"')}`);
+  assert.match(out.notes.join("\n"), /D-1: .*not a line onboard prints/);
+});
+
+inProject("the recorded documents folder is used however the core has moved", async ({ root, run, set }) => {
+  init(root, null);
+  set((p) => { p.core.dir = "docs/spec"; });
+  assert.equal((await run()).inferred, undefined);
 });

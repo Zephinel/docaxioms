@@ -3,7 +3,6 @@
 // This only reads what the repository says: it cannot tell who approved anything.
 import { decisionRows } from "./check.mjs";
 import { docsFolder, templateProfile } from "./manage.mjs";
-import { codeBlocks } from "./markdown.mjs";
 
 const BLOCK = "docaxioms-allow";
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -19,18 +18,20 @@ const allowed = (set, now, files) => ({ set, ...(files !== undefined && { files 
 
 /** The template profile this one is compared with, and the documents folder taken when init did not record it. */
 function baseline(p) {
+  if (p.profile.init?.docs) return { template: templateProfile(p.profile.init.docs) };
   const core = p.profile.core?.dir ?? "docaxioms";
   const accepted = (dir) => {
     try { return docsFolder(dir, core); } catch { return undefined; }
   };
-  const recorded = p.profile.init?.docs && accepted(p.profile.init.docs);
-  if (recorded) return { template: templateProfile(recorded) };
   const beside = /^(.+)\/decisions\.md$/.exec(p.profile.decisions?.file ?? "")?.[1];
   const docs = (beside && accepted(beside)) || "docs";
   return { template: templateProfile(docs), inferred: docs };
 }
 
 const CAPS = ["maxLines", "maxChars"];
+const parsed = (written) => {
+  try { return JSON.parse(written); } catch { return undefined; }
+};
 
 /** A cap of the template that is gone or larger. */
 const looserCaps = (set, template, now, files) => CAPS
@@ -111,8 +112,9 @@ function differences(template, now) {
 }
 
 /**
- * The lines that the project's decisions record: those in a `docaxioms-allow` block of the section an active decision
- * links to by name, in a current document. Returns { lines: canonical line -> ids, notes }.
+ * The lines that the project's decisions record: those in a `docaxioms-allow` block under the heading an active
+ * decision links to, before the next heading, in a current document; that stretch mentions the decision. Returns
+ * { lines: canonical line -> ids, notes }.
  */
 function recorded(p, moving) {
   const lines = new Map();
@@ -125,15 +127,22 @@ function recorded(p, moving) {
     for (const target of landingTargets) {
       const where = p.targetOf(decisions.file, target);
       if (!where?.anchor || where.outside || !current.has(where.path) || moving.has(where.path)) continue;
-      const passage = p.passage(where.path, where.anchor);
-      if (passage === undefined || !new RegExp(`\\b${escape(name)}\\b`).test(passage)) continue;
-      for (const written of codeBlocks(passage, BLOCK).flatMap((block) => block.split("\n")).map((one) => one.trim()).filter(Boolean)) {
-        try {
-          const key = canonical(JSON.parse(written));
-          lines.set(key, (lines.get(key) ?? new Set()).add(name));
-        } catch {
-          notes.push(`${name}: a line of its ${BLOCK} block is not JSON: ${written}`);
+      if (!p.isFile(where.path)) continue;
+      const document = p.markdown(where.path);
+      const section = document.under(where.anchor, BLOCK);
+      if (!section) {
+        if (document.hasBlock(BLOCK)) notes.push(`${name}: lands on ${target}, which is not a heading, so no ${BLOCK} block is read there`);
+        continue;
+      }
+      if (!new RegExp(`\\b${escape(name)}\\b`).test(section.text)) continue;
+      for (const written of section.blocks.flatMap((block) => block.split("\n")).map((one) => one.trim()).filter(Boolean)) {
+        const line = parsed(written);
+        if (typeof line?.set !== "string") {
+          notes.push(`${name}: in its ${BLOCK} block, this is not a line onboard prints: ${written}`);
+          continue;
         }
+        const key = canonical(line);
+        lines.set(key, (lines.get(key) ?? new Set()).add(name));
       }
     }
   }
