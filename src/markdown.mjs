@@ -1,9 +1,10 @@
-// Markdown parsing built on remark (CommonMark + GFM) and github-slugger.
+// Markdown parsing built on remark (CommonMark + GFM), parse5 for the HTML in it, and github-slugger.
 // Replaces regex-based Markdown scanning while preserving exact source offsets and line ranges.
 import GithubSlugger from "github-slugger";
 import { parse, postprocess, preprocess } from "micromark";
 import { gfm } from "micromark-extension-gfm";
 import { toString } from "mdast-util-to-string";
+import { html, parseFragment } from "parse5";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -26,61 +27,44 @@ export function parseMarkdown(text) {
     if (!definitions.has(id)) definitions.set(id, node.url);
   });
 
-  // Headings with GitHub-identical anchors and section text slices.
+  // Headings with GitHub-identical anchors and section text slices. A section ends at the next heading of its level
+  // or higher in the same container, or with that container: a heading in a quote or a list item ends no other one.
   const slugger = new GithubSlugger();
   const sections = [];
-  visit(tree, "heading", (node) => {
+  visit(tree, "heading", (node, index, parent) => {
     const start = node.position.start.line - 1;
-    const title = toString(node);
+    // As the anchor is made from what is shown, HTML in a heading, a comment included, is no part of it.
+    const title = toString(node, { includeHtml: false }).trim();
+    const next = parent.children.slice(index + 1).find((one) => one.type === "heading" && one.depth <= node.depth);
+    const end = next ? next.position.start.line - 1 : parent.type === "root" ? lines.length : parent.position.end.line;
     sections.push({
       level: node.depth,
       line: lines[start] ?? "",
       title,
       anchor: slugger.slug(title),
       start,
-      text: "",
+      end,
+      top: parent.type === "root",
+      text: lines.slice(start, end).join("\n"),
+      node,
     });
   });
-  for (let i = 0; i < sections.length; i += 1) {
-    const current = sections[i];
-    const next = sections.slice(i + 1).find((candidate) => candidate.level <= current.level);
-    current.end = next ? next.start : lines.length;
-    current.text = lines.slice(current.start, current.end).join("\n");
-  }
 
-  // Extract link and image targets from any AST subtree (inline + resolved references; footnotes excluded).
-  const linksIn = (subtree) => {
-    const urls = [];
+  // Extract link and image targets from any AST subtree (inline + resolved references; footnotes excluded),
+  // each with the line where it is written and whether it is an image.
+  const linkSitesIn = (subtree) => {
+    const sites = [];
     visit(subtree, (node) => {
-      if ((node.type === "link" || node.type === "image") && node.url) {
-        urls.push(node.url);
-      } else if (node.type === "linkReference" || node.type === "imageReference") {
-        const url = definitions.get(node.identifier.toLowerCase());
-        if (url) urls.push(url);
-      }
+      const url = node.type === "link" || node.type === "image" ? node.url
+        : node.type === "linkReference" || node.type === "imageReference" ? definitions.get(node.identifier.toLowerCase())
+        : undefined;
+      if (url) sites.push({ url, line: node.position?.start.line, image: node.type.startsWith("image") });
     });
-    return urls;
+    return sites;
   };
+  const linksIn = (subtree) => linkSitesIn(subtree).map((site) => site.url);
 
-  // Explicit <a id="..."> / <a name="..."> anchors mapped to their nearest enclosing block
-  // (paragraph, listItem, tableRow, or blockquote).
-  const explicitAnchors = new Map();
-  const blockTypes = new Set(["paragraph", "listItem", "tableRow", "blockquote"]);
-  const walkAnchors = (node, enclosing) => {
-    const nextEnclosing = blockTypes.has(node.type) ? node : enclosing;
-    if (node.type === "html") {
-      for (const match of node.value.matchAll(/<a\b[^>]*(?:^|\s)(?:id|name)=(?:"([^"]+)"|'([^']+)')/gi)) {
-        const id = match[1] ?? match[2];
-        if (!explicitAnchors.has(id)) {
-          const holder = nextEnclosing ?? node;
-          explicitAnchors.set(id, text.slice(holder.position.start.offset, holder.position.end.offset));
-        }
-      }
-    }
-    if (node.children) for (const child of node.children) walkAnchors(child, nextEnclosing);
-  };
-  walkAnchors(tree, null);
-
+  const anchors = anchorsOf(tree, text, sections);
   // Inline code spans (fenced code blocks are `code` nodes and never included here).
   const inlineCodes = [];
   visit(tree, "inlineCode", (node) => {
@@ -93,11 +77,16 @@ export function parseMarkdown(text) {
   visit(tree, "html", (node) => {
     const baseOffset = node.position.start.offset;
     const rawSlice = text.slice(baseOffset, node.position.end.offset);
-    for (const match of rawSlice.matchAll(/<!--([\s\S]*?)-->/g)) {
-      const start = baseOffset + match.index;
-      const end = start + match[0].length;
+    const held = withoutPrefixes(rawSlice, node.value);
+    for (const comment of htmlContent(held).comments) {
+      const raw = rawSlice.slice(comment.start, comment.end);
+      // `<!x>` and `<?x>` are read as comments too, but are not written as one.
+      if (!raw.startsWith("<!--")) continue;
+      const start = baseOffset + comment.start;
       const line = text.slice(0, start).split("\n").length;
-      htmlComments.push({ raw: match[0], body: match[1], start, end, line });
+      // A comment that is never closed reaches the end of its block.
+      const open = !/^<!--(?:-?>|[\s\S]*?--!?>)$/.test(raw);
+      htmlComments.push({ raw, body: held.slice(comment.start, comment.end).replace(/^<!--|--!?>$/g, ""), open, start, end: baseOffset + comment.end, line });
     }
   });
 
@@ -147,12 +136,22 @@ export function parseMarkdown(text) {
     proseSegments.push({ value: node.value, line: node.position?.start.line ?? 1 });
   });
 
-  const passage = (anchor) => {
-    const wanted = safeDecode(anchor);
-    const section = sections.find((one) => one.anchor === wanted)
-      ?? sections.find((one) => one.anchor === wanted.toLowerCase());
-    if (section) return section.text;
-    return explicitAnchors.get(wanted) ?? explicitAnchors.get(wanted.toLowerCase());
+  // The declarations a link to `anchor` can mean: those of exactly that name, else those that differ only in case.
+  // A fragment is read as written first, then percent-decoded, as a browser reads it.
+  const readings = (anchor) => [anchor, safeDecode(anchor)];
+  const named = (anchor) => {
+    for (const wanted of readings(anchor)) {
+      const exact = anchors.filter((one) => one.name === wanted);
+      const found = exact.length ? exact : anchors.filter((one) => one.name.toLowerCase() === wanted.toLowerCase());
+      if (found.length) return found;
+    }
+    return [];
+  };
+  const passage = (anchor) => named(anchor)[0]?.passage;
+  // Whether `anchor` is a name that names more than one place, in any case of letters.
+  const ambiguous = (anchor) => {
+    const wanted = named(anchor)[0]?.name.toLowerCase();
+    return Boolean(clash(anchors.filter((one) => one.name.toLowerCase() === wanted)));
   };
 
   return {
@@ -162,8 +161,11 @@ export function parseMarkdown(text) {
     definitions,
     sections,
     links: () => linksIn(tree),
+    linkSites: () => linkSitesIn(tree),
     linksIn,
     passage,
+    anchors,
+    ambiguous,
     inlineCodes,
     htmlComments,
     withoutFences: withoutFencesText,
@@ -171,6 +173,126 @@ export function parseMarkdown(text) {
     withoutCode,
     proseSegments,
   };
+}
+
+/**
+ * What a piece of HTML holds, read by an HTML parser: its elements in the order they are written, its comments, and
+ * whether a reader sees anything besides `<a>` tags and comments. The content of a `<template>` is not part of the
+ * document, so it gives no element.
+ */
+function htmlContent(source) {
+  const elements = new Map();
+  const comments = [];
+  let seen = false;
+  const walk = (parent, inert) => {
+    for (const node of parent.childNodes) {
+      const at = node.sourceCodeLocation;
+      if (node.nodeName === "#comment") {
+        if (at) comments.push({ start: at.startOffset, end: at.endOffset, line: at.startLine });
+      } else if (node.nodeName === "#text") {
+        if (/[^\t\n\f\r ]/.test(node.value)) seen = true;
+      } else if (node.childNodes) {
+        if (node.tagName !== "a") seen = true;
+        // HTML can rebuild one written tag as several elements, all at the place it is written.
+        if (!inert && at && !elements.has(at.startOffset)) elements.set(at.startOffset, node);
+        walk(node, inert);
+        if (node.content) walk(node.content, true);
+      }
+    }
+  };
+  walk(parseFragment(source, { sourceCodeLocationInfo: true }), false);
+  return { elements: [...elements].sort(([a], [b]) => a - b).map(([, node]) => node), comments: comments.sort((a, b) => a.start - b.start), seen };
+}
+
+/** The names each `<a>` of `source` declares with `id` or `name`, and the line of `source` the tag starts on (from 0). */
+function* declared(source) {
+  for (const element of htmlContent(source).elements) {
+    if (element.tagName !== "a") continue;
+    // `id` and `name` of one tag that differ only in case are one name, as names are read without case.
+    const names = new Map();
+    for (const { name: key, value } of element.attrs) {
+      // `name` names a place only on an `<a>` of HTML, not on one of SVG or MathML.
+      const naming = key === "id" || (key === "name" && element.namespaceURI === html.NS.HTML);
+      if (naming && value && !names.has(value.toLowerCase())) names.set(value.toLowerCase(), value);
+    }
+    if (names.size) yield { names: [...names.values()], line: element.sourceCodeLocation.startLine - 1 };
+  }
+}
+
+/**
+ * The source of a piece of HTML with the prefix of its container on each line (the `>` of a quote, the indent of a
+ * list item) blanked, so that it reads as the HTML the parser gave as `value` and every offset stays where it was.
+ * The space a line starts with in `value` is left out of the comparison: a tab that is partly prefix becomes spaces
+ * there that the source does not have. A NUL is compared as the character the parser puts in its place.
+ */
+function withoutPrefixes(source, value) {
+  const lines = value.split("\n");
+  return source.split("\n").map((line, index) => {
+    const held = lines[index]?.replace(/^[ \t]+/, "");
+    return held !== undefined && line.replaceAll("\0", "\uFFFD").endsWith(held) ? " ".repeat(line.length - held.length) + held : line;
+  }).join("\n");
+}
+
+// A block with nothing a reader sees: comments and `<a>` tags only, or a link definition.
+const isShell = (node) => {
+  if (node.type === "definition") return true;
+  if (node.type === "html") return !htmlContent(node.value).seen;
+  if (node.type === "text") return !node.value.trim();
+  return node.type === "break" || (node.type === "paragraph" && node.children.every(isShell));
+};
+
+const HOLDERS = new Set(["paragraph", "listItem", "tableRow", "blockquote"]);
+const FLOW = new Set(["root", "listItem", "blockquote", "footnoteDefinition"]);
+
+/**
+ * Every anchor of a document: { name, line, at, passage, heading }, headings first as their slugs, then each name an
+ * `<a id>` or `<a name>` declares. `at` is where its passage starts, so that two names for one place can be told from
+ * one name for two places. The passage of an `<a>` on its own is the next block with something to see in the same
+ * container, past other such anchors and comments; when that block is a heading, it is the heading's section.
+ */
+function anchorsOf(tree, text, sections) {
+  const sectionOf = new Map(sections.map((one) => [one.node, one]));
+  const parents = new Map();
+  visit(tree, (node, index, parent) => { if (parent) parents.set(node, parent); });
+  const slice = (node) => ({ at: node.position.start.offset, passage: text.slice(node.position.start.offset, node.position.end.offset) });
+  const section = (heading) => ({ at: heading.position.start.offset, passage: sectionOf.get(heading).text });
+  const after = (block) => {
+    const siblings = parents.get(block).children;
+    const next = siblings.slice(siblings.indexOf(block) + 1).find((one) => !isShell(one));
+    if (!next) return { at: block.position.start.offset, passage: "" };
+    return next.type === "heading" ? section(next) : slice(next);
+  };
+  const placeOf = (node) => {
+    const chain = [];
+    for (let one = node; one; one = parents.get(one)) chain.push(one);
+    const heading = chain.find((one) => one.type === "heading");
+    if (heading) return section(heading);
+    // An `<a>` that is a block of its own, or a paragraph that holds nothing to see.
+    const alone = FLOW.has(parents.get(node).type) ? node : chain.find((one) => one.type === "paragraph" && FLOW.has(parents.get(one).type));
+    if (alone && isShell(alone)) return after(alone);
+    return slice(chain.find((one) => HOLDERS.has(one.type)) ?? node);
+  };
+
+  const anchors = sections.map((one) => ({ name: one.anchor, line: one.start + 1, at: one.node.position.start.offset, passage: section(one.node).passage, heading: true }));
+  visit(tree, "html", (node) => {
+    for (const { names, line: within } of declared(node.value)) {
+      const line = node.position.start.line + within;
+      const place = placeOf(node);
+      for (const name of names) anchors.push({ name, line, ...place, heading: false });
+    }
+  });
+  return anchors;
+}
+
+/**
+ * Why the declarations of one name (compared without case) name more than one place, or undefined: an id declared
+ * twice, or an id that is also the anchor of a heading somewhere else.
+ */
+export function clash(declarations) {
+  const explicit = declarations.filter((one) => !one.heading);
+  if (explicit.length > 1) return { second: explicit[1], first: explicit[0] };
+  const heading = declarations.find((one) => one.heading);
+  return heading && explicit[0] && explicit[0].at !== heading.at ? { second: explicit[0], first: heading } : undefined;
 }
 
 // The parser tokens that hold a link target: the destination of an inline link or a definition (with its `<...>`, if

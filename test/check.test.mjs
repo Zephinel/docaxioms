@@ -216,6 +216,39 @@ FAULTS.push(
   ["commands named", () => {}, { ...PROFILE, commands: [{ prefix: "make ", makefile: "Makfile" }] }],
   ["open research", ({ add }) => add("docs/todo.md", "\n## Done (later)\n\n- rain\n"), { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done" } }],
 );
+// Defect 8: research is linked by a real link from an open item, not by its file name appearing there.
+const plan = (item) => ({ swap }) => swap("docs/todo.md", "[notes](ideas/wind.md)", item);
+const DONE = { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done" } };
+FAULTS.push(
+  ["open research", plan("wind.md")],
+  ["open research", plan("[other](ideas/headwind.md) ideas/headwind.md")],
+  ["open research", plan("<!-- [notes](ideas/wind.md) -->")],
+  ["open research", plan("`[notes](ideas/wind.md)`")],
+  ["open research", plan("[ideas](ideas) [ideas](ideas/)")],
+  ["open research", plan("![notes](ideas/wind.md)")],
+  ["open research", plan("notes\n\n[n]: ideas/wind.md")],
+  ["open research", (p) => { plan("[n]: ideas/wind.md")(p); p.add("docs/todo.md", "\n## Done\n\nSee [notes][n].\n"); }, DONE],
+  ["open research", ({ put, add }) => { put("docs/ideas/sub/README.md", "# Sub\n\nStatus: open (sub)\n"); add("docs/index.md", "\n[s](ideas/sub/README.md)\n"); }],
+);
+// A pin is a comment where HTML reads one: `<!--` in a quoted value opens none, so it hides no pin after it.
+FAULTS.push(["code pins", ({ add }) => add("docs/design.md", '\n<div title="<!--">\n<!-- pin: weather/cli.py@000000000000 -->\n</div>\n')]);
+FAULTS.push(["code pins", ({ add }) => add("docs/design.md", "\r\n> <div>\r\n> text\r\n> <!-- pin: weather/cli.py@000000000000 -->\r\n> </div>\r\n")]);
+// The `>` of a quote is no part of the HTML in it, so a tag written over several of its lines ends where it says.
+for (const value of ["<script>", "<!--"]) FAULTS.push(["code pins", ({ add }) => add("docs/design.md", `\n> <div\n> title="${value}">\n> <!-- pin: weather/cli.py@000000000000 -->\n> </div>\n`)]);
+// A tab after `>`, or before what a list item holds, is partly prefix: the rest of its width is read as spaces.
+for (const [open, next, eol] of [[">\t", ">\t", "\n"], ["> ", ">\t", "\r\n"], ["- ", "\t", "\n"]]) {
+  FAULTS.push(["code pins", ({ add }) => add("docs/design.md", ["", `${open}<div`, `${next}title="<script>">`, `${next}<!-- pin: weather/cli.py@000000000000 -->`, `${next}</div>`, ""].join(eol))]);
+}
+// A NUL in a quote, which the parser reads as another character, leaves the prefix blanked all the same.
+FAULTS.push(["code pins", ({ add }) => add("docs/design.md", '\n> <div\n> title="<script>\0">\n> <!-- pin: weather/cli.py@000000000000 -->\n> </div>\n')]);
+// A pin written over several lines of a quote is read without the `>` of each.
+FAULTS.push(["code pins", ({ add }) => add("docs/design.md", "\n> <!--\n> pin: weather/cli.py@000000000000\n> -->\n")]);
+// A comment that is never closed is no pin, even when what it says matches.
+FAULTS.push(["code pins", ({ add }) => add("docs/design.md", `\n<!-- pin: weather/cli.py@${hashSourceSlice(CLI_PY).short}\n`)]);
+// A decision withdrawn with no replacement says when and why in its status.
+FAULTS.push(["a decision links", ({ add }) => add("docs/adr.md", "| ADR-3 | x | y | withdrawn () | - |\n")]);
+// A log that names a file that is there is that file only: `[1]` in its name is not a set of characters.
+FAULTS.push(["paths named", ({ put, add }) => { put("docs/log[1].md", "# L\n"); put("docs/log1.md", "# One\n\n`weather/old.py`\n"); add("docs/index.md", "\n[l](log%5B1%5D.md) [o](log1.md)\n"); }, { ...PROFILE, log: ["docs/log.md", "docs/log[1].md"] }]);
 const rows = (profile) => (profile === "rows" ? { ...PROFILE, sections: [{ ...PROFILE.sections[0], cite: "\\bdesign (\\d+(?:\\.\\d+)*(?:-\\d+)?)\\b", rowTables: { 1.2: "### 1.2", 2: "## 2" } }] } : profile);
 // A case that changes only the profile is labelled by the settings it changes; one that changes files, by its code.
 const label = (change, profile) => (change.toString() === "() => {}" && profile && profile !== "rows"
@@ -280,6 +313,24 @@ ALLOWED.push(
   ["a link with a query", ({ add }) => add("docs/index.md", "\n[d](design.md?plain=1#1-cache)\n")],
   ["a history file whose definition target changes, with a backtick in its label", ({ swap }) => swap("docs/old/label.md", "../todo.md", "../design.md")],
   ["open items that end at a heading with parentheses", ({ add }) => add("docs/todo.md", "\n## Done (old)\n\n- rain\n"), { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done (old)" } }],
+);
+// A log given as a glob is a log too: what it names in the past is not checked as the present.
+ALLOWED.push(
+  ["a log matched by a glob that names past paths, commands and changes", ({ put, add }) => { put("docs/journal/a.md", "# A\n\nThe old `weather/old.py` used to run with `make legacy`.\n"); add("docs/index.md", "\n[A](journal/a.md)\n"); }, { ...PROFILE, log: ["docs/log.md", "docs/journal/*.md"] }],
+  ["a log written with a leading ./", () => {}, { ...PROFILE, log: "./docs/log.md" }],
+  ["a log whose name has glob characters", ({ put, add }) => { put("docs/log[1].md", "# A\n\n`weather/old.py`\n"); add("docs/index.md", "\n[A](log%5B1%5D.md)\n"); }, { ...PROFILE, log: ["docs/log.md", "docs/log[1].md"] }],
+);
+ALLOWED.push(
+  ["research linked from the repository root, with a query and an anchor", ({ swap }) => swap("docs/todo.md", "(ideas/wind.md)", "(/docs/ideas/wind.md?plain=1#wind)")],
+  ["research linked with an encoded name", (p) => { p.put("docs/ideas/big wind.md", "# Big\n\nStatus: open (big)\n"); p.add("docs/todo.md", "\n[big](ideas/big%20wind.md)\n"); p.add("docs/index.md", "\n[b](ideas/big%20wind.md)\n"); }],
+  ["research linked by reference, defined after the open items", (p) => { p.swap("docs/todo.md", "[notes](ideas/wind.md)", "[notes][n]"); p.add("docs/todo.md", "\n## Done\n\n[n]: ideas/wind.md\n"); }, { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done" } }],
+  ["an index of the research folder needs no status", ({ put, add }) => { put("docs/ideas/README.md", "# Ideas\n"); add("docs/index.md", "\n[i](ideas/README.md)\n"); }],
+);
+ALLOWED.push(
+  ["a decision withdrawn with when and why, its landing passage gone", ({ add }) => add("docs/adr.md", "| ADR-3 | x | y | withdrawn (2026-11-28: the feature was dropped) | - |\n")],
+);
+ALLOWED.push(
+  ["a heading inside a list item does not end the open items", (p) => { p.swap("docs/todo.md", "- wind:", "- note\n\n  ## Done\n\n- wind:"); p.add("docs/todo.md", "\n## Done\n\n- rain\n"); }, { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done" } }],
 );
 for (const [name, change, profile] of ALLOWED) test(`allowed: ${name}`, async () => assert.deepEqual(await failing(change, rows(profile)), []));
 
