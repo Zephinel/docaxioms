@@ -233,6 +233,10 @@ FAULTS.push(
 // A pin is a comment where HTML reads one: `<!--` in a quoted value opens none, so it hides no pin after it.
 FAULTS.push(["code pins", ({ add }) => add("docs/design.md", '\n<div title="<!--">\n<!-- pin: weather/cli.py@000000000000 -->\n</div>\n')]);
 FAULTS.push(["code pins", ({ add }) => add("docs/design.md", "\r\n> <div>\r\n> text\r\n> <!-- pin: weather/cli.py@000000000000 -->\r\n> </div>\r\n")]);
+// The `>` of a quote is no part of the HTML in it, so a tag written over several of its lines ends where it says.
+for (const value of ["<script>", "<!--"]) FAULTS.push(["code pins", ({ add }) => add("docs/design.md", `\n> <div\n> title="${value}">\n> <!-- pin: weather/cli.py@000000000000 -->\n> </div>\n`)]);
+// A comment that is never closed is no pin, even when what it says matches.
+FAULTS.push(["code pins", ({ add }) => add("docs/design.md", `\n<!-- pin: weather/cli.py@${hashSourceSlice(CLI_PY).short}\n`)]);
 // A decision withdrawn with no replacement says when and why in its status.
 FAULTS.push(["a decision links", ({ add }) => add("docs/adr.md", "| ADR-3 | x | y | withdrawn () | - |\n")]);
 // A log that names a file that is there is that file only: `[1]` in its name is not a set of characters.
