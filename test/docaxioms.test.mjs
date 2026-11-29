@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { check } from "../src/check.mjs";
@@ -236,7 +236,7 @@ inProject("init keeps the documents in the folder it is given, and the new proje
     assert.equal(existsSync(at("docs")), false);
     const { entries, reachable, pathPrefixes, decisions, log, research, history } = profile();
     assert.deepEqual([entries, reachable, pathPrefixes, decisions.file, log, research, history.dir], [
-      ["AGENTS.md", "README.md", `${folder}/README.md`], `^${folder}/`, [`${folder}/`], `${folder}/decisions.md`,
+      ["AGENTS.md", "README.md", `${folder}/README.md`], `(^|/)${folder}/|/docs/`, [`${folder}/`], `${folder}/decisions.md`,
       `${folder}/log.md`, { dir: `${folder}/research`, items: `${folder}/plan.md` }, `${folder}/history`,
     ]);
     assert.match(read("AGENTS.md"), new RegExp(`\\]\\(${folder}/README\\.md\\)`));
@@ -301,7 +301,7 @@ inProject("init checks every place it would write before writing anything", asyn
 
 inProject("a documents folder with a dot is matched as written, not as a pattern", async ({ root, at, profile }) => {
   init(root, "c1", { docs: "doc.v1" });
-  assert.equal(profile().reachable, "^doc\\.v1/");
+  assert.equal(profile().reachable, "(^|/)doc\\.v1/|/docs/");
   mkdirSync(at("docXv1"));
   writeFileSync(at("docXv1/stray.md"), "# Stray\n");
   mkdirSync(at("doc.v1"), { recursive: true });
@@ -323,4 +323,28 @@ inProject("update keeps a project's own decision prefix", async ({ root, at, pro
   writeFileSync(at("docaxioms.json"), JSON.stringify({ ...profile(), decisions: { ...profile().decisions, id: "D" } }));
   update(root, "c2");
   assert.equal(profile().decisions.id, "D");
+});
+
+inProject("a new project's profile reaches the documents and agent files of its subprojects", async ({ root, at }) => {
+  const long = "A line.\n".repeat(132);
+  const add = (file, text) => {
+    mkdirSync(dirname(at(file)), { recursive: true });
+    writeFileSync(at(file), text);
+  };
+  const named = async (start) => (await check(root, JSON.parse(readFileSync(at("docaxioms.json"), "utf8"))))
+    .find((result) => result.name.startsWith(start)).problems.map((one) => one.split(":")[0]).sort();
+  for (const [docs, orphans, free] of [
+    ["docs", ["docs/a.md", "frontend/docs/a.md", "packages/x/docs/deep/a.md"], ["frontend/notes/a.md", "olddocs/a.md"]],
+    // A project that keeps its documents elsewhere may use its root docs/ for something else.
+    ["notes", ["frontend/docs/a.md", "frontend/notes/a.md", "notes/a.md"], ["docs/a.md"]],
+  ]) {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(root);
+    init(root, "c1", { docs });
+    for (const file of [...orphans, ...free]) add(file, "# A\n");
+    const agentFiles = [".claude/CLAUDE.md", "AGENTS.md", "CLAUDE.md", "backend/CLAUDE.md", "frontend/AGENTS.md"];
+    for (const file of agentFiles) add(file, long);
+    assert.deepEqual(await named("every current document is reachable"), [...orphans].sort(), docs);
+    assert.deepEqual(await named("documents with a size budget"), agentFiles, docs);
+  }
 });
