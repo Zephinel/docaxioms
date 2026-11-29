@@ -113,20 +113,22 @@ function differences(template, now) {
 
 /**
  * The lines that the project's decisions record: those in a `docaxioms-allow` block under the heading an active
- * decision links to, before the next heading, in a current document; that stretch mentions the decision. Returns
- * { lines: canonical line -> ids, notes }.
+ * decision links to, before the next heading, in a current document; that stretch mentions the decision. Paths are
+ * compared as `identity` gives them. Returns { lines: canonical line -> ids, notes }.
  */
-function recorded(p, moving) {
+function recorded(p, moving, identity) {
   const lines = new Map();
   const notes = [];
   const { decisions } = p.profile;
   if (!decisions || !p.isFile(decisions.file)) return { lines, notes };
-  const current = new Set(p.currentDocs);
+  const current = new Set(p.currentDocs.map(identity));
   for (const { name, status, landingTargets = [] } of decisionRows(p)) {
     if (status !== "active") continue;
     for (const target of landingTargets) {
       const where = p.targetOf(decisions.file, target);
-      if (!where?.anchor || where.outside || !current.has(where.path) || moving.has(where.path)) continue;
+      if (!where?.anchor || where.outside) continue;
+      const path = identity(where.path);
+      if (!current.has(path) || moving.has(path)) continue;
       if (!p.isFile(where.path)) continue;
       const document = p.markdown(where.path);
       const section = document.under(where.anchor, BLOCK);
@@ -134,7 +136,10 @@ function recorded(p, moving) {
         if (document.hasBlock(BLOCK)) notes.push(`${name}: lands on ${target}, which is not a heading, so no ${BLOCK} block is read there`);
         continue;
       }
-      if (!new RegExp(`\\b${escape(name)}\\b`).test(section.text)) continue;
+      if (!new RegExp(`\\b${escape(name)}\\b`).test(section.text)) {
+        if (section.blocks.length) notes.push(`${name}: the ${BLOCK} block under ${target} is not read: mention ${name} under that heading, before the next one`);
+        continue;
+      }
       for (const written of section.blocks.flatMap((block) => block.split("\n")).map((one) => one.trim()).filter(Boolean)) {
         const line = parsed(written);
         if (typeof line?.set !== "string") {
@@ -153,9 +158,9 @@ function recorded(p, moving) {
  * { pending, recorded: { count, by }, notes, inferred }: the lines the owner has still to confirm, and how many are
  * already recorded, by which decisions. `moving` holds the files still to be retired, which record nothing.
  */
-export function relaxations(p, moving) {
+export function relaxations(p, moving, identity) {
   const { template, inferred } = baseline(p);
-  const found = recorded(p, moving);
+  const found = recorded(p, moving, identity);
   const pending = [];
   const by = new Set();
   let count = 0;

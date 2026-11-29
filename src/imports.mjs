@@ -1,6 +1,7 @@
 // The `@path` imports of a document, read as Claude Code reads them from CLAUDE.md: the same Markdown lexer, without
 // GFM; text only, never code; a block that is HTML only for what is outside its comments; `@` at the start of a
-// text or after a space; nothing trimmed from the path but an anchor; `\ ` is a space.
+// text or after a space; nothing trimmed from the path but an anchor; `\ ` is a space. As there, the own text of a
+// tight list item is read as written, so a path in its code or comments counts.
 import { Lexer } from "marked";
 
 /** How many files deep imports are loaded, the file they start from included. */

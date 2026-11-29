@@ -502,3 +502,99 @@ inProject("the recorded documents folder is used however the core has moved", as
   set((p) => { p.core.dir = "docs/spec"; });
   assert.equal((await run()).inferred, undefined);
 });
+
+// A link to a folder of the project, for a second way to write a path. Not on Windows, where links need a right.
+const alias = (at, name, target) => symlinkSync(target, at(name));
+const posix = process.platform === "win32" ? test.skip : inProject;
+
+posix("a path is the file it leads to, however it is written", async ({ root, at, read, write, run, set }) => {
+  init(root, null);
+  alias(at, "spec", "docaxioms");
+  write("AGENTS.md", read("AGENTS.md").replaceAll("](docaxioms/", "](spec/"));
+  write("notes/one.md", "# One\n");
+  alias(at, "also", "notes");
+  alias(at, "seen", "docs");
+  write("docs/README.md", `${read("docs/README.md")}\n[one](../also/one.md) [allowed](allowed.md)\n`);
+  set((p) => { p.card.maxLines = 60; });
+  const [card] = (await run()).pending;
+  write("docs/allowed.md", `# Allowed\n\n## Limits\n\nD-1 allows.\n\n\`\`\`docaxioms-allow\n${card}\n\`\`\`\n`);
+  write("docs/decisions.md", `${read("docs/decisions.md").trimEnd()}\n| D-1 | Limits | Looser | active | [here](../seen/allowed.md#limits) |\n`);
+  const whole = `${root}-alias`;
+  symlinkSync(root, whole);
+  try {
+    write("CLAUDE.md", `@${whole}/AGENTS.md\n`);
+    const out = await run();
+    assert.deepEqual([out.failing, out.recorded], [[], { count: 1, by: ["D-1"] }]);
+  } finally {
+    rmSync(whole);
+  }
+});
+
+posix("history is history where it really is", async ({ root, at, write, run }) => {
+  init(root, null);
+  rmSync(at("docs/history"), { recursive: true });
+  write("attic/old.md", "# Old\n\nOut of date.\n");
+  alias(at, "docs/history", "../attic");
+  write("CLAUDE.md", "@AGENTS.md\n@docs/history/old.md\n");
+  assert.ok(codes(await run()).includes("import-history CLAUDE.md"));
+});
+
+inProject("imports are followed as the loader follows them: depth first, each file once", async ({ root, read, write, run }) => {
+  init(root, null);
+  write("CLAUDE.md", "@docs/a.md\n@docs/shared.md\n");
+  for (const [file, next] of [["a", "b.md"], ["b", "c.md"], ["c", "shared.md"], ["shared", "../AGENTS.md"]]) {
+    write(`docs/${file}.md`, `# ${file}\n\n@${next}\n`);
+  }
+  write("docs/README.md", `${read("docs/README.md")}\n[a](a.md) [b](b.md) [c](c.md) [shared](shared.md)\n`);
+  // Met first five files deep, shared.md is read there and its own import is not, and it is not read again.
+  assert.deepEqual(codes(await run()), ["bridge-import CLAUDE.md"]);
+  write("CLAUDE.md", "@docs/shared.md\n@docs/a.md\n");
+  assert.deepEqual((await run()).failing, []);
+});
+
+inProject("what is not a file is not read, and an entry the check skips is said so", async ({ root, at, write, run }) => {
+  init(root, null);
+  mkdirSync(at("folder.md"));
+  write("CLAUDE.md", "@AGENTS.md\n@folder.md\n");
+  write("sub/AGENTS.MD", "# Sub\n");
+  assert.deepEqual(codes(await run()), ["agent-file-unbudgeted sub/AGENTS.MD", "import-missing CLAUDE.md"]);
+  rmSync(at("sub"), { recursive: true });
+  rmSync(at("CLAUDE.md"));
+  mkdirSync(at("CLAUDE.md"));
+  assert.deepEqual(codes(await run()), ["bridge-import CLAUDE.md", "bridge-unread CLAUDE.md"]);
+});
+
+inProject("a root CLAUDE.md in other letters is one file", async ({ root, at, write, run }) => {
+  init(root, null);
+  rmSync(at("CLAUDE.md"));
+  write("claude.md", "@AGENTS.md\n@missing.md\n");
+  assert.deepEqual(codes(await run()), ["agent-file-unbudgeted claude.md", "import-missing claude.md"]);
+});
+
+inProject("a decision that no longer holds may still link to what was retired", async ({ root, read, write, run }) => {
+  init(root, null);
+  write("docs/history/onboarding/old.md", "# Old\n\nOut of date.\n");
+  const table = read("docs/decisions.md").trimEnd();
+  const decide = (status) => write("docs/decisions.md", `${table}\n| D-1 | Old | [then](history/onboarding/old.md) | ${status} | [here](history/onboarding/old.md) |\n`);
+  for (const status of ["superseded by D-2", "withdrawn (later, not wanted)"]) {
+    decide(status);
+    assert.deepEqual(codes(await run()).filter((one) => one.startsWith("archive")), [], status);
+  }
+  decide("partly superseded (one by D-2)");
+  assert.deepEqual(codes(await run()).filter((one) => one.startsWith("archive")), ["archive-linked docs/decisions.md", "archive-linked docs/decisions.md"]);
+});
+
+inProject("a confirmation block ends with what holds its heading, and one not read is said so", async ({ root, read, write, run, set }) => {
+  init(root, null);
+  set((p) => { p.card.maxLines = 60; });
+  const [card] = (await run()).pending;
+  const block = `\`\`\`docaxioms-allow\n${card}\n\`\`\`\n`;
+  write("docs/README.md", `${read("docs/README.md")}\n[allowed](allowed.md)\n`);
+  write("docs/decisions.md", `${read("docs/decisions.md").trimEnd()}\n| D-1 | Limits | Looser | active | [here](allowed.md#limits) |\n`);
+  write("docs/allowed.md", `# Allowed\n\n> ## Limits\n>\n> D-1 allows.\n\nOther things.\n\n${block}`);
+  assert.equal((await run()).recorded.count, 0);
+  write("docs/allowed.md", `# Allowed\n\n## Limits\n\n${block}\n### Why\n\nD-1.\n`);
+  const out = await run();
+  assert.equal(out.recorded.count, 0);
+  assert.match(out.notes.join("\n"), /D-1: .*not read/);
+});
