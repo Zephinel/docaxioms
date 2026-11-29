@@ -173,11 +173,6 @@ const ATTRIBUTE = /([^\s"'=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/
 // quoted value opens no comment.
 const UNSEEN = /<!--[\s\S]*?(?:-->|$)|<a(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>|<\/a\s*>/gi;
 
-// A character reference stands for its character in a value: `id="&#120;"` declares `x`. The Markdown parser reads
-// it, one reference at a time.
-const REFERENCE = /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi;
-const dereferenced = (value) => value?.replace(REFERENCE, (reference) => toString(parser.parse(reference)) || reference);
-
 /** The names each `<a>` of `html` declares with `id` or `name`, and where the tag is. */
 function* declared(html) {
   for (const match of html.matchAll(HTML_TOKEN)) {
@@ -185,7 +180,7 @@ function* declared(html) {
     // `id` and `name` of one tag that differ only in case are one name, as names are read without case.
     const names = new Map();
     for (const [, key, double, single, bare] of match[3].matchAll(ATTRIBUTE)) {
-      const name = ["id", "name"].includes(key.toLowerCase()) ? dereferenced(double ?? single ?? bare) : undefined;
+      const name = ["id", "name"].includes(key.toLowerCase()) ? double ?? single ?? bare : undefined;
       if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
     }
     if (names.size) yield { names: [...names.values()], index: match.index };
