@@ -1,9 +1,10 @@
-// Markdown parsing built on remark (CommonMark + GFM) and github-slugger.
+// Markdown parsing built on remark (CommonMark + GFM), parse5 for the HTML in it, and github-slugger.
 // Replaces regex-based Markdown scanning while preserving exact source offsets and line ranges.
 import GithubSlugger from "github-slugger";
 import { parse, postprocess, preprocess } from "micromark";
 import { gfm } from "micromark-extension-gfm";
 import { toString } from "mdast-util-to-string";
+import { Tokenizer, TokenizerMode } from "parse5";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -164,33 +165,65 @@ export function parseMarkdown(text) {
   };
 }
 
-// One pass over HTML takes, in order, a comment, an element whose content is not HTML, or a tag with its quoted
-// values; so nothing inside one of them is read as a tag of its own.
-const HTML_TOKEN = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/\1\s*>|$)|<([A-Za-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
-// The attributes of a tag one by one, each with its value if it has one.
-const ATTRIBUTE = /([^\s"'=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
-// What a reader does not see of a block of HTML: comments and `<a>` tags, taken in one pass, so that `<!--` in a
-// quoted value opens no comment.
-const UNSEEN = /<!--[\s\S]*?(?:-->|$)|<a(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>|<\/a\s*>/gi;
+// The elements whose content HTML reads as text, so that no tag is in it, and the state the tokenizer reads it in.
+const TEXT_CONTENT = new Map([
+  ["textarea", TokenizerMode.RCDATA], ["title", TokenizerMode.RCDATA],
+  ["style", TokenizerMode.RAWTEXT], ["xmp", TokenizerMode.RAWTEXT], ["iframe", TokenizerMode.RAWTEXT],
+  ["noembed", TokenizerMode.RAWTEXT], ["noframes", TokenizerMode.RAWTEXT],
+  ["script", TokenizerMode.SCRIPT_DATA], ["plaintext", TokenizerMode.PLAINTEXT],
+]);
 
-/** The names each `<a>` of `html` declares with `id` or `name`, and where the tag is. */
+/**
+ * What a piece of HTML holds, read by an HTML tokenizer: its start tags, and whether a reader sees anything besides
+ * `<a>` tags and comments. Inside `<svg>` and `<math>` no element's content is text.
+ */
+function htmlContent(html) {
+  const tags = [];
+  let seen = false;
+  let foreign = 0;
+  const shown = () => { seen = true; };
+  const tokenizer = new Tokenizer({ sourceCodeLocationInfo: true }, {
+    onStartTag(tag) {
+      tags.push(tag);
+      if (tag.tagName !== "a") seen = true;
+      if ((tag.tagName === "svg" || tag.tagName === "math") && !tag.selfClosing) foreign += 1;
+      if (!foreign && TEXT_CONTENT.has(tag.tagName)) {
+        tokenizer.state = TEXT_CONTENT.get(tag.tagName);
+        tokenizer.lastStartTagName = tag.tagName;
+      }
+    },
+    onEndTag(tag) {
+      if (tag.tagName !== "a") seen = true;
+      if (foreign && (tag.tagName === "svg" || tag.tagName === "math")) foreign -= 1;
+    },
+    onCharacter: shown,
+    onNullCharacter: shown,
+    onWhitespaceCharacter() {},
+    onComment() {},
+    onDoctype() {},
+    onEof() {},
+  });
+  tokenizer.write(html, true);
+  return { tags, seen };
+}
+
+/** The names each `<a>` of `html` declares with `id` or `name`, and the line of `html` the tag starts on (from 0). */
 function* declared(html) {
-  for (const match of html.matchAll(HTML_TOKEN)) {
-    if (match[2]?.toLowerCase() !== "a") continue;
+  for (const tag of htmlContent(html).tags) {
+    if (tag.tagName !== "a") continue;
     // `id` and `name` of one tag that differ only in case are one name, as names are read without case.
     const names = new Map();
-    for (const [, key, double, single, bare] of match[3].matchAll(ATTRIBUTE)) {
-      const name = ["id", "name"].includes(key.toLowerCase()) ? double ?? single ?? bare : undefined;
-      if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+    for (const { name: key, value } of tag.attrs) {
+      if ((key === "id" || key === "name") && value && !names.has(value.toLowerCase())) names.set(value.toLowerCase(), value);
     }
-    if (names.size) yield { names: [...names.values()], index: match.index };
+    if (names.size) yield { names: [...names.values()], line: tag.location.startLine - 1 };
   }
 }
 
 // A block with nothing a reader sees: comments and `<a>` tags only, or a link definition.
 const isShell = (node) => {
   if (node.type === "definition") return true;
-  if (node.type === "html") return !node.value.replace(UNSEEN, "").trim();
+  if (node.type === "html") return !htmlContent(node.value).seen;
   if (node.type === "text") return !node.value.trim();
   return node.type === "break" || (node.type === "paragraph" && node.children.every(isShell));
 };
@@ -229,8 +262,8 @@ function anchorsOf(tree, text, sections) {
 
   const anchors = sections.map((one) => ({ name: one.anchor, line: one.start + 1, at: one.node.position.start.offset, passage: section(one.node).passage, heading: true }));
   visit(tree, "html", (node) => {
-    for (const { names, index } of declared(node.value)) {
-      const line = node.position.start.line + node.value.slice(0, index).split("\n").length - 1;
+    for (const { names, line: within } of declared(node.value)) {
+      const line = node.position.start.line + within;
       const place = placeOf(node);
       for (const name of names) anchors.push({ name, line, ...place, heading: false });
     }

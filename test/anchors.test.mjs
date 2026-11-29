@@ -139,9 +139,32 @@ test("a value written without quotes declares a name too", async () => {
   assert.deepEqual(await one('<a id=x></a>a\n\n<a id="x"></a>b'), ["anchor-duplicate README.md 5"]);
 });
 
-test("a name with `&` in it is reported, so that no character reference stands for another name", async () => {
-  for (const value of ['"&#120;"', '"&#120"', '"&#x80;"', '"a&amp;b"', "&#120;", '"Q&A"']) {
-    assert.deepEqual(await one(`<a id=${value}></a>a`), ["anchor-reference README.md 3"], value);
+test("a character reference in a value is read as HTML reads it", async () => {
+  for (const value of ['"&#120;"', '"&#120"', '"&#x78;"', "&#120;"]) assert.equal(passage([`<a id=${value}></a>`, "", "One."]), "One.", value);
+  assert.equal(passage(['<a id="&#x80;"></a>', "", "One."], "€"), "One.");
+  assert.equal(passage(['<a id="a&amp;b"></a>', "", "One."], "a&b"), "One.");
+  assert.equal(passage(['<a id="Q&A"></a>', "", "One."], "q&a"), "One.");
+  assert.deepEqual(await one('<a id="&#120"></a>a\n\n<a id="x"></a>b'), ["anchor-duplicate README.md 5"]);
+});
+
+test("of an attribute written twice in one tag, only the first counts", () => {
+  for (const tag of ['<a id="real" id="x">', '<a id="" id="x">', '<a ID="real" id="x">']) assert.equal(passage([`${tag}</a>`, "", "One."]), undefined, tag);
+  assert.equal(passage(['<a id="real" id="other" name="x"></a>', "", "One."]), "One.");
+});
+
+test("a comment ends where HTML ends it, so what follows is read", () => {
+  for (const comment of ["<!-- hidden --!>", "<!-->", "<!--->"]) {
+    assert.equal(passage(["<div>", comment, '<a id="x"></a>Other.', "</div>"]) === undefined, false, comment);
   }
-  assert.deepEqual(await one('<a id="q" title="a&amp;b"></a>a'), []);
+});
+
+test("what HTML reads as text or as a comment declares no anchor", () => {
+  for (const html of ['<iframe><a id="x"></a></iframe>', '<div><xmp><a id="x"></a></xmp></div>', '<div><noembed><a id="x"></a></noembed></div>', '<title><a id="x"></a></title>', '<div><?pi <a id="x"> ?></div>', '<div><!foo <a id="x"></div>', '<div></div title="><a id=x>">', '<script>"<!--<script>"</script><a id="x"></a></script>']) {
+    assert.equal(passage([html]), undefined, html);
+  }
+  assert.equal(passage(['<svg><style/></svg><a id="x"></a>Here.']), '<svg><style/></svg><a id="x"></a>Here.');
+});
+
+test("a tag written over several lines, after CRLF lines, is reported on the line it starts", async () => {
+  assert.deepEqual(await anchorFindings({ "README.md": '# p\r\n\r\n<div>\r\n<a id="d"></a>\r\n<a\r\n  id="d"></a>\r\n</div>\r\n' }), ["anchor-duplicate README.md 5"]);
 });
