@@ -70,6 +70,13 @@ inFolder("a rewrite is refused when the file changed, and is undone with the res
     fail();
   }), /stopped/);
   assert.deepEqual([read("a.md"), statSync(at("a.md")).mode, readdirSync(root)], ["one\n", before, ["a.md"]]);
+  if (process.platform !== "win32") chmodSync(at("a.md"), 0o600);
+  assert.throws(() => allOrNothing(root, (change) => {
+    change.rewrite("a.md", Buffer.from("one\n"), Buffer.from("two\n"));
+    writeFileSync(at("a.md"), "theirs\n");
+    fail();
+  }), /a\.md was changed, so its links stay as rewritten/);
+  assert.deepEqual([read("a.md"), readdirSync(root)], ["theirs\n", ["a.md"]]);
 });
 
 inFolder("a folder that is to be this run's own must not be there", ({ root, at }) => {

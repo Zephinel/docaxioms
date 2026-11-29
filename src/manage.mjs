@@ -2,7 +2,7 @@
 // A project holds a copy of core/ (pure-text axioms, guide, gardening protocol, licence),
 // pinned in its docaxioms.json by package version (and commit when from git) plus each file's SHA-256 (A4).
 // Nothing of a project's own is ever overwritten: init renames aside a file whose place a template takes.
-import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeString } from "micromark-util-decode-string";
@@ -219,8 +219,9 @@ const safeDecode = (text) => {
 
 /**
  * The new spelling of a link destination of `file` that leads to a renamed file, or undefined. It is read and
- * resolved as the link check does it, an anchor of a folder being looked for in its README. Where the destination
- * is written ending in `.md`, only `.project` is put in; otherwise it is written anew.
+ * resolved as the link check does it, an anchor of a folder being looked for in its README. A query and an anchor
+ * stay as written. Where the path names the file itself and ends in `.md`, only `.project` is put into it;
+ * otherwise the path is written anew.
  */
 function redirected(project, file, written, renames) {
   const url = decodeString(written);
@@ -229,20 +230,31 @@ function redirected(project, file, written, renames) {
   if (!path) return undefined;
   const { path: target, outside } = resolveTarget(file, path);
   if (outside) return undefined;
-  // Another case of a name leads to the file only where the file system does not tell case apart.
-  const renamed = (name) => (renames.has(name) ? name
-    : existsSync(join(project, name)) ? [...renames.keys()].find((from) => from.toLowerCase() === name.toLowerCase()) : undefined);
-  const name = safeDecode(path);
-  if (renamed(target) && /\.md$/i.test(name)) {
-    for (let at = 1; at < written.length; at += 1) {
-      if (safeDecode(decodeString(written.slice(0, at))) === name.slice(0, -3)) return `${written.slice(0, at)}.project${written.slice(at)}`;
-    }
+  // The renamed file a path leads to: through symbolic links, and through another case of its name where the file
+  // system does not tell case apart.
+  const renamed = (name) => {
+    if (!existsSync(join(project, name))) return undefined;
+    const real = relative(realpathSync(project), realpathSync(join(project, name))).split(sep).join("/");
+    return renames.has(real) ? real : [...renames.keys()].find((from) => from.toLowerCase() === real.toLowerCase());
+  };
+  let from = renamed(target);
+  // An anchor of a folder is one of its README.
+  if (!from && url.split("#")[1] && existsSync(join(project, target)) && statSync(join(project, target)).isDirectory()) {
+    from = renamed(posix.join(target, "README.md"));
   }
-  const anchored = url.includes("#") && existsSync(join(project, target)) && statSync(join(project, target)).isDirectory();
-  const from = renamed(target) ?? (anchored ? renamed(posix.join(target, "README.md")) : undefined);
   if (!from) return undefined;
-  const rest = url.slice(path.length);
-  return `${posix.relative(posix.dirname(file), renames.get(from))}${/[\s()<>\\]/.test(rest) ? encodeURI(rest) : rest}`;
+  // Where, in the destination as written, the part that reads as `text` ends.
+  const endOf = (text, read) => {
+    for (let at = 1; at <= written.length; at += 1) if (read(decodeString(written.slice(0, at))) === text) return at;
+    return undefined;
+  };
+  const name = safeDecode(path);
+  if (from.toLowerCase() === target.toLowerCase() && /\.md$/i.test(name)) {
+    const stem = endOf(name.slice(0, -3), safeDecode);
+    if (stem !== undefined) return `${written.slice(0, stem)}.project${written.slice(stem)}`;
+  }
+  const end = endOf(path, (text) => text);
+  return end === undefined ? undefined : `${posix.relative(posix.dirname(file), renames.get(from))}${written.slice(end)}`;
 }
 
 /** What a renamed file is to hold: `bytes`, with links to renamed files pointing at their new names. */

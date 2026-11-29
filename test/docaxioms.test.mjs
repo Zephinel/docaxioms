@@ -106,13 +106,15 @@ inProject("init points a renamed file's links to other renamed files at their ne
     ["`[code](plan.md)` [here](#top) [log](log.md) [web](https://example.com/plan.md) [other](notes/plan.md)", "`[code](plan.md)` [here](#top) [log](log.md) [web](https://example.com/plan.md) [other](notes/plan.md)"],
   ];
   // A byte order mark and CRLF stay as they are.
-  writeFileSync(at("docs/README.md"), `\uFEFF${lines.map(([before]) => before).join("\r\n\r\n")}\r\n`, { mode: 0o444 });
+  // Windows refuses to rewrite a read-only file, so it is read-only elsewhere only.
+  const mode = process.platform === "win32" ? 0o644 : 0o444;
+  writeFileSync(at("docs/README.md"), `\uFEFF${lines.map(([before]) => before).join("\r\n\r\n")}\r\n`, { mode });
   // Bytes that are not UTF-8 would not survive a rewrite, so such a file is only renamed.
   const latin1 = Buffer.from("caf\xe9 [plan](docs/plan.md)\n", "latin1");
   writeFileSync(at("CURRENT.md"), latin1);
   init(root, "c1");
   assert.equal(read("docs/README.project.md"), `\uFEFF${lines.map(([, after]) => after).join("\r\n\r\n")}\r\n`);
-  assert.equal(statSync(at("docs/README.project.md")).mode & 0o222, 0);
+  if (process.platform !== "win32") assert.equal(statSync(at("docs/README.project.md")).mode & 0o222, 0);
   assert.deepEqual(readFileSync(at("CURRENT.project.md")), latin1);
 });
 
@@ -143,6 +145,28 @@ inProject("init reads a renamed file as the check reads it: byte order marks, a 
   assert.equal(read("CURRENT.project.md"), "\uFEFF\uFEFF    [a](doc/dev/plan.project.md)\n");
   assert.equal(read("CLAUDE.project.md"), "\uFEFF\uFEFF[r]: AGENTS.md\n");
   assert.equal(read("doc/dev/plan.project.md"), "[up](../../AGENTS.project.md) [slash](plan.project.md#task)\n");
+});
+
+inProject("a link written anew keeps its query and anchor as written, and one through a link in the file system is followed", async ({ root, at, read }) => {
+  mkdirSync(at("docs"));
+  writeFileSync(at("docs/plan.md"), "# Plan\n");
+  writeFileSync(at("docs/README.md"), "# Index\n");
+  const lines = [
+    ["[a](docs/#x\\)z)", "[a](docs/README.project.md#x\\)z)"],
+    ["[b](docs/#a&#41;b)", "[b](docs/README.project.md#a&#41;b)"],
+    ["[c](<docs/#a%20b (1)>)", "[c](<docs/README.project.md#a%20b (1)>)"],
+    ["[d](docs\\/?q=1&amp;r#top)", "[d](docs/README.project.md?q=1&amp;r#top)"],
+    // An empty anchor names nothing in the folder's README, so the link still leads to the folder.
+    ["[e](docs/#)", "[e](docs/#)"],
+  ];
+  if (process.platform !== "win32") {
+    symlinkSync("docs", at("alias"));
+    symlinkSync("docs/plan.md", at("shortcut.md"));
+    lines.push(["[f](alias/plan.md#plan) [g](shortcut.md) [h](alias/#index)", "[f](docs/plan.project.md#plan) [g](docs/plan.project.md) [h](docs/README.project.md#index)"]);
+  }
+  writeFileSync(at("AGENTS.md"), `${lines.map(([before]) => before).join("\n\n")}\n`);
+  init(root, "c1");
+  assert.equal(read("AGENTS.project.md"), `${lines.map(([, after]) => after).join("\n\n")}\n`);
 });
 
 inProject("init writes into no file that is also known by another name", async ({ root, at, read }) => {
