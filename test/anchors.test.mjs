@@ -34,6 +34,10 @@ test("an anchor in a comment or in code is none; other tags' ids are none", () =
   }
 });
 
+test("a comment opener in a quoted value does not make a tag's block something to see", () => {
+  assert.equal(passage(['<a id="x" title="<!--"></a>', "", "One."]), "One.");
+});
+
 test("a heading's anchor leaves out HTML in the heading", () => {
   assert.equal(passage(['## <a id="c"></a>1. Cache <!-- note -->', "", "One."], "1-cache")?.includes("One."), true);
 });

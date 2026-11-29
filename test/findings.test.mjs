@@ -125,6 +125,11 @@ test("a check with nothing to look at says it looked at nothing", async () => {
   assert.equal(results.find((result) => result.name === "the stage card stays within its size limits").checked, 0);
 });
 
+test("a pinned commit that nothing was compared with is not counted as looked at", async () => {
+  const results = await run({ "README.md": "# p\n" }, { entries: ["README.md"], core: { commit: "abc" } });
+  assert.equal(results.find((result) => result.name.startsWith("core files")).checked, 0);
+});
+
 test("a check that reports something says it looked at something", async () => {
   const results = await run(
     { "README.md": "# p\n", "adr.md": "| ADR-1 | a |\n| ADR-1 | b |\n", "x/gone/a": "a" },

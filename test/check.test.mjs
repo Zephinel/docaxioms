@@ -302,6 +302,7 @@ ALLOWED.push(
 // A log given as a glob is a log too: what it names in the past is not checked as the present.
 ALLOWED.push(
   ["a log matched by a glob that names past paths, commands and changes", ({ put, add }) => { put("docs/journal/a.md", "# A\n\nThe old `weather/old.py` used to run with `make legacy`.\n"); add("docs/index.md", "\n[A](journal/a.md)\n"); }, { ...PROFILE, log: ["docs/log.md", "docs/journal/*.md"] }],
+  ["a log written with a leading ./", () => {}, { ...PROFILE, log: "./docs/log.md" }],
   ["a log whose name has glob characters", ({ put, add }) => { put("docs/log[1].md", "# A\n\n`weather/old.py`\n"); add("docs/index.md", "\n[A](log%5B1%5D.md)\n"); }, { ...PROFILE, log: ["docs/log.md", "docs/log[1].md"] }],
 );
 ALLOWED.push(

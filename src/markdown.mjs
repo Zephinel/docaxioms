@@ -164,13 +164,14 @@ export function parseMarkdown(text) {
   };
 }
 
-const COMMENTS = /<!--[\s\S]*?(?:-->|$)/g;
 // One pass over HTML takes, in order, a comment, an element whose content is not HTML, or a tag with its quoted
 // values; so nothing inside one of them is read as a tag of its own.
 const HTML_TOKEN = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/\1\s*>|$)|<([A-Za-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
 // The attributes of a tag one by one, each with its value if it has one.
 const ATTRIBUTE = /([^\s"'=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
-const A_TAG = /<a(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
+// What a reader does not see of a block of HTML: comments and `<a>` tags, taken in one pass, so that `<!--` in a
+// quoted value opens no comment.
+const UNSEEN = /<!--[\s\S]*?(?:-->|$)|<a(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>|<\/a\s*>/gi;
 
 /** The names each `<a>` of `html` declares with `id` or `name`, and where the tag is. */
 function* declared(html) {
@@ -189,7 +190,7 @@ function* declared(html) {
 // A block with nothing a reader sees: comments and `<a>` tags only, or a link definition.
 const isShell = (node) => {
   if (node.type === "definition") return true;
-  if (node.type === "html") return !node.value.replace(COMMENTS, "").replace(A_TAG, "").replace(/<\/a\s*>/gi, "").trim();
+  if (node.type === "html") return !node.value.replace(UNSEEN, "").trim();
   if (node.type === "text") return !node.value.trim();
   return node.type === "break" || (node.type === "paragraph" && node.children.every(isShell));
 };
