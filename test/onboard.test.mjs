@@ -598,3 +598,28 @@ inProject("a confirmation block ends with what holds its heading, and one not re
   assert.equal(out.recorded.count, 0);
   assert.match(out.notes.join("\n"), /D-1: .*not read/);
 });
+
+test("onboard --guide prints the guide, also where nothing is set up", () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-"));
+  try {
+    const guide = spawnSync("node", [CLI, "onboard", "--guide"], { cwd: root, encoding: "utf8" });
+    assert.equal(guide.status, 0);
+    assert.match(guide.stdout, /^# Move a project to docaxioms\n/);
+    assert.deepEqual(readdirSync(root), []);
+    assert.equal(spawnSync("node", [CLI, "onboard", "--guide", "--root", "."], { cwd: root }).status, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+inProject("the guide shows a confirmation as onboard reads it", async ({ root, read, write, run, set }) => {
+  init(root, null);
+  const guide = execFileSync("node", [CLI, "onboard", "--guide"], { encoding: "utf8" });
+  const example = /```docaxioms-allow\n([\s\S]*?)```/.exec(guide)?.[1];
+  set((p) => { p.card.maxLines = 60; });
+  assert.equal(example, `${(await run()).pending.join("\n")}\n`);
+  write("docs/README.md", `${read("docs/README.md")}\n[allowed](allowed.md)\n`);
+  write("docs/allowed.md", `# Allowed\n\n## Limits\n\nD-1.\n\n\`\`\`docaxioms-allow\n${example}\`\`\`\n`);
+  write("docs/decisions.md", `${read("docs/decisions.md").trimEnd()}\n| D-1 | Limits | Looser | active | [here](allowed.md#limits) |\n`);
+  assert.deepEqual([(await run()).recorded.count, (await run()).pending], [1, []]);
+});

@@ -29,14 +29,14 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 
 | Command | What it does |
 |---|---|
-| `check` | Runs every check; exits 1 on a failing gate. `--strict-aids` also fails on review aids; `--report` does not fail on findings (errors still exit 1) |
+| `check` | Runs every check; exits 1 on a failing gate. `--strict-aids` also fails on review aids; `--report` fails only on errors |
 | `pin` | Lists code pins that no longer match; `--relocate` and `--write` update them (see code pins below) |
 | `garden` | Lists current descriptions, the stage card, their pins and mapped code, for the audit |
 | `init <dir>` | Sets up a project; never overwrites its files. `--docs` and `--core` name folders other than `docs/` and `docaxioms/`. At a terminal it asks for the first; `-d` skips that |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
-| `onboard` | Exits 1 while a mechanical step of a move to docaxioms is left, not for looser settings it lists for the owner. Writes nothing |
+| `onboard` | Exits 1 while a mechanical step of a move to docaxioms is left, not for looser settings it lists for the owner. `--guide` prints [how to move](src/onboarding.md). Writes nothing |
 
-`check`, `pin`, `garden` and `onboard` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, `check` gives each finding a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. When the CLI runs from a git checkout of docaxioms, its commit is pinned and compared too. If a checkout wrote the core with CRLF, `update` makes it LF again.
+`check`, `pin`, `garden` and `onboard` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, `check` gives each finding a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. A CLI run from a git checkout of docaxioms pins and compares its commit too. `update` makes a core checked out with CRLF LF again.
 
 ### Profile checks
 
@@ -62,7 +62,7 @@ Never enforce with `--report`. Without a local install, `npx --no-install` can r
 
 ### Protect the axioms
 
-`init` makes `AXIOMS.lock.md` read-only, and the check fails when it no longer matches its hash in `docaxioms.json`. That stops an accidental edit, not a deliberate one: changing the file and its hash together passes, and git does not keep the read-only mode. For a stronger hold, use what your tools offer and say in the project what it does not hold, for example:
+`init` makes `AXIOMS.lock.md` read-only, and the check fails when it no longer matches its hash in `docaxioms.json`. That stops an accidental edit, not a deliberate one: changing the file and its hash together passes, and git does not keep the read-only mode. For a stronger hold, use your tools, and say in the project what they do not hold, for example:
 
 - an owner review rule on `docaxioms/` and `docaxioms.json`, such as a code owners file on your host: it covers the file and its hash;
 - your agent's file permissions on the file itself, such as a Claude Code deny rule `Edit(**/AXIOMS.lock.md)` in `.claude/settings.json`; it does not stop shell commands or an edit of the hash.
@@ -82,7 +82,7 @@ While docaxioms is in development, `npm run check` runs the tests, which hold th
 |---|---|
 | [`core/`](core) | The specification projects pin: the axioms, [`GUIDE.md`](core/GUIDE.md), [`GARDEN.md`](core/GARDEN.md), and licence |
 | [`bin/docaxioms.mjs`](bin/docaxioms.mjs) | The CLI |
-| [`src/`](src) | The engine: checks, pins, gardening, `init`, `update`, `onboard`; also the package's export |
+| [`src/`](src) | The engine: checks, pins, gardening, `init`, `update`, `onboard` and its guide; the package's export |
 | [`templates/`](templates) | Starter documents, the `CLAUDE.md` bridge, and the profile |
 | [`test/`](test) | Tests, with seeded faults on a Python fixture |
 | [`docs/decisions.md`](docs/decisions.md) | What the owner decided about docaxioms; its ids, statuses and landings are in the check's report |
