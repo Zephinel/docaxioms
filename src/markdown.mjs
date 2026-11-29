@@ -148,6 +148,26 @@ export function parseMarkdown(text) {
     return [];
   };
   const passage = (anchor) => named(anchor)[0]?.passage;
+  // What stands under the heading `anchor` names, before the next heading of any level: its source, and what each of
+  // its code blocks marked `lang` holds. Undefined when the anchor names no heading.
+  const under = (anchor, lang) => {
+    const at = named(anchor)[0]?.at;
+    const head = sections.find((one) => one.node.position.start.offset === at)?.node;
+    if (!head) return undefined;
+    const starts = sections.map((one) => one.node.position.start.offset).filter((offset) => offset > at);
+    const end = Math.min(text.length, ...starts);
+    const blocks = [];
+    visit(tree, "code", (node) => {
+      const offset = node.position.start.offset;
+      if (node.lang === lang && offset > at && offset < end) blocks.push(node.value);
+    });
+    return { text: text.slice(at, end), blocks };
+  };
+  const has = (lang) => {
+    let found = false;
+    visit(tree, "code", (node) => { found ||= node.lang === lang; });
+    return found;
+  };
   // Whether `anchor` is a name that names more than one place, in any case of letters.
   const ambiguous = (anchor) => {
     const wanted = named(anchor)[0]?.name.toLowerCase();
@@ -164,6 +184,8 @@ export function parseMarkdown(text) {
     linkSites: () => linkSitesIn(tree),
     linksIn,
     passage,
+    under,
+    hasBlock: has,
     anchors,
     ambiguous,
     inlineCodes,
@@ -365,11 +387,4 @@ export function extractLinkTargets(snippet, extraDefinitions = new Map()) {
     }
   });
   return targets;
-}
-
-/** What each code block of `text` marked `lang` holds. */
-export function codeBlocks(text, lang) {
-  const found = [];
-  visit(parser.parse(text), "code", (node) => { if (node.lang === lang) found.push(node.value); });
-  return found;
 }
