@@ -128,16 +128,21 @@ inProject("init rewrites a renamed file with two byte order marks, or a link in 
 
 inProject("init reads a renamed file as the check reads it: byte order marks, a slash at the end, folders deeper down", async ({ root, at, read }) => {
   mkdirSync(at("doc/dev"), { recursive: true });
-  writeFileSync(at("AGENTS.md"), "mine\n");
   // A second byte order mark is text, so what follows it is not indented code and does link.
   writeFileSync(at("CURRENT.md"), "\uFEFF\uFEFF    [a](doc/dev/plan.md)\n");
   // Here it is text before what would else be a definition, so this links nowhere.
   writeFileSync(at("CLAUDE.md"), "\uFEFF\uFEFF[r]: AGENTS.md\n");
   writeFileSync(at("doc/dev/plan.md"), "[up](../../AGENTS.md) [slash](plan.md/#task)\n");
+  writeFileSync(at("doc/dev/README.md"), "# Overview\n");
+  // However it is spelled, a link to the file the check would read is pointed on; so is an anchor of a folder,
+  // which the check looks for in its README. A link to the folder itself still leads to it.
+  writeFileSync(at("doc/dev/log.md"), "kept\n");
+  writeFileSync(at("AGENTS.md"), "[a](doc/dev/plan.md//#task) [b](doc/dev/plan.md/.) [c](doc/dev/#overview) [d](/doc/dev#overview) [e](doc/dev/) [f](doc/#x)\n");
   init(root, "c1", { docs: "doc/dev" });
+  assert.equal(read("AGENTS.project.md"), "[a](doc/dev/plan.project.md#task) [b](doc/dev/plan.project.md) [c](doc/dev/README.project.md#overview) [d](doc/dev/README.project.md#overview) [e](doc/dev/) [f](doc/#x)\n");
   assert.equal(read("CURRENT.project.md"), "\uFEFF\uFEFF    [a](doc/dev/plan.project.md)\n");
   assert.equal(read("CLAUDE.project.md"), "\uFEFF\uFEFF[r]: AGENTS.md\n");
-  assert.equal(read("doc/dev/plan.project.md"), "[up](../../AGENTS.project.md) [slash](plan.project.md/#task)\n");
+  assert.equal(read("doc/dev/plan.project.md"), "[up](../../AGENTS.project.md) [slash](plan.project.md#task)\n");
 });
 
 inProject("init writes into no file that is also known by another name", async ({ root, at, read }) => {
@@ -493,6 +498,11 @@ test("the CLI asks for nothing with -d, takes --docs, and says what it chose whe
     assert.match(said, /renamed AGENTS\.md to AGENTS\.project\.md/);
     assert.match(said, /spec\/ is pinned/);
     assert.throws(() => run("update", join(base, "five"), "--core", "x"), /only for init/);
+    // Folders that cannot go together are refused before any is said to be taken.
+    mkdirSync(join(base, "six"));
+    for (const core of ["docs", "docs/core"]) {
+      assert.throws(() => run("init", join(base, "six"), "--core", core), (error) => error.stdout === "" && /folder/.test(error.stderr), core);
+    }
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 

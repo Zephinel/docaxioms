@@ -123,6 +123,7 @@ const within = (dir, outer) => `${dir.toLowerCase()}/`.startsWith(`${outer.toLow
 export function docsFolder(value = DOCS, core = DIR) {
   const dir = chosen(value, "documents", "docs or doc/dev");
   if (within(dir, core)) stop(`the documents folder cannot be in ${core}/, which holds the pinned specification`);
+  if (within(core, dir)) stop(`the core folder ${core}/ cannot be in the documents folder ${dir}/`);
   return dir;
 }
 
@@ -217,25 +218,31 @@ const safeDecode = (text) => {
 };
 
 /**
- * The new spelling of a link destination of `file` that leads to a renamed file, or undefined. It is read as the
- * link check reads it, escapes, character references and percent signs included, and only `.project` is put in.
+ * The new spelling of a link destination of `file` that leads to a renamed file, or undefined. It is read and
+ * resolved as the link check does it, an anchor of a folder being looked for in its README. Where the destination
+ * is written ending in `.md`, only `.project` is put in; otherwise it is written anew.
  */
 function redirected(project, file, written, renames) {
   const url = decodeString(written);
   if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return undefined;
   const path = url.split("#")[0].split("?")[0];
-  // The check reads `a.md/` as `a.md`.
-  const name = safeDecode(path).replace(/\/$/, "");
-  if (!/\.md$/i.test(name)) return undefined;
+  if (!path) return undefined;
   const { path: target, outside } = resolveTarget(file, path);
+  if (outside) return undefined;
   // Another case of a name leads to the file only where the file system does not tell case apart.
-  const there = renames.has(target)
-    || ([...renames.keys()].some((from) => from.toLowerCase() === target.toLowerCase()) && existsSync(join(project, target)));
-  if (outside || !there) return undefined;
-  for (let at = 1; at < written.length; at += 1) {
-    if (safeDecode(decodeString(written.slice(0, at))) === name.slice(0, -3)) return `${written.slice(0, at)}.project${written.slice(at)}`;
+  const renamed = (name) => (renames.has(name) ? name
+    : existsSync(join(project, name)) ? [...renames.keys()].find((from) => from.toLowerCase() === name.toLowerCase()) : undefined);
+  const name = safeDecode(path);
+  if (renamed(target) && /\.md$/i.test(name)) {
+    for (let at = 1; at < written.length; at += 1) {
+      if (safeDecode(decodeString(written.slice(0, at))) === name.slice(0, -3)) return `${written.slice(0, at)}.project${written.slice(at)}`;
+    }
   }
-  return undefined;
+  const anchored = url.includes("#") && existsSync(join(project, target)) && statSync(join(project, target)).isDirectory();
+  const from = renamed(target) ?? (anchored ? renamed(posix.join(target, "README.md")) : undefined);
+  if (!from) return undefined;
+  const rest = url.slice(path.length);
+  return `${posix.relative(posix.dirname(file), renames.get(from))}${/[\s()<>\\]/.test(rest) ? encodeURI(rest) : rest}`;
 }
 
 /** What a renamed file is to hold: `bytes`, with links to renamed files pointing at their new names. */
@@ -261,16 +268,16 @@ export function allOrNothing(project, steps) {
     closeSync(openSync(at(to), "wx"));
     try { renameSync(at(from), at(to)); } catch (error) { unlinkSync(at(to)); throw error; }
   };
-  // A new file under the same name, so that a file known by another name too is not written into.
-  const replace = (path, data) => {
+  // A new file under the same name, so that a file known by another name too is not written into. The old content
+  // is compared at the last moment, once the new one is ready.
+  const replace = (path, expected, data, otherwise) => {
     const { mode } = statSync(at(path));
     const next = `${path}.${process.pid}.tmp`;
     const file = openSync(at(next), "wx", 0o600);
     try {
       try { writeFileSync(file, data); } finally { closeSync(file); }
       chmodSync(at(next), mode);
-      // Windows does not rename over a read-only file.
-      if (process.platform === "win32") chmodSync(at(path), mode | 0o200);
+      if (!readFileSync(at(path)).equals(expected)) throw new Error(otherwise);
       renameSync(at(next), at(path));
     } catch (error) {
       rmSync(at(next), { force: true });
@@ -313,12 +320,8 @@ export function allOrNothing(project, steps) {
     },
     /** Writes `next` into the file that holds `expected`. */
     rewrite(path, expected, next) {
-      if (!readFileSync(at(path)).equals(expected)) throw new Error(`${path} changed while init was running; run it again`);
-      replace(path, next);
-      undo.push(() => {
-        if (!readFileSync(at(path)).equals(next)) throw new Error(`${path} was changed, so its links stay as rewritten`);
-        replace(path, expected);
-      });
+      replace(path, expected, next, `${path} changed while init was running; run it again`);
+      undo.push(() => replace(path, next, expected, `${path} was changed, so its links stay as rewritten`));
     },
   };
   try {
@@ -342,7 +345,6 @@ ${[...renames.values()].map((file) => `- [\`${file}\`](${file})`).join("\n")}
 export function init(project, commit, { docs = DOCS, core = DIR } = {}) {
   const dir = coreFolder(core);
   const folder = docsFolder(docs, dir);
-  if (within(dir, folder)) stop(`the core folder ${dir}/ cannot be in the documents folder ${folder}/`);
   const refusal = initRefusal(project, dir);
   if (refusal) stop(refusal);
   requireLfCore();
@@ -366,7 +368,12 @@ export function init(project, commit, { docs = DOCS, core = DIR } = {}) {
   // Everything to be written is worked out before anything is.
   const relinks = [...renames].map(([from, to]) => {
     const bytes = readFileSync(join(project, from));
-    return { from, to, bytes, next: relinked(project, from, renames, bytes) };
+    const next = relinked(project, from, renames, bytes);
+    // Windows does not rename over a read-only file, and making it writable would reach its other names too.
+    if (process.platform === "win32" && next !== bytes && !(statSync(join(project, from)).mode & 0o200)) {
+      stop(`${from} is read-only and its links need rewriting: make it writable first`);
+    }
+    return { from, to, bytes, next };
   });
   const templates = plan.filter(({ to }) => renames.has(to) || !existsSync(join(project, to))).map(({ from, rel, to, top }) => {
     let data = top ? moved(readFileSync(from, "utf8")) : readFileSync(from);
