@@ -169,7 +169,7 @@ const COMMENTS = /<!--[\s\S]*?(?:-->|$)/g;
 // values; so nothing inside one of them is read as a tag of its own.
 const HTML_TOKEN = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/\1\s*>|$)|<([A-Za-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
 // The attributes of a tag one by one, each with its value if it has one.
-const ATTRIBUTE = /([^\s"'=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|[^\s"'>]+))?/g;
+const ATTRIBUTE = /([^\s"'=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
 const A_TAG = /<a(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
 
 /** The names each `<a>` of `html` declares with `id` or `name`, and where the tag is. */
@@ -178,8 +178,8 @@ function* declared(html) {
     if (match[2]?.toLowerCase() !== "a") continue;
     // `id` and `name` of one tag that differ only in case are one name, as names are read without case.
     const names = new Map();
-    for (const [, key, double, single] of match[3].matchAll(ATTRIBUTE)) {
-      const name = ["id", "name"].includes(key.toLowerCase()) ? double ?? single : undefined;
+    for (const [, key, double, single, bare] of match[3].matchAll(ATTRIBUTE)) {
+      const name = ["id", "name"].includes(key.toLowerCase()) ? double ?? single ?? bare : undefined;
       if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
     }
     if (names.size) yield { names: [...names.values()], index: match.index };

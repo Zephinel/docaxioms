@@ -128,3 +128,9 @@ test("a tag whose name only starts like script, style or textarea hides no ancho
     assert.notEqual(passage([`<div><${name}><a id="real"></a></${name}></div>`], "real"), undefined, name);
   }
 });
+
+test("a value written without quotes declares a name too", async () => {
+  assert.equal(passage(["<a id=x></a>", "", "One."]), "One.");
+  assert.equal(passage(["<a class=c name=x>", "", "One."]), "One.");
+  assert.deepEqual(await one('<a id=x></a>a\n\n<a id="x"></a>b'), ["anchor-duplicate README.md 5"]);
+});
