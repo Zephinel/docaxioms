@@ -1,6 +1,6 @@
 {
   "entries": ["AGENTS.md", "README.md", "docs/README.md"],
-  "reachable": "^docs/",
+  "reachable": "(^|/)docs/",
   "codeExtensions": [],
   "pathPrefixes": ["docs/"],
   "decisions": { "file": "docs/decisions.md", "id": "D-" },
@@ -9,7 +9,7 @@
   "history": { "dir": "docs/history", "banner": "Out of date", "erratum": "## Erratum ", "base": "origin/main" },
   "card": { "file": "CURRENT.md", "maxLines": 45, "maxChars": 4000 },
   "budgets": [
-    { "files": "AGENTS.md", "maxLines": 100, "maxChars": 6000 }
+    { "files": ["**/AGENTS.md", "**/CLAUDE.md"], "maxLines": 100, "maxChars": 6000 }
   ],
   "garden": {
     "exempt": ["CLAUDE.md"]

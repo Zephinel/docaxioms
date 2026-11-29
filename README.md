@@ -16,7 +16,7 @@ npx --no-install docaxioms init . -d   # -d: the defaults, documents in docs/
 npx --no-install docaxioms check
 ```
 
-`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and the starter documents it does not find, among them `CLAUDE.md` holding only `@AGENTS.md`, for a tool that reads that name: a bridge, not a dependency. The documents go in `docs/` unless `--docs <folder>` names another; at a terminal, `init` asks, and `-d` takes the defaults without asking. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
+`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and the starter documents it does not find, among them `CLAUDE.md` holding only `@AGENTS.md`, a bridge for tools that read that name. The documents go in `docs/` unless `--docs <folder>` names another; at a terminal, `init` asks. A new profile caps every `AGENTS.md` and `CLAUDE.md`, and wants documents in any `docs/` or folder named like the documents folder reachable, save the rest of a root `docs/`. `check` prints one line per check and exits 1 when a gate fails, for example after a broken link:
 
 ```text
 ok   core files are the pinned version (A4, A6)
