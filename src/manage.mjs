@@ -50,6 +50,8 @@ export function checkCommand(project, cwd = process.cwd()) {
 }
 
 const CORE = () => readdirSync(join(HERE, "core")).filter((name) => !name.startsWith(".")).sort();
+/** The files of the specification a project pins. */
+export const coreFiles = () => CORE();
 
 /** Before anything is written: the core to copy is LF. A project pins its bytes, so CRLF would be pinned with them. */
 function requireLfCore() {

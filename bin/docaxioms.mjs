@@ -5,6 +5,7 @@
 //   docaxioms garden [--root <dir>] [--json]
 //   docaxioms init   <project> [--docs <folder>] [--core <folder>] [-d]
 //   docaxioms update <project> [--accept-axioms]
+//   docaxioms onboard [--root <dir>]
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -12,6 +13,7 @@ import { parseArgs } from "node:util";
 import { check, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
 import { checkCommand, coreFolder, docsFolder, init, initRefusal, packageVersion, source, update } from "../src/manage.mjs";
+import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
 import { profileProblems } from "../src/profile.mjs";
 
@@ -20,7 +22,8 @@ const USAGE = `usage:
   docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)]
   docaxioms garden [--root <dir>] [--json]
   docaxioms init   <project> [--docs <folder>] [--core <folder>] [-d]
-  docaxioms update <project> [--accept-axioms]`;
+  docaxioms update <project> [--accept-axioms]
+  docaxioms onboard [--root <dir>]`;
 
 function loadProfile(root, { strict = false } = {}) {
   const file = join(root, "docaxioms.json");
@@ -161,6 +164,34 @@ try {
       console.log(`  - ${item.file} (${item.lines} lines, ${item.pins} pins${mapping})`);
     }
     process.exit(0);
+  }
+
+  if (command === "onboard") {
+    const { values } = parseArgs({ args: rest, options: { root: { type: "string", default: "." } } });
+    const root = resolve(values.root);
+    const { replaced, failing, pending, recorded, notes, inferred } = await onboard(root, loadProfile(root));
+    // First, what init replaced: a record that was cut short shows here and in the diff, nowhere else.
+    const where = ({ from, to, archive, state }) => `${from} (${{ here: `still at ${to}`, retired: `retired to ${archive}`, unread: `at ${archive}, unread`, gone: `${to} is gone` }[state]})`;
+    console.log(`replaced at init: ${replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
+    for (const { message } of failing) console.log(`FAIL ${message}`);
+    if (inferred !== undefined) {
+      console.log(`note the documents folder was not recorded and cannot be verified; compared as if it were ${inferred}/, which may list too much or too little`);
+    }
+    for (const note of notes) console.log(`note ${note}`);
+    // Reported, never a failure: whether to allow them is the owner's.
+    if (pending.length) {
+      console.log(`compared with the template of docaxioms ${packageVersion()}; owner to confirm: ${pending.length}`);
+      for (const line of pending) console.log(`  ${line}`);
+      console.log("to record what the owner allows: a decision with status active that links to a heading, by its anchor; under it,");
+      console.log("before the next heading, mention the decision and hold these lines in a ```docaxioms-allow block");
+    }
+    if (recorded.count) {
+      console.log(`${recorded.count} looser than the template and recorded in ${recorded.by.join(", ")}; only the repository's record was read, not who approved it`);
+    }
+    console.log(failing.length
+      ? `${failing.length} to fix before mechanical acceptance passes`
+      : "mechanical acceptance passed; whether what was moved is still right is for the owner to spot-check");
+    process.exit(failing.length ? 1 : 0);
   }
 
   if (command === "init" || command === "update") {

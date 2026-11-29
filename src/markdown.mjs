@@ -45,6 +45,8 @@ export function parseMarkdown(text) {
       start,
       end,
       top: parent.type === "root",
+      // Where what holds the heading ends: a quote or a list item, or the document.
+      held: parent.type === "root" ? text.length : parent.position.end.offset,
       text: lines.slice(start, end).join("\n"),
       node,
     });
@@ -148,6 +150,26 @@ export function parseMarkdown(text) {
     return [];
   };
   const passage = (anchor) => named(anchor)[0]?.passage;
+  // What stands under the heading `anchor` names, before the next heading of any level and inside what holds it: its
+  // source, and what each of its code blocks marked `lang` holds. Undefined when the anchor names no heading.
+  const under = (anchor, lang) => {
+    const at = named(anchor)[0]?.at;
+    const head = sections.find((one) => one.node.position.start.offset === at);
+    if (!head) return undefined;
+    const starts = sections.map((one) => one.node.position.start.offset).filter((offset) => offset > at);
+    const end = Math.min(head.held, ...starts);
+    const blocks = [];
+    visit(tree, "code", (node) => {
+      const offset = node.position.start.offset;
+      if (node.lang === lang && offset > at && offset < end) blocks.push(node.value);
+    });
+    return { text: text.slice(at, end), blocks };
+  };
+  const has = (lang) => {
+    let found = false;
+    visit(tree, "code", (node) => { found ||= node.lang === lang; });
+    return found;
+  };
   // Whether `anchor` is a name that names more than one place, in any case of letters.
   const ambiguous = (anchor) => {
     const wanted = named(anchor)[0]?.name.toLowerCase();
@@ -164,6 +186,8 @@ export function parseMarkdown(text) {
     linkSites: () => linkSitesIn(tree),
     linksIn,
     passage,
+    under,
+    hasBlock: has,
     anchors,
     ambiguous,
     inlineCodes,
