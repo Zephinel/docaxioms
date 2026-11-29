@@ -1,8 +1,8 @@
-// init, update and CLI: a project's own files are never touched, and the core comes whole, pinned, or not at all.
+// init, update and CLI: a project's own files are never overwritten, and the core comes whole, pinned, or not at all.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -41,12 +41,257 @@ inProject("a new project passes its own check and pins version plus pure-text co
   assert.equal(existsSync(at("docaxioms/check.mjs")), false);
   assert.equal(read("CLAUDE.md").trim(), "@AGENTS.md");
 });
-inProject("a project's own files stay as they are", async ({ root, at, read }) => {
-  mkdirSync(at("docs")); writeFileSync(at("AGENTS.md"), "mine\n"); writeFileSync(at("docs/log.md"), "my log\n");
+inProject("a project's records stay where they are, and init runs once", async ({ root, at, read, profile }) => {
+  mkdirSync(at("docs/history"), { recursive: true });
+  const records = { "docs/decisions.md": "my decisions\n", "docs/log.md": "my log\n", "docs/history/README.md": "my history\n" };
+  for (const [file, text] of Object.entries(records)) writeFileSync(at(file), text);
   init(root, "c1");
-  assert.equal(read("AGENTS.md"), "mine\n"); assert.equal(read("docs/log.md"), "my log\n");
+  for (const [file, text] of Object.entries(records)) assert.equal(read(file), text);
+  assert.deepEqual(profile().init, { docs: "docs" });
   assert.throws(() => init(root, "c2"), /run docaxioms update instead/);
 });
+
+const files = (root, dir = "") => readdirSync(join(root, dir), { withFileTypes: true }).filter((entry) => entry.name !== ".git")
+  .flatMap((entry) => {
+    const path = dir ? `${dir}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) return files(root, path);
+    return [[path, entry.isSymbolicLink() ? "a link" : readFileSync(join(root, path), "utf8")]];
+  }).sort();
+
+inProject("init renames a project's own entry, card, index and plan, and the new entry has them read first", async ({ root, at, read, profile }) => {
+  mkdirSync(at("docs"));
+  mkdirSync(at("frontend"));
+  writeFileSync(at("frontend/AGENTS.md"), "[root](../AGENTS.md)\n");
+  writeFileSync(at("AGENTS.md"), "# Mine\n\nRun the tests.\n");
+  writeFileSync(at("CLAUDE.md"), "@AGENTS.md\nUse tabs.\n");
+  writeFileSync(at("CURRENT.md"), "# Now\n\n[plan](docs/plan.md)\n");
+  writeFileSync(at("docs/README.md"), "# Index\n");
+  writeFileSync(at("docs/plan.md"), "# Plan\n\n## Task\n");
+  init(root, "c1");
+  assert.equal(read("AGENTS.project.md"), "# Mine\n\nRun the tests.\n");
+  assert.equal(read("CLAUDE.project.md"), "@AGENTS.md\nUse tabs.\n");
+  assert.equal(read("CURRENT.project.md"), "# Now\n\n[plan](docs/plan.project.md)\n");
+  assert.equal(read("docs/README.project.md"), "# Index\n");
+  assert.equal(read("docs/plan.project.md"), "# Plan\n\n## Task\n");
+  assert.equal(read("frontend/AGENTS.md"), "[root](../AGENTS.md)\n");
+  assert.equal(read("CLAUDE.md"), "@AGENTS.md\n@CLAUDE.project.md\n");
+  const replaced = {
+    "AGENTS.md": "AGENTS.project.md", "CLAUDE.md": "CLAUDE.project.md", "CURRENT.md": "CURRENT.project.md",
+    "docs/README.md": "docs/README.project.md", "docs/plan.md": "docs/plan.project.md",
+  };
+  assert.deepEqual(profile().init, { docs: "docs", replaced });
+  for (const to of Object.values(replaced)) assert.ok(read("AGENTS.md").includes(`](${to})`), to);
+  assert.match(read("AGENTS.md"), /^# For agents\n\n\*\*Read first\.\*\*/);
+  assert.match(read("docs/plan.md"), /^# Plan/);
+  assert.deepEqual(await failing(root, profile()), []);
+  update(root, "c2");
+  assert.deepEqual(profile().init.replaced, replaced);
+});
+
+inProject("init points a renamed file's links to other renamed files at their new names, and changes nothing else", async ({ root, at, read }) => {
+  mkdirSync(at("docs"));
+  writeFileSync(at("docs/plan.md"), "# Plan\n");
+  writeFileSync(at("AGENTS.md"), "# Mine\n");
+  const lines = [
+    ["[self](README.md#top)", "[self](README.project.md#top)"],
+    ["[task](plan.md#task \"Task\")", "[task](plan.project.md#task \"Task\")"],
+    ["[angle](<./plan.md#task>)", "[angle](<./plan.project.md#task>)"],
+    ["[from the root](/AGENTS.md?raw=1)", "[from the root](/AGENTS.project.md?raw=1)"],
+    ["![picture](../AGENTS.md)", "![picture](../AGENTS.project.md)"],
+    ["\t[tabbed](plan.md)", "\t[tabbed](plan.md)"],
+    ["> [quoted](plan.md) and [ref][r]", "> [quoted](plan.project.md) and [ref][r]"],
+    ["[r]: plan.md#task", "[r]: plan.project.md#task"],
+    // Written with an escape, a character reference or percent signs, a destination still leads to the same file.
+    ["[e](plan\\.md) [c](pl&#97;n&#46;md#task) [p](plan%2Emd) [h](plan.md&#35;task) [s](plan.md\\#task)", "[e](plan.project\\.md) [c](pl&#97;n.project&#46;md#task) [p](plan.project%2Emd) [h](plan.project.md&#35;task) [s](plan.project.md\\#task)"],
+    ["`[code](plan.md)` [here](#top) [log](log.md) [web](https://example.com/plan.md) [other](notes/plan.md)", "`[code](plan.md)` [here](#top) [log](log.md) [web](https://example.com/plan.md) [other](notes/plan.md)"],
+  ];
+  // A byte order mark and CRLF stay as they are.
+  // Windows refuses to rewrite a read-only file, so it is read-only elsewhere only.
+  const mode = process.platform === "win32" ? 0o644 : 0o444;
+  writeFileSync(at("docs/README.md"), `\uFEFF${lines.map(([before]) => before).join("\r\n\r\n")}\r\n`, { mode });
+  // Bytes that are not UTF-8 would not survive a rewrite, so such a file is only renamed.
+  const latin1 = Buffer.from("caf\xe9 [plan](docs/plan.md)\n", "latin1");
+  writeFileSync(at("CURRENT.md"), latin1);
+  init(root, "c1");
+  assert.equal(read("docs/README.project.md"), `\uFEFF${lines.map(([, after]) => after).join("\r\n\r\n")}\r\n`);
+  if (process.platform !== "win32") assert.equal(statSync(at("docs/README.project.md")).mode & 0o222, 0);
+  assert.deepEqual(readFileSync(at("CURRENT.project.md")), latin1);
+});
+
+inProject("init rewrites a renamed file with two byte order marks, or a link in another case, at the right place", async ({ root, at, read }) => {
+  mkdirSync(at("docs"));
+  writeFileSync(at("docs/plan.md"), "# Plan\n");
+  const insensitive = existsSync(at("docs/PLAN.MD"));
+  writeFileSync(at("AGENTS.md"), "\uFEFF\uFEFF[a](docs/plan.md) [b](docs/PLAN.MD)\n");
+  init(root, "c1");
+  // Where case is not told apart, the other spelling led to the file too; elsewhere it led nowhere and stays.
+  assert.equal(read("AGENTS.project.md"), `\uFEFF\uFEFF[a](docs/plan.project.md) [b](${insensitive ? "docs/PLAN.project.MD" : "docs/PLAN.MD"})\n`);
+});
+
+inProject("init reads a renamed file as the check reads it: byte order marks, a slash at the end, folders deeper down", async ({ root, at, read }) => {
+  mkdirSync(at("doc/dev"), { recursive: true });
+  // A second byte order mark is text, so what follows it is not indented code and does link.
+  writeFileSync(at("CURRENT.md"), "\uFEFF\uFEFF    [a](doc/dev/plan.md)\n");
+  // Here it is text before what would else be a definition, so this links nowhere.
+  writeFileSync(at("CLAUDE.md"), "\uFEFF\uFEFF[r]: AGENTS.md\n");
+  writeFileSync(at("doc/dev/plan.md"), "[up](../../AGENTS.md) [slash](plan.md/#task)\n");
+  writeFileSync(at("doc/dev/README.md"), "# Overview\n");
+  // However it is spelled, a link to the file the check would read is pointed on; so is an anchor of a folder,
+  // which the check looks for in its README. A link to the folder itself still leads to it.
+  writeFileSync(at("doc/dev/log.md"), "kept\n");
+  writeFileSync(at("AGENTS.md"), "[a](doc/dev/plan.md//#task) [b](doc/dev/plan.md/.) [c](doc/dev/#overview) [d](/doc/dev#overview) [e](doc/dev/) [f](doc/#x)\n");
+  init(root, "c1", { docs: "doc/dev" });
+  assert.equal(read("AGENTS.project.md"), "[a](doc/dev/plan.project.md#task) [b](doc/dev/plan.project.md) [c](doc/dev/README.project.md#overview) [d](doc/dev/README.project.md#overview) [e](doc/dev/) [f](doc/#x)\n");
+  assert.equal(read("CURRENT.project.md"), "\uFEFF\uFEFF    [a](doc/dev/plan.project.md)\n");
+  assert.equal(read("CLAUDE.project.md"), "\uFEFF\uFEFF[r]: AGENTS.md\n");
+  assert.equal(read("doc/dev/plan.project.md"), "[up](../../AGENTS.project.md) [slash](plan.project.md#task)\n");
+});
+
+inProject("a link written anew keeps its query and anchor as written, and one through a link in the file system is followed", async ({ root, at, read }) => {
+  mkdirSync(at("docs"));
+  writeFileSync(at("docs/plan.md"), "# Plan\n");
+  writeFileSync(at("docs/README.md"), "# Index\n");
+  const lines = [
+    ["[a](docs/#x\\)z)", "[a](docs/README.project.md#x\\)z)"],
+    ["[b](docs/#a&#41;b)", "[b](docs/README.project.md#a&#41;b)"],
+    ["[c](<docs/#a%20b (1)>)", "[c](<docs/README.project.md#a%20b (1)>)"],
+    ["[d](docs\\/?q=1&amp;r#top)", "[d](docs/README.project.md?q=1&amp;r#top)"],
+    // An empty anchor names nothing in the folder's README, so the link still leads to the folder.
+    ["[e](docs/#)", "[e](docs/#)"],
+  ];
+  if (process.platform !== "win32") {
+    symlinkSync("docs", at("alias"));
+    symlinkSync("docs/plan.md", at("shortcut.md"));
+    lines.push(["[f](alias/plan.md#plan) [g](shortcut.md) [h](alias/#index)", "[f](docs/plan.project.md#plan) [g](docs/plan.project.md) [h](docs/README.project.md#index)"]);
+  }
+  writeFileSync(at("AGENTS.md"), `${lines.map(([before]) => before).join("\n\n")}\n`);
+  init(root, "c1");
+  assert.equal(read("AGENTS.project.md"), `${lines.map(([, after]) => after).join("\n\n")}\n`);
+});
+
+inProject("init writes into no file that is also known by another name", async ({ root, at, read }) => {
+  const outside = mkdtempSync(join(tmpdir(), "docaxioms-outside-"));
+  try {
+    writeFileSync(join(outside, "shared.md"), "[plan](docs/plan.md)\n");
+    mkdirSync(at("docs"));
+    writeFileSync(at("docs/plan.md"), "# Plan\n");
+    linkSync(join(outside, "shared.md"), at("CURRENT.md"));
+    init(root, "c1");
+    assert.equal(readFileSync(join(outside, "shared.md"), "utf8"), "[plan](docs/plan.md)\n");
+    assert.equal(read("CURRENT.project.md"), "[plan](docs/plan.project.md)\n");
+  } finally { rmSync(outside, { recursive: true, force: true }); }
+});
+
+inProject("an init that cannot finish leaves the project as it was", async ({ root, at }) => {
+  if (process.platform === "win32" || process.getuid?.() === 0) return; // a read-only folder must stop the writing
+  // One folder stops the copying aside of a renamed file, the other the writing of a template after the renames.
+  for (const locked of ["docs", "docs/history"]) {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(at("docs/history"), { recursive: true });
+    writeFileSync(at("AGENTS.md"), "[plan](docs/plan.md)\n", { mode: 0o444 });
+    writeFileSync(at("docs/plan.md"), "# Plan\n");
+    const before = files(root);
+    chmodSync(at(locked), 0o555);
+    try {
+      assert.throws(() => init(root, "c1", { core: "spec/core" }), /EACCES|permission/, locked);
+      assert.deepEqual(files(root), before, locked);
+      assert.deepEqual(readdirSync(root).sort(), ["AGENTS.md", "docs"], locked);
+      assert.equal(statSync(at("AGENTS.md")).mode & 0o777, 0o444, locked);
+    } finally { chmodSync(at(locked), 0o755); }
+    init(root, "c1", { core: "spec/core" });
+  }
+});
+
+inProject("init does not open what is not a file, and refuses folders that differ only in case", async ({ root, at }) => {
+  if (process.platform !== "win32") {
+    execFileSync("mkfifo", [at("CLAUDE.md")]);
+    // In its own process: reading a pipe nobody writes to would never return.
+    const run = `import { init } from ${JSON.stringify(new URL("../src/manage.mjs", import.meta.url).href)}; init(${JSON.stringify(root)}, "c1");`;
+    assert.throws(() => execFileSync(process.execPath, ["--input-type=module", "-e", run], { timeout: 10000, stdio: "pipe" }), /CLAUDE\.md is not a file/);
+    rmSync(at("CLAUDE.md"));
+  }
+  assert.throws(() => init(root, "c1", { core: "Spec/core", docs: "spec/docs" }), /differ only in case/);
+  assert.deepEqual(readdirSync(root), []);
+});
+
+inProject("the profile's record of init is checked like any key", async ({ root, profile }) => {
+  init(root, "c1");
+  for (const bad of [{ docs: "../x" }, { replaced: { "AGENTS.md": "/x" } }, { replaced: ["AGENTS.md"] }, { other: 1 }]) {
+    assert.deepEqual(await failing(root, { ...profile(), init: bad }), ["the profile has only known keys and valid values"], JSON.stringify(bad));
+  }
+});
+
+inProject("a CLAUDE.md that only imports AGENTS.md stays", async ({ root, at, read, profile }) => {
+  writeFileSync(at("CLAUDE.md"), "\n@AGENTS.md  \n\n");
+  init(root, "c1");
+  assert.equal(read("CLAUDE.md"), "\n@AGENTS.md  \n\n");
+  assert.equal(existsSync(at("CLAUDE.project.md")), false);
+  assert.equal(profile().init.replaced, undefined);
+});
+
+inProject("init renames nothing and writes nothing when one file cannot be renamed safely", async ({ root, at }) => {
+  const posix = process.platform !== "win32"; // symbolic links need extra rights there
+  const cases = [
+    [/AGENTS\.project\.md already exists/, () => writeFileSync(at("AGENTS.project.md"), "old\n")],
+    [/only in case/, () => writeFileSync(at("claude.md"), "lower\n")],
+    [/only in case/, () => writeFileSync(at("agents.project.md"), "lower\n")],
+    [/CURRENT\.md is a folder/, () => mkdirSync(at("CURRENT.md"))],
+    [/ignored by git/, () => {
+      execFileSync("git", ["init", "-q"], { cwd: root });
+      writeFileSync(at("CLAUDE.md"), "private\n");
+      writeFileSync(at(".gitignore"), "CLAUDE.md\n");
+    }],
+    [/ignored by git/, () => {
+      execFileSync("git", ["init", "-q"], { cwd: root });
+      writeFileSync(at(".gitignore"), "*.project.md\n");
+    }],
+    ...(posix ? [
+      [/symbolic link/, () => symlinkSync("AGENTS.md", at("CLAUDE.md"))],
+      [/symbolic link/, () => symlinkSync("nowhere", at("AGENTS.project.md"))],
+    ] : []),
+  ];
+  for (const [pattern, seed] of cases) {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(at("docs"), { recursive: true });
+    writeFileSync(at("AGENTS.md"), "mine\n");
+    writeFileSync(at("docs/plan.md"), "mine\n");
+    seed();
+    const before = files(root);
+    assert.throws(() => init(root, "c1"), pattern, String(seed));
+    assert.deepEqual(files(root), before, String(seed));
+  }
+});
+
+inProject("init holds the specification in the folder it is given", async ({ root, at, read, profile }) => {
+  init(root, "c1", { core: "spec/core/" });
+  assert.equal(profile().core.dir, "spec/core");
+  assert.equal(existsSync(at("docaxioms")), false);
+  assert.equal(existsSync(at("spec/core/AXIOMS.lock.md")), true);
+  assert.match(read("AGENTS.md"), /\]\(spec\/core\/GUIDE\.md\)/);
+  assert.match(read("AGENTS.md"), /npx --no-install docaxioms garden/);
+  assert.deepEqual(await failing(root, profile()), []);
+  update(root, "c2");
+  assert.equal(profile().core.dir, "spec/core");
+  // A backslash separates folders on Windows only, where these parts would lead out of the project.
+  const kept = read("docaxioms.json");
+  writeFileSync(at("docaxioms.json"), kept.replace('"spec/core"', JSON.stringify("spec\\..\\..\\out")));
+  assert.throws(() => update(root, "c2"), /not a folder inside the project/);
+  writeFileSync(at("docaxioms.json"), kept);
+  // The default name is then free for the documents.
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(root);
+  init(root, "c1", { core: "spec", docs: "docaxioms" });
+  assert.match(read("AGENTS.md"), /\]\(spec\/GUIDE\.md\)/);
+  assert.match(read("AGENTS.md"), /\]\(docaxioms\/README\.md\)/);
+  assert.deepEqual(await failing(root, profile()), []);
+  for (const [core, docs] of [["docs", "docs"], ["docs/core", "docs"], ["spec", "spec/docs"], ["Docs", "docs"], ["../out", "docs"], ["node_modules/x", "docs"], ["", "docs"], ["AGENTS.md", "docs"]]) {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(root);
+    assert.throws(() => init(root, "c1", { core, docs }), /folder/, `${core} ${docs}`);
+    assert.deepEqual(readdirSync(root), [], `${core} ${docs}`);
+  }
+});
+
 inProject("a folder of the project's own name is not taken over", async ({ root, at, read }) => {
   mkdirSync(at("docaxioms")); writeFileSync(at("docaxioms/mine.txt"), "mine\n");
   assert.throws(() => init(root, "c1"), /of its own/);
@@ -271,6 +516,17 @@ test("the CLI asks for nothing with -d, takes --docs, and says what it chose whe
     mkdirSync(join(base, "four"));
     assert.throws(() => run("init", join(base, "four"), "-d", "--docs", "notes"), /not both/);
     assert.throws(() => run("init", join(base, "one")), /already has a docaxioms\.json/);
+    mkdirSync(join(base, "five"));
+    writeFileSync(join(base, "five/AGENTS.md"), "mine\n");
+    const said = run("init", join(base, "five"), "-d", "--core", "spec");
+    assert.match(said, /renamed AGENTS\.md to AGENTS\.project\.md/);
+    assert.match(said, /spec\/ is pinned/);
+    assert.throws(() => run("update", join(base, "five"), "--core", "x"), /only for init/);
+    // Folders that cannot go together are refused before any is said to be taken.
+    mkdirSync(join(base, "six"));
+    for (const core of ["docs", "docs/core"]) {
+      assert.throws(() => run("init", join(base, "six"), "--core", core), (error) => error.stdout === "" && /folder/.test(error.stderr), core);
+    }
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 

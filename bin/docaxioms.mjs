@@ -3,7 +3,7 @@
 //   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--json]
 //   docaxioms pin    [--root <dir>] [--relocate] [--write --file <doc>... | --pin <doc:line>... | --all]
 //   docaxioms garden [--root <dir>] [--json]
-//   docaxioms init   <project> [--docs <folder>] [-d]
+//   docaxioms init   <project> [--docs <folder>] [--core <folder>] [-d]
 //   docaxioms update <project> [--accept-axioms]
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -11,7 +11,7 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { check, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
-import { checkCommand, init, initRefusal, packageVersion, source, update } from "../src/manage.mjs";
+import { checkCommand, coreFolder, docsFolder, init, initRefusal, packageVersion, source, update } from "../src/manage.mjs";
 import { syncPins } from "../src/pins.mjs";
 import { profileProblems } from "../src/profile.mjs";
 
@@ -19,7 +19,7 @@ const USAGE = `usage:
   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--json]
   docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)]
   docaxioms garden [--root <dir>] [--json]
-  docaxioms init   <project> [--docs <folder>] [-d]
+  docaxioms init   <project> [--docs <folder>] [--core <folder>] [-d]
   docaxioms update <project> [--accept-axioms]`;
 
 function loadProfile(root, { strict = false } = {}) {
@@ -170,10 +170,11 @@ try {
       options: {
         "accept-axioms": { type: "boolean", default: false },
         docs: { type: "string" },
+        core: { type: "string" },
         defaults: { type: "boolean", short: "d", default: false },
       },
     });
-    if (command === "update" && (values.docs !== undefined || values.defaults)) throw new Error("--docs and -d are only for init");
+    if (command === "update" && (values.docs !== undefined || values.core !== undefined || values.defaults)) throw new Error("--docs, --core and -d are only for init");
     if (values.docs !== undefined && values.defaults) throw new Error("pass --docs <folder> or -d, not both: -d takes the default folder");
     const target = positionals[0];
     if (!target) throw new Error(USAGE);
@@ -187,23 +188,29 @@ try {
       // The documents folder: --docs names it; -d takes the default without asking; at a terminal, ask.
       let docs = values.docs;
       // Say why init cannot run before asking anything.
-      const refusal = initRefusal(root);
+      const core = coreFolder(values.core);
+      const refusal = initRefusal(root, core);
       if (refusal) throw new Error(refusal);
       if (docs === undefined && !values.defaults) {
         if (process.stdin.isTTY && process.stdout.isTTY) {
           const prompt = createInterface({ input: process.stdin, output: process.stdout });
           try { docs = (await prompt.question("Documents folder (docs): ")).trim() || undefined; } finally { prompt.close(); }
         } else {
+          // Refuse before saying which folder was taken.
+          docsFolder(undefined, core);
           console.log("documents folder: docs/ (nothing to ask with no terminal; choose another with --docs <folder>, or pass -d to take the defaults quietly)");
         }
       }
-      for (const made of init(root, commit, { docs })) console.log(`made ${made}`);
-      console.log(`docaxioms/ is pinned to ${label}; run: ${run}`);
+      const made = init(root, commit, { docs, core });
+      const renamed = loadProfile(root).init.replaced ?? {};
+      for (const [from, to] of Object.entries(renamed)) console.log(`renamed ${from} to ${to}`);
+      for (const one of made) console.log(`made ${one}`);
+      console.log(`${core}/ is pinned to ${label}; run: ${run}`);
       console.log("Nothing runs the check for you yet: call `docaxioms check` from the project's verify command, require it");
       console.log("in CI, and optionally run it from a pre-push hook. \"Run the check\" in the docaxioms README says what each holds.");
     } else {
       update(root, commit, { acceptAxioms: values["accept-axioms"] });
-      console.log(`docaxioms/ is pinned to ${label}; run: ${run}`);
+      console.log(`${loadProfile(root).core.dir}/ is pinned to ${label}; run: ${run}`);
     }
     process.exit(0);
   }

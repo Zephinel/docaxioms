@@ -31,6 +31,7 @@ const KINDS = {
   patterns: [(value) => isText(value) || (Array.isArray(value) && value.length > 0 && Array.from(value).every(isText)), "a glob pattern or a non-empty list of glob patterns, none of them empty"],
   regex: [isRegex, "a valid regular expression"],
   count: [(value) => Number.isInteger(value) && value > 0, "a whole number of 1 or more"],
+  renames: [(value) => isObject(value) && Object.entries(value).every(([from, to]) => isPath(from) && isPath(to)), "an object that maps each file's path to the path it was renamed to"],
   hashes: [(value) => isObject(value) && Object.entries(value).every(([file, hash]) => isPath(file) && isString(hash) && /^[0-9a-f]{64}$/.test(hash)), "an object that maps each file path to its SHA-256 hash (64 lowercase hex characters)"],
   headings: [(value) => isObject(value) && Object.values(value).every(isText), "an object that maps section numbers to non-empty headings (for example { \"1.2\": \"### 1.2\" })"],
 };
@@ -40,6 +41,7 @@ const KINDS = {
 // would make the object cover more than intended. An array holding one shape is a list of objects of that shape.
 const SCHEMA = {
   core: { dir: "dir^", source: "string", version: "string", commit: "string", files: "hashes" },
+  init: { docs: "dir", replaced: "renames" },
   entries: "files",
   reachable: "regex",
   codeExtensions: "texts",
