@@ -2,7 +2,7 @@
 // A project holds a copy of core/ (pure-text axioms, guide, gardening protocol, licence),
 // pinned in its docaxioms.json by package version (and commit when from git) plus each file's SHA-256 (A4).
 // Nothing of a project's own is ever overwritten: init renames aside a file whose place a template takes.
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeString } from "micromark-util-decode-string";
@@ -65,6 +65,17 @@ function folder(project, profile) {
   return inside ? dir : stop(`core.dir "${dir}" is not a folder inside the project`);
 }
 
+/** What the profile records of the core this package copies into `dir`. */
+const coreRecord = (dir, commit) => ({
+  dir,
+  source: "https://github.com/Zephinel/docaxioms",
+  version: packageVersion(),
+  ...(commit ? { commit } : {}),
+  files: Object.fromEntries(CORE().map((name) => [name, hash(join(HERE, "core", name))])),
+});
+const coreMode = (name) => (name === AXIOMS ? 0o444 : 0o644);
+const profileText = (profile) => `${JSON.stringify(profile, null, 2)}\n`;
+
 function putCore(project, profile, commit) {
   const dir = folder(project, profile);
   const core = join(project, dir);
@@ -80,15 +91,9 @@ function putCore(project, profile, commit) {
       chmodSync(to, 0o644);
     }
     copyFileSync(join(HERE, "core", name), to);
-    chmodSync(to, name === AXIOMS ? 0o444 : 0o644);
+    chmodSync(to, coreMode(name));
   }
-  const coreMeta = {
-    dir,
-    source: "https://github.com/Zephinel/docaxioms",
-    version: packageVersion(),
-    ...(commit ? { commit } : {}),
-    files: Object.fromEntries(CORE().map((name) => [name, hash(join(core, name))])),
-  };
+  const coreMeta = coreRecord(dir, commit);
   // Written only when it differs, and made writable first: a read-only one must not stop update halfway.
   const attributes = join(core, ATTRIBUTES_FILE);
   if (!existsSync(attributes) || readFileSync(attributes, "utf8") !== ATTRIBUTES) {
@@ -96,7 +101,7 @@ function putCore(project, profile, commit) {
     writeFileSync(attributes, ATTRIBUTES);
   }
   profile.core = coreMeta;
-  writeFileSync(join(project, "docaxioms.json"), `${JSON.stringify(profile, null, 2)}\n`);
+  writeFileSync(join(project, "docaxioms.json"), profileText(profile));
 }
 
 /** A folder inside the project, named so that it reads the same in a Markdown link, a glob and a path. */
@@ -219,7 +224,8 @@ function redirected(project, file, written, renames) {
   const url = decodeString(written);
   if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return undefined;
   const path = url.split("#")[0].split("?")[0];
-  const name = safeDecode(path);
+  // The check reads `a.md/` as `a.md`.
+  const name = safeDecode(path).replace(/\/$/, "");
   if (!/\.md$/i.test(name)) return undefined;
   const { path: target, outside } = resolveTarget(file, path);
   // Another case of a name leads to the file only where the file system does not tell case apart.
@@ -232,9 +238,8 @@ function redirected(project, file, written, renames) {
   return undefined;
 }
 
-/** What a renamed file holds under its new name: its bytes, with links to renamed files pointing at their new names. */
-function relinked(project, file, renames) {
-  const bytes = readFileSync(join(project, file));
+/** What a renamed file is to hold: `bytes`, with links to renamed files pointing at their new names. */
+function relinked(project, file, renames, bytes) {
   const text = bytes.toString("utf8");
   // Bytes that are not UTF-8 would not survive being written back.
   if (!Buffer.from(text, "utf8").equals(bytes)) return bytes;
@@ -243,14 +248,35 @@ function relinked(project, file, renames) {
 }
 
 /**
- * Runs `steps`, which change the project only through the operations given to it. Each one fails rather than
- * overwrite, and when a later one fails, the earlier ones are undone.
+ * Runs `steps`, which change the project only through the operations given to them. No operation overwrites what
+ * it did not make. When a step fails, what was done is undone, newest first, and only where it is still as this run
+ * left it: what someone else wrote meanwhile stays, and the error says what could not be undone.
  */
-function allOrNothing(project, steps) {
+export function allOrNothing(project, steps) {
   const undo = [];
-  // An aside copy stays when its original could not be put back.
-  const keep = new Set();
   const at = (path) => join(project, path);
+  // A rename keeps the file itself: its content, its mode and its other names. Making the new name first, which
+  // fails when it is taken, is what keeps the rename from overwriting anyone.
+  const rename = (from, to) => {
+    closeSync(openSync(at(to), "wx"));
+    try { renameSync(at(from), at(to)); } catch (error) { unlinkSync(at(to)); throw error; }
+  };
+  // A new file under the same name, so that a file known by another name too is not written into.
+  const replace = (path, data) => {
+    const { mode } = statSync(at(path));
+    const next = `${path}.${process.pid}.tmp`;
+    const file = openSync(at(next), "wx", 0o600);
+    try {
+      try { writeFileSync(file, data); } finally { closeSync(file); }
+      chmodSync(at(next), mode);
+      // Windows does not rename over a read-only file.
+      if (process.platform === "win32") chmodSync(at(path), mode | 0o200);
+      renameSync(at(next), at(path));
+    } catch (error) {
+      rmSync(at(next), { force: true });
+      throw error;
+    }
+  };
   const operations = {
     /** Makes each missing folder of `path`. */
     folders(path) {
@@ -262,35 +288,38 @@ function allOrNothing(project, steps) {
         undo.push(() => rmdirSync(at(folder)));
       }
     },
-    /** Makes the folder `path`, which must not be there, with all it will hold. */
+    /** Makes the folder `path`, which must not be there. */
     own(path) {
       if (path.includes("/")) this.folders(posix.dirname(path));
       mkdirSync(at(path));
-      undo.push(() => rmSync(at(path), { recursive: true, force: true }));
+      undo.push(() => rmdirSync(at(path)));
     },
     /** Makes a file that is not there. */
     create(path, data, mode) {
-      writeFileSync(at(path), data, { flag: "wx" });
-      undo.push(() => { if (!keep.has(path)) unlinkSync(at(path)); });
+      const file = openSync(at(path), "wx", mode ?? 0o666);
+      let whole = false;
+      undo.push(() => {
+        if (whole && !readFileSync(at(path)).equals(Buffer.from(data))) throw new Error(`${path} was changed, so it stays`);
+        unlinkSync(at(path));
+      });
+      try { writeFileSync(file, data); } finally { closeSync(file); }
+      whole = true;
       if (mode !== undefined) chmodSync(at(path), mode);
     },
-    /** Removes a file whose content is now in `copy`. */
-    remove(path, copy) {
-      const data = readFileSync(at(path));
-      const { mode } = statSync(at(path));
-      unlinkSync(at(path));
+    /** Gives the file `from` the name `to`, which must be free. */
+    move(from, to) {
+      rename(from, to);
+      undo.push(() => rename(to, from));
+    },
+    /** Writes `next` into the file that holds `expected`. */
+    rewrite(path, expected, next) {
+      if (!readFileSync(at(path)).equals(expected)) throw new Error(`${path} changed while init was running; run it again`);
+      replace(path, next);
       undo.push(() => {
-        try {
-          writeFileSync(at(path), data, { flag: "wx" });
-          chmodSync(at(path), mode);
-        } catch (error) {
-          keep.add(copy);
-          throw error;
-        }
+        if (!readFileSync(at(path)).equals(next)) throw new Error(`${path} was changed, so its links stay as rewritten`);
+        replace(path, expected);
       });
     },
-    /** A file this run will have written, if it gets that far. */
-    written(path) { undo.push(() => rmSync(at(path), { force: true })); },
   };
   try {
     steps(operations);
@@ -335,30 +364,33 @@ export function init(project, commit, { docs = DOCS, core = DIR } = {}) {
   preflight(project, targets);
   const renames = toRename(project, plan, targets);
   // Everything to be written is worked out before anything is.
-  const asides = [...renames].map(([from, to]) => ({ from, to, data: relinked(project, from, renames), mode: statSync(join(project, from)).mode }));
-  const made = [];
+  const relinks = [...renames].map(([from, to]) => {
+    const bytes = readFileSync(join(project, from));
+    return { from, to, bytes, next: relinked(project, from, renames, bytes) };
+  });
   const templates = plan.filter(({ to }) => renames.has(to) || !existsSync(join(project, to))).map(({ from, rel, to, top }) => {
     let data = top ? moved(readFileSync(from, "utf8")) : readFileSync(from);
     if (rel === "AGENTS.md" && renames.size) data = data.replace("\n\n", () => `\n\n${readFirst(renames)}\n`);
     if (rel === "CLAUDE.md" && renames.has(to)) data += `@${renames.get(to)}\n`;
     return { to, data };
   });
+  const specification = CORE().map((name) => ({ name, data: readFileSync(join(HERE, "core", name)) }));
   const record = { docs: folder, ...(renames.size ? { replaced: Object.fromEntries(renames) } : {}) };
+  const profile = { core: coreRecord(dir, commit), ...templateProfile(folder), init: record };
   allOrNothing(project, (change) => {
     // First, and only if it is not there: of two runs at once, one stops here.
     change.own(dir);
-    // Every file is under its new name before the first original goes.
-    for (const { to, data, mode } of asides) change.create(to, data, mode);
-    for (const { from, to } of asides) change.remove(from, to);
+    for (const { from, to } of relinks) change.move(from, to);
+    for (const { to, bytes, next } of relinks) if (next !== bytes) change.rewrite(to, bytes, next);
     for (const { to, data } of templates) {
       if (to.includes("/")) change.folders(posix.dirname(to));
       change.create(to, data);
-      made.push(to);
     }
-    change.written("docaxioms.json");
-    putCore(project, { core: { dir }, ...templateProfile(folder), init: record }, commit);
+    for (const { name, data } of specification) change.create(`${dir}/${name}`, data, coreMode(name));
+    change.create(`${dir}/${ATTRIBUTES_FILE}`, ATTRIBUTES);
+    change.create("docaxioms.json", profileText(profile));
   });
-  return made;
+  return templates.map(({ to }) => to);
 }
 
 export function update(project, commit, { acceptAxioms = false } = {}) {

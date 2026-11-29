@@ -1,4 +1,4 @@
-// init, update and CLI: a project's own files are never touched, and the core comes whole, pinned, or not at all.
+// init, update and CLI: a project's own files are never overwritten, and the core comes whole, pinned, or not at all.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -124,6 +124,20 @@ inProject("init rewrites a renamed file with two byte order marks, or a link in 
   init(root, "c1");
   // Where case is not told apart, the other spelling led to the file too; elsewhere it led nowhere and stays.
   assert.equal(read("AGENTS.project.md"), `\uFEFF\uFEFF[a](docs/plan.project.md) [b](${insensitive ? "docs/PLAN.project.MD" : "docs/PLAN.MD"})\n`);
+});
+
+inProject("init reads a renamed file as the check reads it: byte order marks, a slash at the end, folders deeper down", async ({ root, at, read }) => {
+  mkdirSync(at("doc/dev"), { recursive: true });
+  writeFileSync(at("AGENTS.md"), "mine\n");
+  // A second byte order mark is text, so what follows it is not indented code and does link.
+  writeFileSync(at("CURRENT.md"), "\uFEFF\uFEFF    [a](doc/dev/plan.md)\n");
+  // Here it is text before what would else be a definition, so this links nowhere.
+  writeFileSync(at("CLAUDE.md"), "\uFEFF\uFEFF[r]: AGENTS.md\n");
+  writeFileSync(at("doc/dev/plan.md"), "[up](../../AGENTS.md) [slash](plan.md/#task)\n");
+  init(root, "c1", { docs: "doc/dev" });
+  assert.equal(read("CURRENT.project.md"), "\uFEFF\uFEFF    [a](doc/dev/plan.project.md)\n");
+  assert.equal(read("CLAUDE.project.md"), "\uFEFF\uFEFF[r]: AGENTS.md\n");
+  assert.equal(read("doc/dev/plan.project.md"), "[up](../../AGENTS.project.md) [slash](plan.project.md/#task)\n");
 });
 
 inProject("init writes into no file that is also known by another name", async ({ root, at, read }) => {
