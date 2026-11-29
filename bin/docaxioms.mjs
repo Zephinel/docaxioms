@@ -187,8 +187,8 @@ try {
     if (pending.length) {
       console.log(`compared with the template of docaxioms ${packageVersion()}; owner to confirm: ${pending.length}`);
       for (const line of pending) console.log(`  ${line}`);
-      console.log("to record what the owner allows: a decision with status active that links to a heading, by its anchor; under it,");
-      console.log("before the next heading, mention the decision and hold these lines in a ```docaxioms-allow block");
+      console.log("to record what the owner allows: a decision with status active that links to a heading in a current document, by its anchor;");
+      console.log("under it, before the next heading, mention the decision and hold these lines in a ```docaxioms-allow block");
     }
     if (recorded.count) {
       console.log(`${recorded.count} looser than the template and recorded in ${recorded.by.join(", ")}; only the repository's record was read, not who approved it`);
