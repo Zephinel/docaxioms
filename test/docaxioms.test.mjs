@@ -82,6 +82,8 @@ inProject("init renames a project's own entry, card, index and plan, and the new
   assert.deepEqual(profile().init, { docs: "docs", replaced });
   for (const to of Object.values(replaced)) assert.ok(read("AGENTS.md").includes(`](${to})`), to);
   assert.match(read("AGENTS.md"), /^# For agents\n\n\*\*Read first\.\*\*/);
+  // A later session sees only the entry, so the entry says where the steps of the move are.
+  assert.match(read("AGENTS.md"), /\*\*Read first\.\*\*[^\n]*`npx --no-install docaxioms onboard --guide`/);
   assert.match(read("docs/plan.md"), /^# Plan/);
   assert.deepEqual(await failing(root, profile()), []);
   update(root, "c2");

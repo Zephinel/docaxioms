@@ -353,7 +353,7 @@ export function allOrNothing(project, steps) {
 }
 
 /** What the new entry says first while the project's own files, renamed, still hold what it requires. */
-const readFirst = (renames) => `**Read first.** This project is moving to docaxioms. These are its own files from before; read all of them before any work, and keep to what they require until it has moved:
+const readFirst = (renames) => `**Read first.** This project is moving to docaxioms; \`npx --no-install docaxioms onboard --guide\` prints the steps. These are its own files from before; read all of them before any work, and keep to what they require until it has moved:
 
 ${[...renames.values()].map((file) => `- [\`${file}\`](${file})`).join("\n")}
 `;
