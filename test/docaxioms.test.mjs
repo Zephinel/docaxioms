@@ -82,6 +82,8 @@ inProject("init renames a project's own entry, card, index and plan, and the new
   assert.deepEqual(profile().init, { docs: "docs", replaced });
   for (const to of Object.values(replaced)) assert.ok(read("AGENTS.md").includes(`](${to})`), to);
   assert.match(read("AGENTS.md"), /^# For agents\n\n\*\*Read first\.\*\*/);
+  // A later session sees only the entry, so the entry says where the steps of the move are.
+  assert.match(read("AGENTS.md"), /\*\*Read first\.\*\*[^\n]*`npx --no-install docaxioms onboard --guide`/);
   assert.match(read("docs/plan.md"), /^# Plan/);
   assert.deepEqual(await failing(root, profile()), []);
   update(root, "c2");
@@ -509,6 +511,9 @@ test("the CLI asks for nothing with -d, takes --docs, and says what it chose whe
     const quiet = run("init", join(base, "one"), "-d");
     assert.ok(existsSync(join(base, "one/docs/README.md")));
     assert.doesNotMatch(quiet, /documents folder/);
+    // What to do next, as typed from where init was run; the guide is part of the package.
+    assert.match(quiet, /cd \S+ && npx --no-install docaxioms onboard --guide\n$/);
+    assert.match(run("onboard", "--guide"), /^# Move a project to docaxioms\n/);
     run("init", join(base, "two"), "--docs", "notes");
     assert.ok(existsSync(join(base, "two/notes/plan.md")));
     assert.match(run("init", join(base, "three")), /documents folder: docs\//);

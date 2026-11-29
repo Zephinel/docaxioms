@@ -36,12 +36,12 @@ export function source(from = HERE) {
 }
 
 /**
- * The command that checks `project`, as typed from `cwd` in a POSIX shell. It changes into the project first,
+ * The docaxioms command `args` on `project`, the check unless said, as typed from `cwd` in a POSIX shell. It changes into the project first,
  * so that npx finds the project's own installation; the directory is quoted so that the shell reads it literally,
  * and starts with `./` or `../` so that `cd` neither searches CDPATH nor reads it as an option.
  */
-export function checkCommand(project, cwd = process.cwd()) {
-  const run = "npx --no-install docaxioms check";
+export function checkCommand(project, cwd = process.cwd(), args = "check") {
+  const run = `npx --no-install docaxioms ${args}`;
   const rel = relative(cwd, project).split(sep).join("/");
   if (!rel) return run;
   const dir = isAbsolute(rel) || /^(\.\.\/|\.\.$)/.test(rel) ? rel : `./${rel}`;
@@ -50,6 +50,8 @@ export function checkCommand(project, cwd = process.cwd()) {
 }
 
 const CORE = () => readdirSync(join(HERE, "core")).filter((name) => !name.startsWith(".")).sort();
+/** The guide to moving a project's own documents to docaxioms, shipped with the package and not copied into projects. */
+export const onboardingGuide = () => readFileSync(join(HERE, "src", "onboarding.md"), "utf8");
 /** The files of the specification a project pins. */
 export const coreFiles = () => CORE();
 
@@ -351,7 +353,7 @@ export function allOrNothing(project, steps) {
 }
 
 /** What the new entry says first while the project's own files, renamed, still hold what it requires. */
-const readFirst = (renames) => `**Read first.** This project is moving to docaxioms. These are its own files from before; read all of them before any work, and keep to what they require until it has moved:
+const readFirst = (renames) => `**Read first.** This project is moving to docaxioms; \`npx --no-install docaxioms onboard --guide\` prints the steps. These are its own files from before; read all of them before any work, and keep to what they require until it has moved:
 
 ${[...renames.values()].map((file) => `- [\`${file}\`](${file})`).join("\n")}
 `;
