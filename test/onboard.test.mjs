@@ -530,14 +530,6 @@ posix("a path is the file it leads to, however it is written", async ({ root, at
   }
 });
 
-posix("history is history where it really is", async ({ root, at, write, run }) => {
-  init(root, null);
-  rmSync(at("docs/history"), { recursive: true });
-  write("attic/old.md", "# Old\n\nOut of date.\n");
-  alias(at, "docs/history", "../attic");
-  write("CLAUDE.md", "@AGENTS.md\n@docs/history/old.md\n");
-  assert.ok(codes(await run()).includes("import-history CLAUDE.md"));
-});
 
 inProject("imports are followed as the loader follows them: depth first, each file once", async ({ root, read, write, run }) => {
   init(root, null);
@@ -624,25 +616,7 @@ inProject("the guide shows a confirmation as onboard reads it", async ({ root, r
   assert.deepEqual([(await run()).recorded.count, (await run()).pending], [1, []]);
 });
 
-posix("a confirmation in history records nothing, also when history is a link", async ({ root, at, read, write, run, set }) => {
-  init(root, null);
-  set((p) => { p.card.maxLines = 60; });
-  const [card] = (await run()).pending;
-  rmSync(at("docs/history"), { recursive: true });
-  write("attic/allowed.md", `# Allowed\n\nOut of date.\n\n## Limits\n\nD-1.\n\n\`\`\`docaxioms-allow\n${card}\n\`\`\`\n`);
-  alias(at, "docs/history", "../attic");
-  write("docs/decisions.md", `${read("docs/decisions.md").trimEnd()}\n| D-1 | Limits | Looser | active | [here](history/allowed.md#limits) |\n`);
-  assert.equal((await run()).recorded.count, 0);
-});
 
-posix("the log is the log by whatever path the profile names it", async ({ root, at, write, run, set }) => {
-  init(root, null);
-  write("docs/history/onboarding/old.md", "# Old\n\nOut of date.\n");
-  write("docs/log.md", "# Log\n\n[before](history/onboarding/old.md)\n");
-  alias(at, "seen", "docs");
-  set((p) => { p.log = "seen/log.md"; });
-  assert.deepEqual(codes(await run()), []);
-});
 
 inProject("an import that leaves the project's folder and comes back is one of its files", async ({ root, at, write, run }) => {
   init(root, null);
@@ -684,4 +658,46 @@ inProject("a retired file is retired however the disk spells its name", async ({
   // Only a disk that ignores case gives the same file for both names.
   const same = existsSync(at("docs/history/onboarding/CURRENT.project.md"));
   assert.equal((await run()).replaced[0].state, same ? "retired" : "gone");
+});
+
+posix("a path the profile gives a role is written as the disk has it", async ({ root, at, write, run, set }) => {
+  init(root, null);
+  const roles = async () => (await run()).failing.filter((one) => one.code === "profile-path").map((one) => one.message.split(" names ")[1].split(",")[0]).sort();
+  assert.deepEqual(await roles(), []);
+  alias(at, "seen", "docs");
+  set((p) => { p.log = ["./seen/log.md", "docs/notes/*.md", "docs/none.md"]; p.card.file = "seen/../CURRENT.md"; p.decisions.file = "seen/decisions.md"; });
+  assert.deepEqual(await roles(), ["seen/decisions.md as decisions.file", "seen/log.md as log"]);
+  set((p) => { p.log = "docs/log.md"; p.decisions.file = "docs/decisions.md"; p.card.file = "CURRENT.md"; });
+  rmSync(at("docs/history"), { recursive: true });
+  write("attic/old.md", "# Old\n\nOut of date.\n");
+  alias(at, "docs/history", "../attic");
+  renameSync(at("docaxioms"), at("spec"));
+  alias(at, "docaxioms", "spec");
+  assert.deepEqual(await roles(), ["docaxioms as core.dir", "docs/history as history.dir"]);
+});
+
+inProject("a retired file must be one the history checks hold", async ({ root, at, write, run }) => {
+  write("CURRENT.md", "# Ours\n");
+  init(root, null);
+  write("docs/history/onboarding/CURRENT.project.MD", "# Ours\n");
+  rmSync(at("CURRENT.project.md"));
+  const same = existsSync(at("docs/history/onboarding/CURRENT.project.md"));
+  assert.equal((await run()).replaced[0].state, same ? "unread" : "gone");
+});
+
+inProject("a record row is passed over without changing what the rows around it say", async ({ root, write, read, run }) => {
+  init(root, null);
+  write("docs/history/onboarding/old.md", "# Old\n\nOut of date.\n");
+  write("docs/decisions.md", `${read("docs/decisions.md").trimEnd()}
+| D-1 | A | \` | active | - |
+| D-2 | Old | text | withdrawn (later) | - |
+| D-3 | B | @history/onboarding/old.md \` | active | - |
+`);
+  assert.deepEqual(codes(await run()).filter((one) => one.startsWith("archive")), []);
+});
+
+inProject("the imports of a CLAUDE.md in other letters are read at once", async ({ root, write, run }) => {
+  init(root, null);
+  write("sub/CLAUDE.MD", "@missing.md\n");
+  assert.deepEqual(codes(await run()), ["agent-file-unbudgeted sub/CLAUDE.MD", "import-missing sub/CLAUDE.MD"]);
 });

@@ -28,7 +28,7 @@ Set these in the profile before you move text. "The profile" in `GUIDE.md` has e
 
 | Key | Set it to |
 |---|---|
-| `codeExtensions` | The endings of the project's code files, with the dot, such as `.py`. Without them, no check reads code |
+| `codeExtensions` | The endings of the project's code files, with the dot, such as `.py`. The checks that look for names inside code read only these files |
 | `commands` | The files or lists that define the project's commands, so that documents name only real ones |
 | `pathPrefixes` | The folders whose paths documents name, each ending in `/`. Keep the ones that are there |
 | `history.base` | The remote's default branch, as `origin/<branch>` |
@@ -65,10 +65,10 @@ When all it holds has an owner:
 
 1. Remove it from the list under **Read first** in `AGENTS.md`, and remove its `@` line from `CLAUDE.md`. Remove the whole **Read first** block with the last one. Do not point these at history: every session would load old rules again. (M4)
 2. Move it to `onboarding/` in the history folder, at the path it had: `<history folder>/onboarding/AGENTS.project.md`, or `<history folder>/onboarding/<documents folder>/plan.project.md`. Keep its name. If a file is already there, stop and look. (A5)
-3. Under its title, add a banner with the words of `history.banner`, and say where the present is described. The check reads the first 10 lines. (A3)
-4. Change what led elsewhere from the old place: relative links, and pins that start with `./` or `../`. Links between files that move together can stay. Pins without `./` or `../` start at the repository root and can stay. (A2)
+3. Under its title, or at its start if it has none, add a banner with the words of `history.banner`, and say where the present is described. The check reads the first 10 lines. (A3)
+4. Change what led elsewhere from the old place: relative links, and pins that start with `./` or `../`. Relative links between files that move together can stay. A link or pin that starts at the repository root can stay, unless it names a file that moved. (A2)
 
-Do 2 to 4 in one commit: after that, a history file changes only in link targets. (A5)
+Do 2 to 4 in one commit: after that, a history file changes only in link targets, or gets a dated erratum, with who made it, at its end. (A5)
 
 Then no current document may link to or import what you retired. Two records may: the log, and the rows of the decisions table whose decision is superseded or withdrawn, or that have no status. (A3, A5)
 
@@ -76,7 +76,7 @@ Then no current document may link to or import what you retired. Two records may
 
 - `AGENTS.md` at the root links to the axioms and `GUIDE.md`.
 - `CLAUDE.md` imports it with a line that is only `@AGENTS.md`. If nothing reads `CLAUDE.md`, delete it.
-- Every `@` import under a `CLAUDE.md` leads to a file that is there, and not to history or to a file still to be retired.
+- Every `@` import under a `CLAUDE.md` leads to a file in the project, and not to history or to a file still to be retired.
 - A budget measures every `AGENTS.md` and `CLAUDE.md`, also in subfolders. For one that is too long, move detail into a document and link to it. Rename one written in other letters, such as `agents.md`.
 
 ## 6. Documents nothing reaches
@@ -95,7 +95,7 @@ Record the ones the owner allows. Do this only after the owner said yes. (A0)
 {"set":"card.maxLines","template":45,"now":60}
 ```
 
-2. Add a row to the decisions table: what was asked, what the owner decided in the owner's words, the status `active`, and a link to that heading by its anchor.
+2. Add a row to the decisions table: the id, what was asked, what the owner decided in the owner's words, the status `active`, and a link to that heading by its anchor.
 
 `onboard` compares the values. A setting that changes again needs a new confirmation. `onboard` reads what the repository says; it cannot tell who approved. (A6)
 
