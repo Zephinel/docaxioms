@@ -77,7 +77,8 @@ export function parseMarkdown(text) {
   visit(tree, "html", (node) => {
     const baseOffset = node.position.start.offset;
     const rawSlice = text.slice(baseOffset, node.position.end.offset);
-    for (const comment of htmlContent(withoutPrefixes(rawSlice, node.value)).comments) {
+    const held = withoutPrefixes(rawSlice, node.value);
+    for (const comment of htmlContent(held).comments) {
       const raw = rawSlice.slice(comment.start, comment.end);
       // `<!x>` and `<?x>` are read as comments too, but are not written as one.
       if (!raw.startsWith("<!--")) continue;
@@ -85,7 +86,7 @@ export function parseMarkdown(text) {
       const line = text.slice(0, start).split("\n").length;
       // A comment that is never closed reaches the end of its block.
       const open = !/^<!--(?:-?>|[\s\S]*?--!?>)$/.test(raw);
-      htmlComments.push({ raw, body: raw.replace(/^<!--|--!?>$/g, ""), open, start, end: baseOffset + comment.end, line });
+      htmlComments.push({ raw, body: held.slice(comment.start, comment.end).replace(/^<!--|--!?>$/g, ""), open, start, end: baseOffset + comment.end, line });
     }
   });
 
@@ -222,13 +223,13 @@ function* declared(source) {
  * The source of a piece of HTML with the prefix of its container on each line (the `>` of a quote, the indent of a
  * list item) blanked, so that it reads as the HTML the parser gave as `value` and every offset stays where it was.
  * The space a line starts with in `value` is left out of the comparison: a tab that is partly prefix becomes spaces
- * there that the source does not have.
+ * there that the source does not have. A NUL is compared as the character the parser puts in its place.
  */
 function withoutPrefixes(source, value) {
   const lines = value.split("\n");
   return source.split("\n").map((line, index) => {
     const held = lines[index]?.replace(/^[ \t]+/, "");
-    return held !== undefined && line.endsWith(held) ? " ".repeat(line.length - held.length) + held : line;
+    return held !== undefined && line.replaceAll("\0", "\uFFFD").endsWith(held) ? " ".repeat(line.length - held.length) + held : line;
   }).join("\n");
 }
 
