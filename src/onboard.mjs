@@ -1,8 +1,8 @@
 // onboard: whether a project's move to docaxioms passes mechanical acceptance. It writes nothing and keeps no
 // state: everything is read from the repository each time.
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { check, logFiles, makeMatcher, project, reachableFrom } from "./check.mjs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { check, decisionRows, logFiles, makeMatcher, project, reachableFrom } from "./check.mjs";
 import { importsIn, LOADED_DEPTH } from "./imports.mjs";
 import { coreFiles } from "./manage.mjs";
 import { relaxations } from "./relaxations.mjs";
@@ -25,13 +25,26 @@ const realPath = (path) => {
 const leaves = (path) => path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path);
 
 /**
- * Where `path`, from the project's root, really is: through symbolic links, with each name in the case the disk has
- * it. Undefined when nothing is there, or it is outside the project.
+ * Where `path`, from the project's root or the machine's, really is: through symbolic links, with each name in the
+ * case the disk has it. Undefined when nothing is there, or it is outside the project.
  */
 function actual(p, path) {
-  const real = realPath(join(p.root, path));
+  const real = realPath(resolve(p.root, path));
   const inner = real === undefined ? undefined : relative(realPath(p.root), real);
   return inner === undefined || leaves(inner) ? undefined : inner.split(sep).join("/");
+}
+
+/**
+ * What a path is compared as. Names from git, the profile, links and imports may spell one file in several ways, so
+ * every comparison here is between these.
+ */
+const identity = (p, path) => actual(p, path) ?? path;
+const within = (path, folder) => `${path}/`.startsWith(`${folder}/`);
+
+/** The real file at `path`, if a file of the project is there. */
+function fileAt(p, path) {
+  const real = actual(p, path);
+  return real !== undefined && statSync(join(p.root, real)).isFile() ? real : undefined;
 }
 
 /**
@@ -41,13 +54,17 @@ function actual(p, path) {
  */
 function resolveImport(p, from, written) {
   if (written.startsWith("~")) return undefined;
-  const lexical = isAbsolute(written) ? relative(p.root, written) : join(dirname(from), written);
-  if (isAbsolute(written) && leaves(lexical)) return undefined;
-  const path = leaves(lexical) ? undefined : actual(p, lexical);
-  if (path !== undefined) return statSync(join(p.root, path)).isFile() ? { written, path } : undefined;
-  if (!/\.md$/i.test(written)) return undefined;
+  const absolute = isAbsolute(written);
+  const lexical = absolute ? relative(p.root, written) : join(dirname(from), written);
+  // From the machine's root, another way to write the project's folder may lead into it.
+  const target = absolute ? written : lexical;
+  const path = absolute || !leaves(lexical) ? actual(p, target) : undefined;
+  const file = path === undefined ? undefined : fileAt(p, path);
+  if (file !== undefined) return { written, path: file };
+  if ((absolute && leaves(lexical) && path === undefined) || !/\.md$/i.test(written)) return undefined;
   // Written out of the project, or there but leading out of it through a link.
-  return { written, problem: leaves(lexical) || realPath(join(p.root, lexical)) !== undefined ? "outside" : "missing" };
+  const out = path === undefined && (leaves(lexical) || realPath(resolve(p.root, target)) !== undefined);
+  return { written, problem: out ? "outside" : "missing" };
 }
 
 const text = (p, path) => {
@@ -56,28 +73,28 @@ const text = (p, path) => {
 };
 
 /**
- * Every import that loading `file` leads to, as { shown, written, path | problem }, and the files loaded. A relative
- * path is read from where the importing file really is. What is in history is reported where it is imported and
- * followed no further.
+ * Every import that loading `file` leads to, as { shown, written, path | problem }, and the files loaded. As the loader
+ * does: depth first, in the order written, each file once, so a file first met too deep to read on is not read again.
+ * A relative path is read from where the importing file really is. What is in history is reported where it is imported
+ * and followed no further.
  */
-function loaded(p, file) {
-  const start = actual(p, file);
+function loaded(p, file, isOld) {
   const found = [];
-  const files = new Set(start === undefined ? [] : [start]);
-  const queue = start === undefined ? [] : [{ shown: file, path: start, depth: 0 }];
-  while (queue.length) {
-    const { shown, path, depth } = queue.shift();
-    if (depth + 1 >= LOADED_DEPTH) continue;
+  const files = new Set();
+  const load = (path, shown, depth) => {
+    files.add(path);
+    if (depth + 1 >= LOADED_DEPTH) return;
     for (const written of importsIn(text(p, path))) {
       const one = resolveImport(p, path, written);
       if (!one) continue;
       found.push({ shown, ...one });
-      if (one.path !== undefined && !files.has(one.path)) {
-        files.add(one.path);
-        if (!p.inHistory(one.path)) queue.push({ shown: one.path, path: one.path, depth: depth + 1 });
-      }
+      if (one.path === undefined || files.has(one.path)) continue;
+      if (isOld(one.path)) files.add(one.path);
+      else load(one.path, one.path, depth + 1);
     }
-  }
+  };
+  const start = fileAt(p, file);
+  if (start !== undefined) load(start, file, 0);
   return { found, files };
 }
 
@@ -115,43 +132,57 @@ function coreFailures(p) {
 /** The entry leads to the specification; CLAUDE.md loads the entry; nothing loads what is gone or out of date. */
 function entryFailures(p, replaced) {
   const failures = [];
-  const read = new Set(p.currentDocs);
+  const current = new Set(p.currentDocs.map((file) => identity(p, file)));
+  // A file of its own that is checked, in whatever letters the disk has its name.
+  const isRead = (file) => !there(p.at(file)).isSymbolicLink() && current.has(identity(p, file));
+  const history = p.profile.history && identity(p, p.profile.history.dir);
+  const isOld = (path) => p.inHistory(path) || Boolean(history) && within(path, history);
   const unread = "is not a file the check reads (a link, ignored by git, or under \"ignore\"), so nothing measures it";
   if (!there(p.at(AGENTS))) {
     failures.push(failure("entry-missing", `${AGENTS}: does not exist: write the entry, with links to the specification`, AGENTS));
-  } else if (!read.has(AGENTS)) {
+  } else if (!isRead(AGENTS)) {
     failures.push(failure("entry-unread", `${AGENTS}: ${unread}: make it a file of its own that is checked`, AGENTS));
   } else {
     const core = p.profile.core?.dir;
-    const linked = new Set(p.links(AGENTS).filter((link) => !link.outside && !link.image).map((link) => link.path));
-    const missing = SPECIFICATION.map((name) => (core ? `${core}/${name}` : name)).filter((file) => !linked.has(file));
+    const linked = new Set(p.links(AGENTS).filter((link) => !link.outside && !link.image).map((link) => identity(p, link.path)));
+    const missing = SPECIFICATION.map((name) => (core ? `${core}/${name}` : name)).filter((file) => !linked.has(identity(p, file)));
     if (missing.length) failures.push(failure("entry-specification", `${AGENTS}: does not link to ${missing.join(" or ")}: link both`, AGENTS));
   }
   const entry = actual(p, AGENTS);
   // The root's is loaded whether or not the check reads it.
   const root = Boolean(there(p.at(BRIDGE)));
-  const bridges = [...new Set([...(root ? [BRIDGE] : []), ...p.currentDocs.filter((file) => named(file, BRIDGE))])];
+  const bridges = p.currentDocs.filter((file) => named(file, BRIDGE));
+  if (root && !bridges.some((file) => identity(p, file) === identity(p, BRIDGE))) bridges.unshift(BRIDGE);
   // A CLAUDE.md that is a link to the entry is the entry.
   if (root && !(entry !== undefined && actual(p, BRIDGE) === entry)) {
-    if (!read.has(BRIDGE)) failures.push(failure("bridge-unread", `${BRIDGE}: ${unread}: make it a file of its own that is checked, or a link to ${AGENTS}`, BRIDGE));
-    if (entry === undefined || !loaded(p, BRIDGE).files.has(entry)) {
+    if (!isRead(BRIDGE)) failures.push(failure("bridge-unread", `${BRIDGE}: ${unread}: make it a file of its own that is checked, or a link to ${AGENTS}`, BRIDGE));
+    if (entry === undefined || !loaded(p, BRIDGE, isOld).files.has(entry)) {
       failures.push(failure("bridge-import", `${BRIDGE}: does not import the entry: add a line that is only @${AGENTS}, or delete the file if nothing reads it`, BRIDGE));
     }
   }
-  const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => actual(p, one.to) ?? one.to));
+  const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
   const reported = new Set();
-  for (const { shown, written, path, problem } of bridges.flatMap((file) => loaded(p, file).found)) {
+  for (const { shown, written, path, problem } of bridges.flatMap((file) => loaded(p, file, isOld).found)) {
     const report = (code, why) => {
       const key = `${code}\0${shown}\0${written}`;
       if (!reported.has(key)) failures.push(failure(code, `${shown}: imports @${written}, ${why}`, shown));
       reported.add(key);
     };
-    if (problem === "missing") report("import-missing", "which does not exist: correct or remove the import");
+    if (problem === "missing") report("import-missing", "which does not name a file: correct or remove the import");
     else if (problem === "outside") report("import-outside", "which leads out of the project: correct or remove the import");
-    else if (p.inHistory(path)) report("import-history", "which is out of date: remove the import");
+    else if (isOld(path)) report("import-history", "which is out of date: remove the import");
     else if (moving.has(path)) report("import-transition", "which is still to be retired: move what is needed into current documents, then remove the import");
   }
   return failures;
+}
+
+/** The lines of the decision table whose decision no longer holds: records, whose links may lead to what is retired. */
+function oldRows(p) {
+  const { decisions } = p.profile;
+  if (!decisions || !p.isFile(decisions.file)) return () => false;
+  const lines = new Set(decisionRows(p).filter((row) => /^(superseded|withdrawn)\b/.test(row.status ?? "")).map((row) => row.line));
+  const table = identity(p, decisions.file);
+  return (file, line) => identity(p, file) === table && lines.has(line);
 }
 
 /** Once nothing is left to retire, no current document leads to what was retired. The log records where things came from. */
@@ -159,13 +190,13 @@ function archiveFailures(p, replaced) {
   const history = p.profile.history?.dir;
   if (!history || replaced.some((one) => one.state === "here")) return [];
   const isLog = logFiles(p);
-  const archive = `${history}/onboarding/`.toLowerCase();
-  const old = (path) => `${path}/`.toLowerCase().startsWith(archive);
+  const isRecord = oldRows(p);
+  const archive = identity(p, `${history}/onboarding`);
   return p.currentDocs.filter((file) => !isLog(file)).flatMap((file) => {
-    const links = p.links(file).filter((link) => !link.outside).map((link) => actual(p, link.path) ?? link.path);
+    const links = p.links(file).filter((link) => !link.outside && !isRecord(file, link.line)).map((link) => identity(p, link.path));
     // Imports under CLAUDE.md are reported where they are loaded.
     const imports = named(file, BRIDGE) ? [] : importsIn(text(p, file)).map((written) => resolveImport(p, file, written)?.path).filter(Boolean);
-    return [...links, ...imports].filter(old)
+    return [...links, ...imports].filter((path) => within(path, archive))
       .map((path) => failure("archive-linked", `${file}: leads to ${path}, which is out of date: link the current document instead; only the log says where things came from`, file));
   });
 }
@@ -174,19 +205,23 @@ function archiveFailures(p, replaced) {
 function coverageFailures(p, replaced) {
   const { reachable, card, decisions, research } = p.profile;
   const wanted = new RegExp(reachable ?? "^docs/");
-  const seen = reachableFrom(p);
   const isLog = logFiles(p);
-  const own = new Set([card?.file, decisions?.file, research?.items, ...replaced.map((one) => one.to)]);
+  const own = [card?.file, decisions?.file, research?.items, ...replaced.map((one) => one.to)].filter(Boolean);
+  const placed = new Set([...reachableFrom(p), ...own].map((file) => identity(p, file)));
   return p.currentDocs
-    .filter((file) => !wanted.test(file) && !seen.has(file) && !own.has(file) && !isLog(file) && !isAgentFile(file) && !file.startsWith(".github/"))
+    .filter((file) => !wanted.test(file) && !placed.has(identity(p, file)) && !isLog(file) && !isAgentFile(file) && !file.startsWith(".github/"))
     .map((file) => failure("uncovered", `${file}: no check of what is reachable covers it: link it from a document an entry leads to, or list it under "ignore"`, file));
 }
 
 function budgetFailures(p) {
   const budgets = (p.profile.budgets ?? []).map((rule) => ({ files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) }));
-  return p.currentDocs
-    .filter((file) => isAgentFile(file) && !budgets.some((one) => one.files(file) && !one.exempt(file)))
-    .map((file) => failure("agent-file-unbudgeted", `${file}: is loaded into every session there, but no budget measures it: add it to "budgets" in docaxioms.json`, file));
+  const measured = new Set(p.currentDocs);
+  // Every file of these names, also one whose name the check does not take for Markdown.
+  return p.all.filter((file) => isAgentFile(file) && !p.inHistory(file) && !p.inCore(file)).flatMap((file) => {
+    const said = (why) => [failure("agent-file-unbudgeted", `${file}: is loaded into every session there, but ${why}`, file)];
+    if (!measured.has(file)) return said("the check reads only names that end in .md, so nothing measures it: rename it");
+    return budgets.some((one) => one.files(file) && !one.exempt(file)) ? [] : said('no budget measures it: add it to "budgets" in docaxioms.json');
+  });
 }
 
 /**
@@ -210,7 +245,8 @@ export async function onboard(root, given) {
     return { failing: errors.length ? errors : [failure("check-not-run", error.message)], pending: [], recorded: { count: 0, by: [] }, notes };
   }
   const replaced = transitions(p);
-  const allowances = relaxations(p, new Set(replaced.filter((one) => one.state === "here").map((one) => one.to)));
+  const moving = replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to));
+  const allowances = relaxations(p, new Set(moving), (path) => identity(p, path));
   return {
     ...allowances,
     notes: [...notes, ...allowances.notes],
