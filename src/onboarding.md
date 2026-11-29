@@ -1,0 +1,111 @@
+# Move a project to docaxioms
+
+For the agent, or the person, that moves a project's own documents after `init`. `docaxioms onboard --guide` prints this page.
+
+Names used here: the profile is `docaxioms.json`. `GUIDE.md`, `GARDEN.md` and the axioms are in the folder that `core.dir` of the profile names. `<documents folder>` and `<history folder>` are `init.docs` and `history.dir` of the profile.
+
+Mechanical acceptance passes when `npx --no-install docaxioms onboard` exits 0. The move is done when the owner has also allowed or refused every line of step 7, and has checked samples of what you moved. Until then, say that the move waits for the owner. (A0, A6)
+
+## Rules
+
+- Do not make a setting looser to get a pass. `onboard` lists looser settings for the owner. (A0, A6)
+- Do not lose text. `init` renamed files so that you can move what they hold. Retire them; do not delete them. (A5)
+- Record only what the owner decided. If you are not sure, ask. (A0)
+- Do not change the pinned specification. (A4)
+- Write as current only what you checked against code, tests or a run. (A0, A1)
+
+## 1. Read, then look
+
+1. Read the axioms and `GUIDE.md`.
+2. Start from a commit that holds what `init` did, so that each later change shows in a diff. Ask first if you may not commit.
+3. Run `npx --no-install docaxioms onboard`. Its first line names the files `init` renamed. Each `FAIL` line is work to do.
+
+While you move, the check can fail on the renamed files. `npx --no-install docaxioms check --report` does not fail on findings. It still fails when a check cannot run.
+
+## 2. Say what the check covers
+
+Set these in the profile before you move text. "The profile" in `GUIDE.md` has every key. (A6, M2)
+
+| Key | Set it to |
+|---|---|
+| `codeExtensions` | The endings of the project's code files, with the dot, such as `.py`. The checks that look for names inside code read only these files |
+| `commands` | The files or lists that define the project's commands, so that documents name only real ones |
+| `pathPrefixes` | The folders whose paths documents name, each ending in `/`. Keep the ones that are there |
+| `history.base` | The remote's default branch, as `origin/<branch>` |
+| `entries` | The documents where readers start |
+| `ignore` | What is not the project's documentation: vendored code, test samples, generated files |
+
+`ignore` takes names and paths, not patterns, with no `/` at the start or end. (A6)
+
+- A name without `/`, such as `vendor`, leaves out every file and folder of that name, at any depth.
+- A path, such as `spec/samples`, leaves out that one place.
+- So do not write `docs` to leave out a root `docs/` used for something else, such as a website: it leaves out every `docs/` folder. Name each thing in it by its path from the repository root.
+
+Use `ignore` also for an archive or research folder in a subfolder: the profile names one history folder and one research folder. `onboard` lists for the owner what you add to `ignore`, and changes to `entries`, `history.base` and the other settings that can loosen the check. (A3)
+
+## 3. Move what the renamed files hold
+
+Take each file that the first line of `onboard` names. Put every fact in the one document that owns it. The table "Which document owns what" in `GUIDE.md` says which. (M3, A4)
+
+- **Rules that bind every task** (build and test commands, things never to do) go into `AGENTS.md` first. Keep it short: put detail in a document and link to it. A budget caps it; only the owner can raise a cap. (A0, M4)
+- **How the software behaves now** goes into a description. Check it against the code first. (A0, A2)
+- **What is active, next or not verified** goes into the stage card, `CURRENT.md`. Keep it short. (A3)
+- **Open work** goes into the plan. A finished step goes into the log, under its date, with what was run and what was not. (A1, M1)
+- **Notes for an open item** go into the research folder, with `Status: open (<item>)` under the title, and a link from that item. (M4)
+- **Decisions** go into the decisions table only if the owner made them. List the others for the owner. (A0)
+- **Links** that an old index or entry held to documents go into the new index, `<documents folder>/README.md`, or into the document that needs them. The check fails on a document that nothing leads to. (M4)
+
+Records that were there before stay as they are: a decisions file, a log, files in the history folder. Do not rewrite them. If the check cannot read old decision rows, or fails on old history files without a banner, stop and ask the owner. (A5, A0)
+
+`init` changed links only between the files it renamed. A link from another document to a replaced path now leads to the new file: check that it means that one. `init` also did not change `@` imports or HTML links in the renamed files. (A2)
+
+## 4. Retire each renamed file
+
+When all it holds has an owner:
+
+1. Remove it from the list under **Read first** in `AGENTS.md`, and remove its `@` line from `CLAUDE.md`. Remove the whole **Read first** block with the last one. Do not point these at history: every session would load old rules again. (M4)
+2. Move it to `onboarding/` in the history folder, at the path it had: `<history folder>/onboarding/AGENTS.project.md`, or `<history folder>/onboarding/<documents folder>/plan.project.md`. Keep its name. If a file is already there, stop and look. (A5)
+3. Under its title, or at its start if it has none, add a banner with the words of `history.banner`, and say where the present is described. The check reads the first 10 lines. (A3)
+4. Change what led elsewhere from the old place: relative links, and pins that start with `./` or `../`. Relative links between the files `init` renamed can stay. A link or pin that starts at the repository root can stay, unless it names a file that moved. (A2)
+
+Do 2 to 4 in one commit: after that, a history file changes only in link targets, or gets a dated erratum, with who made it, at its end. (A5)
+
+Then no current document may link to or import what you retired. Two records may: the log, and the rows of the decisions table whose decision is superseded or withdrawn, or that have no status. (A3, A5)
+
+## 5. Agent files
+
+- `AGENTS.md` at the root links to the axioms and `GUIDE.md`.
+- `CLAUDE.md` imports it with a line that is only `@AGENTS.md`. If nothing reads `CLAUDE.md`, delete it.
+- Every `@` import under a `CLAUDE.md` leads to a file in the project, and not to history or to a file still to be retired.
+- A budget measures every `AGENTS.md` and `CLAUDE.md`, also in subfolders. For one that is too long, move detail into a document and link to it. Rename one written in other letters, such as `agents.md`.
+
+## 6. Documents nothing reaches
+
+`onboard` lists each document that no entry leads to and that `reachable` does not cover. Link it from an index, or put it under `ignore` if it is not the project's documentation. (A3, M4)
+
+## 7. Settings looser than the template
+
+`onboard` prints one line for each setting that is looser than the template, or that it cannot compare. These lines do not fail. Show them to the owner, each with your reason. Undo the ones the owner refuses. (A0, A8)
+
+Record the ones the owner allows. Do this only after the owner said yes. (A0)
+
+1. Choose a current document that an entry leads to. Under a heading there, before the next heading, write the reason, name the decision's id, and copy the lines into a `docaxioms-allow` block:
+
+```docaxioms-allow
+{"set":"card.maxLines","template":45,"now":60}
+```
+
+2. Add a row to the decisions table: the id, what was asked, what the owner decided in the owner's words, the status `active`, and a link to that heading by its anchor.
+
+`onboard` compares the values. A setting that changes again needs a new confirmation. `onboard` reads what the repository says; it cannot tell who approved. (A6)
+
+## 8. Report to the owner
+
+A pass shows that structure and settings are as expected. It does not show that what you moved is right. Give the owner: (A6)
+
+- The first line of `onboard`: what was renamed and where it is now.
+- The lines of step 7 that still wait.
+- What you did not move, and what you were not sure of.
+- What to check by sample: the rules in `AGENTS.md` against the retired file, and the facts you wrote as current.
+
+Then make the check run by itself: in CI, or in the project's verify command. "Run the check" in the README of the docaxioms package says what each holds. To audit what descriptions say, run `npx --no-install docaxioms garden` for the list, and follow `GARDEN.md`. (A6)

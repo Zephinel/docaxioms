@@ -5,14 +5,14 @@
 //   docaxioms garden [--root <dir>] [--json]
 //   docaxioms init   <project> [--docs <folder>] [--core <folder>] [-d]
 //   docaxioms update <project> [--accept-axioms]
-//   docaxioms onboard [--root <dir>]
+//   docaxioms onboard [--root <dir> | --guide]
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { check, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
-import { checkCommand, coreFolder, docsFolder, init, initRefusal, packageVersion, source, update } from "../src/manage.mjs";
+import { checkCommand, coreFolder, docsFolder, init, initRefusal, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
 import { profileProblems } from "../src/profile.mjs";
@@ -23,7 +23,7 @@ const USAGE = `usage:
   docaxioms garden [--root <dir>] [--json]
   docaxioms init   <project> [--docs <folder>] [--core <folder>] [-d]
   docaxioms update <project> [--accept-axioms]
-  docaxioms onboard [--root <dir>]`;
+  docaxioms onboard [--root <dir> | --guide]`;
 
 function loadProfile(root, { strict = false } = {}) {
   const file = join(root, "docaxioms.json");
@@ -167,8 +167,13 @@ try {
   }
 
   if (command === "onboard") {
-    const { values } = parseArgs({ args: rest, options: { root: { type: "string", default: "." } } });
-    const root = resolve(values.root);
+    const { values } = parseArgs({ args: rest, options: { root: { type: "string" }, guide: { type: "boolean", default: false } } });
+    if (values.guide) {
+      if (values.root !== undefined) throw new Error("pass --guide or --root <dir>, not both: the guide is the same for every project");
+      process.stdout.write(onboardingGuide());
+      process.exit(0);
+    }
+    const root = resolve(values.root ?? ".");
     const { replaced, failing, pending, recorded, notes, inferred } = await onboard(root, loadProfile(root));
     // First, what init replaced: a record that was cut short shows here and in the diff, nowhere else.
     const where = ({ from, to, archive, state }) => `${from} (${{ here: `still at ${to}`, retired: `retired to ${archive}`, unread: `at ${archive}, unread`, gone: `${to} is gone` }[state]})`;
@@ -182,8 +187,8 @@ try {
     if (pending.length) {
       console.log(`compared with the template of docaxioms ${packageVersion()}; owner to confirm: ${pending.length}`);
       for (const line of pending) console.log(`  ${line}`);
-      console.log("to record what the owner allows: a decision with status active that links to a heading, by its anchor; under it,");
-      console.log("before the next heading, mention the decision and hold these lines in a ```docaxioms-allow block");
+      console.log("to record what the owner allows: a decision with status active that links to a heading in a current document, by its anchor;");
+      console.log("under it, before the next heading, mention the decision and hold these lines in a ```docaxioms-allow block");
     }
     if (recorded.count) {
       console.log(`${recorded.count} looser than the template and recorded in ${recorded.by.join(", ")}; only the repository's record was read, not who approved it`);
@@ -239,6 +244,7 @@ try {
       console.log(`${core}/ is pinned to ${label}; run: ${run}`);
       console.log("Nothing runs the check for you yet: call `docaxioms check` from the project's verify command, require it");
       console.log("in CI, and optionally run it from a pre-push hook. \"Run the check\" in the docaxioms README says what each holds.");
+      console.log(`To move the project's own documents to docaxioms, read and follow: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
     } else {
       update(root, commit, { acceptAxioms: values["accept-axioms"] });
       console.log(`${loadProfile(root).core.dir}/ is pinned to ${label}; run: ${run}`);
