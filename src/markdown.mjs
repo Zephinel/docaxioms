@@ -77,13 +77,15 @@ export function parseMarkdown(text) {
   visit(tree, "html", (node) => {
     const baseOffset = node.position.start.offset;
     const rawSlice = text.slice(baseOffset, node.position.end.offset);
-    for (const comment of htmlContent(rawSlice).comments) {
+    for (const comment of htmlContent(withoutPrefixes(rawSlice, node.value)).comments) {
       const raw = rawSlice.slice(comment.start, comment.end);
       // `<!x>` and `<?x>` are read as comments too, but are not written as one.
       if (!raw.startsWith("<!--")) continue;
       const start = baseOffset + comment.start;
       const line = text.slice(0, start).split("\n").length;
-      htmlComments.push({ raw, body: raw.replace(/^<!--|--!?>$/g, ""), start, end: baseOffset + comment.end, line });
+      // A comment that is never closed reaches the end of its block.
+      const open = !/^<!--(?:-?>|[\s\S]*?--!?>)$/.test(raw);
+      htmlComments.push({ raw, body: raw.replace(/^<!--|--!?>$/g, ""), open, start, end: baseOffset + comment.end, line });
     }
   });
 
@@ -214,6 +216,18 @@ function* declared(source) {
     }
     if (names.size) yield { names: [...names.values()], line: element.sourceCodeLocation.startLine - 1 };
   }
+}
+
+/**
+ * The source of a piece of HTML with the prefix of its container on each line (the `>` of a quote, the indent of a
+ * list item) blanked, so that it reads as the HTML the parser gave as `value` and every offset stays where it was.
+ */
+function withoutPrefixes(source, value) {
+  const lines = value.split("\n");
+  return source.split("\n").map((line, index) => {
+    const held = lines[index];
+    return held !== undefined && line.endsWith(held) ? " ".repeat(line.length - held.length) + held : line;
+  }).join("\n");
 }
 
 // A block with nothing a reader sees: comments and `<a>` tags only, or a link definition.

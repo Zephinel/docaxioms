@@ -24,7 +24,7 @@ const MAX_PREVIEW_LINES = 12;
 export function parsePinComment(comment) {
   if (!PIN_ATTEMPT.test(comment.body)) return null;
   const match = PIN_PATTERN.exec(comment.body);
-  if (!match) {
+  if (!match || comment.open) {
     return { ...comment, malformed: true };
   }
   const [, rawPath, startStr, endStr, hash] = match;
@@ -122,7 +122,7 @@ export function inspectPins(p, wanted = () => true, wantedDoc = () => true) {
       const pin = parsePinComment(comment);
       if (!pin || !wanted(file, pin.line)) continue;
       if (pin.malformed) {
-        records.push({ file, pin, status: "malformed", detail: `pin comment \`${comment.raw.trim()}\` is not in the form <!-- pin: path#Lstart-Lend@hash -->` });
+        records.push({ file, pin, status: "malformed", detail: `pin comment \`${comment.raw.trim().split(/\r?\n/)[0]}\` is not in the form <!-- pin: path#Lstart-Lend@hash -->` });
         continue;
       }
       const resolved = resolvePinPath(file, pin.rawPath);
