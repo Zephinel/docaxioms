@@ -39,7 +39,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 
 ### Profile checks
 
-- **Code pins (`gate`):** a comment such as `<!-- pin: path/to/file#L10-L30@<hash> -->` anchors a passage to the code it describes. Any mismatch fails, shifted lines included: `pin --relocate` fixes a shift, `pin --write --file <doc>` re-pins after review ([the guide](core/GUIDE.md#code-pins-review-aids-and-gardening)).
+- **Code pins (`gate`):** a comment such as `<!-- pin: path/to/file#L10-L30@<hash> -->` anchors a passage to the code it describes. Any mismatch fails, shifted lines and a comment left open included: `pin --relocate` fixes a shift, `pin --write --file <doc>` re-pins after review ([the guide](core/GUIDE.md#code-pins-review-aids-and-gardening)).
 - **Code-to-docs mapping (`aid`):** `codeToDocs` globs flag documents left untouched when mapped source files change in git.
 - **Budgets (`gate`):** `budgets` (and `card`) cap entry documents such as `AGENTS.md` and the stage card `CURRENT.md`.
 - **Commands (`gate`):** `commands` checks backticked commands in current descriptions against a JSON file's keys (such as `package.json` scripts), a `Makefile`, or a list.
