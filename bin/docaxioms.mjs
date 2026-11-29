@@ -11,7 +11,7 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { check, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
-import { checkCommand, coreFolder, init, initRefusal, packageVersion, source, update } from "../src/manage.mjs";
+import { checkCommand, coreFolder, docsFolder, init, initRefusal, packageVersion, source, update } from "../src/manage.mjs";
 import { syncPins } from "../src/pins.mjs";
 import { profileProblems } from "../src/profile.mjs";
 
@@ -196,6 +196,8 @@ try {
           const prompt = createInterface({ input: process.stdin, output: process.stdout });
           try { docs = (await prompt.question("Documents folder (docs): ")).trim() || undefined; } finally { prompt.close(); }
         } else {
+          // Refuse before saying which folder was taken.
+          docsFolder(undefined, core);
           console.log("documents folder: docs/ (nothing to ask with no terminal; choose another with --docs <folder>, or pass -d to take the defaults quietly)");
         }
       }

@@ -331,20 +331,19 @@ const DESTINATION_STRINGS = new Set(["resourceDestinationString", "definitionDes
 
 /** `text` with each link, image and definition destination that `change` gives a new one for; nothing else changes. */
 export function rewriteDestinations(text, change) {
-  // The parser drops a byte order mark, and counts offsets without it.
-  const mark = /^\uFEFF*/.exec(text)[0].length;
-  const body = text.slice(mark);
-  let out = text.slice(0, mark);
+  // The parser drops one byte order mark and counts offsets without it; a second one is text, as the check reads it.
+  const dropped = text.startsWith("\uFEFF") ? 1 : 0;
+  let out = "";
   let cursor = 0;
-  for (const [kind, token] of postprocess(parse({ extensions: [gfm()] }).document().write(preprocess()(body, undefined, true)))) {
+  for (const [kind, token] of postprocess(parse({ extensions: [gfm()] }).document().write(preprocess()(text, undefined, true)))) {
     if (kind !== "enter" || !DESTINATION_STRINGS.has(token.type)) continue;
-    const [start, end] = [token.start.offset, token.end.offset];
-    const next = change(body.slice(start, end));
+    const [start, end] = [token.start.offset + dropped, token.end.offset + dropped];
+    const next = change(text.slice(start, end));
     if (next === undefined) continue;
-    out += body.slice(cursor, start) + next;
+    out += text.slice(cursor, start) + next;
     cursor = end;
   }
-  return out + body.slice(cursor);
+  return out + text.slice(cursor);
 }
 
 /** Blank ONLY fenced code blocks (``` / ~~~) from arbitrary text while preserving line numbers and indented code. */
