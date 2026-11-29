@@ -425,13 +425,16 @@ const CHECKS = [
           groups.set(key, [...(groups.get(key) ?? []), anchor]);
         }
         checked += groups.size;
-        return [...groups.values()].flatMap((declarations) => {
+        // A name is read as written, so one with `&` could stand, as a character reference, for another name.
+        const written = [...groups.values()].flat().filter((one) => !one.heading && one.name.includes("&"))
+          .map((one) => found("anchor-reference", `${file}:${one.line}: anchor "${one.name}" has "&" in its name; write the character itself, without "&"`, file, one.line));
+        return [...written, ...[...groups.values()].flatMap((declarations) => {
           const twice = clash(declarations);
           if (!twice) return [];
           const { first, second } = twice;
           const other = first.heading ? `is also the anchor of the heading on line ${first.line}` : `is declared on line ${first.line} too`;
           return [found("anchor-duplicate", `${file}:${second.line}: anchor "${second.name}" ${other}; a name names one place`, file, second.line)];
-        });
+        })];
       });
       // Documents not read above, such as history: only where a current document leads to an anchor of theirs.
       const current = new Set(p.currentDocs);

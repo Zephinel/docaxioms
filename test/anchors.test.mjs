@@ -139,9 +139,9 @@ test("a value written without quotes declares a name too", async () => {
   assert.deepEqual(await one('<a id=x></a>a\n\n<a id="x"></a>b'), ["anchor-duplicate README.md 5"]);
 });
 
-test("a character reference in a value is read as the character it names", async () => {
-  for (const value of ['"&#120;"', '"&#x78;"', "&#120;"]) assert.equal(passage([`<a id=${value}></a>`, "", "One."]), "One.", value);
-  assert.equal(passage(['<a id="a&amp;b"></a>', "", "One."], "a&b"), "One.");
-  assert.equal(passage(['<a id="a&nothing;b"></a>', "", "One."], "a&nothing;b"), "One.");
-  assert.deepEqual(await one('<a id="&#120;"></a>a\n\n<a id="x"></a>b'), ["anchor-duplicate README.md 5"]);
+test("a name with `&` in it is reported, so that no character reference stands for another name", async () => {
+  for (const value of ['"&#120;"', '"&#120"', '"&#x80;"', '"a&amp;b"', "&#120;", '"Q&A"']) {
+    assert.deepEqual(await one(`<a id=${value}></a>a`), ["anchor-reference README.md 3"], value);
+  }
+  assert.deepEqual(await one('<a id="q" title="a&amp;b"></a>a'), []);
 });
