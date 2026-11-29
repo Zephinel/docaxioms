@@ -66,7 +66,7 @@ When all it holds has an owner:
 1. Remove it from the list under **Read first** in `AGENTS.md`, and remove its `@` line from `CLAUDE.md`. Remove the whole **Read first** block with the last one. Do not point these at history: every session would load old rules again. (M4)
 2. Move it to `onboarding/` in the history folder, at the path it had: `<history folder>/onboarding/AGENTS.project.md`, or `<history folder>/onboarding/<documents folder>/plan.project.md`. Keep its name. If a file is already there, stop and look. (A5)
 3. Under its title, or at its start if it has none, add a banner with the words of `history.banner`, and say where the present is described. The check reads the first 10 lines. (A3)
-4. Change what led elsewhere from the old place: relative links, and pins that start with `./` or `../`. Relative links between files that move together can stay. A link or pin that starts at the repository root can stay, unless it names a file that moved. (A2)
+4. Change what led elsewhere from the old place: relative links, and pins that start with `./` or `../`. Relative links between the files `init` renamed can stay. A link or pin that starts at the repository root can stay, unless it names a file that moved. (A2)
 
 Do 2 to 4 in one commit: after that, a history file changes only in link targets, or gets a dated erratum, with who made it, at its end. (A5)
 
