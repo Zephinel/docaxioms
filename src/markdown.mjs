@@ -332,7 +332,7 @@ const DESTINATION_STRINGS = new Set(["resourceDestinationString", "definitionDes
 /** `text` with each link, image and definition destination that `change` gives a new one for; nothing else changes. */
 export function rewriteDestinations(text, change) {
   // The parser drops a byte order mark, and counts offsets without it.
-  const mark = text.startsWith("\uFEFF") ? 1 : 0;
+  const mark = /^\uFEFF*/.exec(text)[0].length;
   const body = text.slice(mark);
   let out = text.slice(0, mark);
   let cursor = 0;

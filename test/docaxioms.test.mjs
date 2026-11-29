@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -101,6 +101,8 @@ inProject("init points a renamed file's links to other renamed files at their ne
     ["\t[tabbed](plan.md)", "\t[tabbed](plan.md)"],
     ["> [quoted](plan.md) and [ref][r]", "> [quoted](plan.project.md) and [ref][r]"],
     ["[r]: plan.md#task", "[r]: plan.project.md#task"],
+    // Written with an escape, a character reference or percent signs, a destination still leads to the same file.
+    ["[e](plan\\.md) [c](pl&#97;n&#46;md#task) [p](plan%2Emd) [h](plan.md&#35;task) [s](plan.md\\#task)", "[e](plan.project\\.md) [c](pl&#97;n.project&#46;md#task) [p](plan.project%2Emd) [h](plan.project.md&#35;task) [s](plan.project.md\\#task)"],
     ["`[code](plan.md)` [here](#top) [log](log.md) [web](https://example.com/plan.md) [other](notes/plan.md)", "`[code](plan.md)` [here](#top) [log](log.md) [web](https://example.com/plan.md) [other](notes/plan.md)"],
   ];
   // A byte order mark and CRLF stay as they are.
@@ -112,6 +114,68 @@ inProject("init points a renamed file's links to other renamed files at their ne
   assert.equal(read("docs/README.project.md"), `\uFEFF${lines.map(([, after]) => after).join("\r\n\r\n")}\r\n`);
   assert.equal(statSync(at("docs/README.project.md")).mode & 0o222, 0);
   assert.deepEqual(readFileSync(at("CURRENT.project.md")), latin1);
+});
+
+inProject("init rewrites a renamed file with two byte order marks, or a link in another case, at the right place", async ({ root, at, read }) => {
+  mkdirSync(at("docs"));
+  writeFileSync(at("docs/plan.md"), "# Plan\n");
+  const insensitive = existsSync(at("docs/PLAN.MD"));
+  writeFileSync(at("AGENTS.md"), "\uFEFF\uFEFF[a](docs/plan.md) [b](docs/PLAN.MD)\n");
+  init(root, "c1");
+  // Where case is not told apart, the other spelling led to the file too; elsewhere it led nowhere and stays.
+  assert.equal(read("AGENTS.project.md"), `\uFEFF\uFEFF[a](docs/plan.project.md) [b](${insensitive ? "docs/PLAN.project.MD" : "docs/PLAN.MD"})\n`);
+});
+
+inProject("init writes into no file that is also known by another name", async ({ root, at, read }) => {
+  const outside = mkdtempSync(join(tmpdir(), "docaxioms-outside-"));
+  try {
+    writeFileSync(join(outside, "shared.md"), "[plan](docs/plan.md)\n");
+    mkdirSync(at("docs"));
+    writeFileSync(at("docs/plan.md"), "# Plan\n");
+    linkSync(join(outside, "shared.md"), at("CURRENT.md"));
+    init(root, "c1");
+    assert.equal(readFileSync(join(outside, "shared.md"), "utf8"), "[plan](docs/plan.md)\n");
+    assert.equal(read("CURRENT.project.md"), "[plan](docs/plan.project.md)\n");
+  } finally { rmSync(outside, { recursive: true, force: true }); }
+});
+
+inProject("an init that cannot finish leaves the project as it was", async ({ root, at }) => {
+  if (process.platform === "win32" || process.getuid?.() === 0) return; // a read-only folder must stop the writing
+  // One folder stops the copying aside of a renamed file, the other the writing of a template after the renames.
+  for (const locked of ["docs", "docs/history"]) {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(at("docs/history"), { recursive: true });
+    writeFileSync(at("AGENTS.md"), "[plan](docs/plan.md)\n", { mode: 0o444 });
+    writeFileSync(at("docs/plan.md"), "# Plan\n");
+    const before = files(root);
+    chmodSync(at(locked), 0o555);
+    try {
+      assert.throws(() => init(root, "c1", { core: "spec/core" }), /EACCES|permission/, locked);
+      assert.deepEqual(files(root), before, locked);
+      assert.deepEqual(readdirSync(root).sort(), ["AGENTS.md", "docs"], locked);
+      assert.equal(statSync(at("AGENTS.md")).mode & 0o777, 0o444, locked);
+    } finally { chmodSync(at(locked), 0o755); }
+    init(root, "c1", { core: "spec/core" });
+  }
+});
+
+inProject("init does not open what is not a file, and refuses folders that differ only in case", async ({ root, at }) => {
+  if (process.platform !== "win32") {
+    execFileSync("mkfifo", [at("CLAUDE.md")]);
+    // In its own process: reading a pipe nobody writes to would never return.
+    const run = `import { init } from ${JSON.stringify(new URL("../src/manage.mjs", import.meta.url).href)}; init(${JSON.stringify(root)}, "c1");`;
+    assert.throws(() => execFileSync(process.execPath, ["--input-type=module", "-e", run], { timeout: 10000, stdio: "pipe" }), /CLAUDE\.md is not a file/);
+    rmSync(at("CLAUDE.md"));
+  }
+  assert.throws(() => init(root, "c1", { core: "Spec/core", docs: "spec/docs" }), /differ only in case/);
+  assert.deepEqual(readdirSync(root), []);
+});
+
+inProject("the profile's record of init is checked like any key", async ({ root, profile }) => {
+  init(root, "c1");
+  for (const bad of [{ docs: "../x" }, { replaced: { "AGENTS.md": "/x" } }, { replaced: ["AGENTS.md"] }, { other: 1 }]) {
+    assert.deepEqual(await failing(root, { ...profile(), init: bad }), ["the profile has only known keys and valid values"], JSON.stringify(bad));
+  }
 });
 
 inProject("a CLAUDE.md that only imports AGENTS.md stays", async ({ root, at, read, profile }) => {
