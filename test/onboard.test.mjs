@@ -7,6 +7,7 @@ import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { init, templateProfile } from "../src/manage.mjs";
+import { importSites } from "../src/imports.mjs";
 import { onboard } from "../src/onboard.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/docaxioms.mjs", import.meta.url));
@@ -700,4 +701,39 @@ inProject("the imports of a CLAUDE.md in other letters are read at once", async 
   init(root, null);
   write("sub/CLAUDE.MD", "@missing.md\n");
   assert.deepEqual(codes(await run()), ["agent-file-unbudgeted sub/CLAUDE.MD", "import-missing sub/CLAUDE.MD"]);
+});
+
+inProject("a record row is passed over by the lines its imports are on, the text read as it is", async ({ root, write, read, run }) => {
+  init(root, null);
+  write("docs/history/onboarding/old.md", "# Old\n\nOut of date.\n");
+  write("docs/decisions.md", `${read("docs/decisions.md").trimEnd()}
+| D-1 | A | <x@ foo=" | withdrawn (later) | - |
+| D-2 | B | @history/onboarding/old.md "> | active | - |
+`);
+  assert.deepEqual(codes(await run()).filter((one) => one.startsWith("archive")), ["archive-linked docs/decisions.md"]);
+});
+
+posix("the files the profile names are written as the disk has them, entries too", async ({ root, at, run, set }) => {
+  init(root, null);
+  alias(at, "seen", "docs");
+  set((p) => { p.entries = ["AGENTS.md", "seen/README.md"]; });
+  assert.ok((await run()).failing.some((one) => one.code === "profile-path" && one.message.includes("seen/README.md as entries")));
+});
+
+inProject("a root CLAUDE.md in any letters must import the entry, and an agent file in other letters is to be renamed", async ({ root, at, write, run }) => {
+  init(root, null);
+  rmSync(at("CLAUDE.md"));
+  write("claude.md", "Use tabs.\n");
+  write("sub/agents.md", "# Sub\n");
+  const out = await run();
+  assert.deepEqual(codes(out), ["agent-file-unbudgeted claude.md", "agent-file-unbudgeted sub/agents.md", "bridge-import claude.md"]);
+  assert.match(out.failing.find((one) => one.file === "sub/agents.md").message, /rename it to AGENTS\.md/);
+});
+
+test("each import is given the line it is written on", () => {
+  const text = "---\ntitle: x\n---\n# T\n\nSee @a.md and\nthen @b.md.\n\n- @c.md\n- `@no.md` @d.md\n\n> quoted\n> @e.md\n\n| x | @f.md |\n";
+  assert.deepEqual(importSites(text), [
+    { path: "a.md", line: 6 }, { path: "b.md.", line: 7 }, { path: "c.md", line: 9 },
+    { path: "d.md", line: 10 }, { path: "e.md", line: 13 }, { path: "f.md", line: 15 },
+  ]);
 });
