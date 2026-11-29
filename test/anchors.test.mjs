@@ -168,3 +168,25 @@ test("what HTML reads as text or as a comment declares no anchor", () => {
 test("a tag written over several lines, after CRLF lines, is reported on the line it starts", async () => {
   assert.deepEqual(await anchorFindings({ "README.md": '# p\r\n\r\n<div>\r\n<a id="d"></a>\r\n<a\r\n  id="d"></a>\r\n</div>\r\n' }), ["anchor-duplicate README.md 5"]);
 });
+
+test("an anchor is one only where HTML puts an element: not in a template, in CDATA, or in text inside SVG and MathML", () => {
+  const anchor = '<a id="x"></a>';
+  for (const html of [
+    `<div><svg><foreignObject><style>${anchor}</style></foreignObject></svg></div>`,
+    `<div><svg><desc><script>"${anchor}"</script></desc></svg></div>`,
+    `<div><math><mtext><textarea>${anchor}</textarea></mtext></math></div>`,
+    `<div><svg><![CDATA[ 1 > 0 ${anchor} ]]></svg></div>`,
+    `<div><template>${anchor}</template></div>`,
+    '<div><svg><a name="x"></a></svg></div>',
+  ]) assert.equal(passage([html]), undefined, html);
+  assert.notEqual(passage(['<div><svg><a id="x"></a></svg></div>']), undefined);
+});
+
+test("an anchor HTML rebuilds in the next paragraph is still declared once", async () => {
+  assert.deepEqual(await one('<div><p><a id="x">One</p><p>Two</p></div>'), []);
+});
+
+test("a link fragment is matched as written first, then percent-decoded", () => {
+  assert.equal(passage(['<a id="%78"></a>', "", "One.", "", '<a id="x"></a>', "", "Two."], "%78"), "One.");
+  assert.equal(passage(['<a id="x"></a>', "", "Two."], "%78"), "Two.");
+});
