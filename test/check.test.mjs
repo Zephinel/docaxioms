@@ -239,6 +239,10 @@ for (const value of ["<script>", "<!--"]) FAULTS.push(["code pins", ({ add }) =>
 for (const [open, next, eol] of [[">\t", ">\t", "\n"], ["> ", ">\t", "\r\n"], ["- ", "\t", "\n"]]) {
   FAULTS.push(["code pins", ({ add }) => add("docs/design.md", ["", `${open}<div`, `${next}title="<script>">`, `${next}<!-- pin: weather/cli.py@000000000000 -->`, `${next}</div>`, ""].join(eol))]);
 }
+// A NUL in a quote, which the parser reads as another character, leaves the prefix blanked all the same.
+FAULTS.push(["code pins", ({ add }) => add("docs/design.md", '\n> <div\n> title="<script>\0">\n> <!-- pin: weather/cli.py@000000000000 -->\n> </div>\n')]);
+// A pin written over several lines of a quote is read without the `>` of each.
+FAULTS.push(["code pins", ({ add }) => add("docs/design.md", "\n> <!--\n> pin: weather/cli.py@000000000000\n> -->\n")]);
 // A comment that is never closed is no pin, even when what it says matches.
 FAULTS.push(["code pins", ({ add }) => add("docs/design.md", `\n<!-- pin: weather/cli.py@${hashSourceSlice(CLI_PY).short}\n`)]);
 // A decision withdrawn with no replacement says when and why in its status.
