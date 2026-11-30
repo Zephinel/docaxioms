@@ -834,12 +834,14 @@ inProject("a root CLAUDE.md gets one finding for each thing to fix", async ({ ro
   write("CLAUDE.md", "@AGENTS.md\n@alice\n@gone.md\n");
   const out = await run();
   assert.deepEqual(codes(out), ["bridge-target CLAUDE.md", "import-missing CLAUDE.md"]);
-  assert.match(out.failing.find((one) => one.code === "bridge-target").message, /names no file of the project/);
+  assert.match(out.failing.find((one) => one.code === "bridge-target").message, /imports no file of the project/);
   assert.match(out.failing.find((one) => one.code === "import-missing").message, /remove the line$/);
-  // With the entry gone, the line that imports it is right, and only the entry is missing.
-  write("CLAUDE.md", "@AGENTS.md\n");
+  // With the entry gone, the line that imports it is right, and the others are still read.
+  write("CLAUDE.md", "@AGENTS.md\n@gone.md\n");
   rmSync(at("AGENTS.md"));
-  assert.ok(!codes(await run()).some((one) => one.endsWith(" CLAUDE.md")));
+  assert.deepEqual(codes(await run()).filter((one) => one.endsWith(" CLAUDE.md")), ["import-missing CLAUDE.md"]);
+  write("CLAUDE.md", "@gone.md\n");
+  assert.deepEqual(codes(await run()).filter((one) => one.endsWith(" CLAUDE.md")), ["bridge-import CLAUDE.md"]);
 });
 
 inProject("an address is not a file, a home folder is outside however it is written, and a byte order mark moves nothing", async ({ root, write, read, run }) => {
@@ -848,6 +850,10 @@ inProject("an address is not a file, a home folder is outside however it is writ
   write("docs/README.md", `${read("docs/README.md")}\n[notes](notes.md)\n`);
   write("docs/notes.md", "# Notes\n\nSee @https://example.com/a.md and @//host/b.md.\n");
   assert.deepEqual((await run()).failing, []);
+  // One letter and a colon is a drive, not an address.
+  write("docs/notes.md", "# Notes\n\nSee C:/x.md as @C:/outside/x.md\n");
+  if (process.platform === "win32") assert.deepEqual(codes(await run()), ["import-outside docs/notes.md"]);
+  else assert.deepEqual(codes(await run()), ["import-missing docs/notes.md"]);
   write("docs/notes.md", "# Notes\n\nSee @~alice/notes.md\n");
   assert.deepEqual(codes(await run()), ["import-outside docs/notes.md"]);
   write("docs/notes.md", "﻿# Notes\n\n@history/old.md `note`\n");
