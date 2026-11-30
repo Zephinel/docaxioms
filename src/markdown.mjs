@@ -132,12 +132,15 @@ export function parseMarkdown(text) {
   });
   const withoutCode = blankRanges(codeRanges, " ");
 
-  // Source text with every code block, indented ones too, and all inline code blanked out, preserving lines.
+  // Source text with every code block, indented ones too, and all inline code blanked out, preserving lines. The code is
+  // filled with a letter, not a space, so that what follows it is still not at the start of a word. The parser drops
+  // one byte order mark and counts offsets without it.
+  const dropped = text.startsWith("\uFEFF") ? 1 : 0;
   const allCode = [];
   visit(tree, ["code", "inlineCode"], (node) => {
-    if (node.position) allCode.push([node.position.start.offset, node.position.end.offset]);
+    if (node.position) allCode.push([node.position.start.offset + dropped, node.position.end.offset + dropped]);
   });
-  const withoutAnyCode = blankRanges(allCode, " ");
+  const withoutAnyCode = blankRanges(allCode, "x");
 
   // Prose text nodes (for review aids such as evolutionary phrasing detection).
   const proseSegments = [];
