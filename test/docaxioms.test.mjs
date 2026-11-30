@@ -670,4 +670,30 @@ inProject("a CLAUDE.md that links to AGENTS.md is the entry, measured once under
   symlinkSync("AGENTS.md", at("CLAUDE.md"));
   const budgets = [{ files: "**/AGENTS.md", maxLines: 100 }, { files: "**/CLAUDE.md", maxLines: 2 }];
   assert.deepEqual(await failing(root, { ...profile(), budgets }), []);
+  appendFileSync(at("AGENTS.md"), "A line.\n".repeat(120));
+  const exceeded = async () => (await check(root, { ...profile(), budgets })).find((one) => one.name === "documents with a size budget stay within it").problems;
+  assert.equal((await exceeded()).length, 1);
+  assert.match((await exceeded())[0], /^AGENTS\.md: /);
+  if (process.platform !== "darwin") return;
+  // On a disk that ignores case, a link that spells its target in other letters leads to the same file.
+  rmSync(at("CLAUDE.md"));
+  symlinkSync("agents.md", at("CLAUDE.md"));
+  assert.equal((await exceeded()).length, 1);
+});
+
+inProject("a link to an agent file in history is measured under its own name", async ({ root, at, profile }) => {
+  if (process.platform === "win32") return;
+  init(root, "c1");
+  mkdirSync(at("docs/history"), { recursive: true });
+  writeFileSync(at("docs/history/AGENTS.md"), "Out of date.\n".repeat(120));
+  mkdirSync(at("sub"));
+  symlinkSync("../docs/history/AGENTS.md", at("sub/AGENTS.md"));
+  assert.deepEqual(await failing(root, profile()), ["documents with a size budget stay within it"]);
+});
+
+inProject("a decision row with no header is read on the first line after a byte order mark", async ({ root, at, profile }) => {
+  init(root, "c1");
+  writeFileSync(at("docs/decisions.md"), "﻿| D-1 | Size | Small | active | [here](README.md) |\n");
+  appendFileSync(at("docs/README.md"), "\nSee D-1.\n");
+  assert.deepEqual(await failing(root, profile()), []);
 });
