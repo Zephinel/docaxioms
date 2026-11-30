@@ -182,9 +182,9 @@ function entryFailures(p, replaced) {
   }
   const entry = actual(p, AGENTS);
   const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
-  // A line that leads straight to the root's AGENTS.md; also when it is missing, which entry-missing says.
+  // A line that leads straight to the root's AGENTS.md; also when that is missing or unread, which entry-* says.
   const isEntry = (root, one) => (entry !== undefined && one.path === entry)
-    || (entry === undefined && one.problem === "missing"
+    || (entry === undefined && one.problem !== "other"
       && resolve(p.root, isAbsolute(one.written) ? one.written : join(dirname(root), one.written)) === resolve(p.root, AGENTS));
   for (const root of rootBridges(p)) {
     // A CLAUDE.md that is a link to the entry is the entry.
