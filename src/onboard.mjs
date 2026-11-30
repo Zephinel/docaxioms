@@ -168,7 +168,7 @@ const IMPORT_LINE = /^@[^#\s]\S*$/;
  */
 function entryFailures(p, replaced) {
   const failures = [];
-  const unread = "is not a file the check reads (a link, not a file, ignored by git, or under \"ignore\"), so nothing measures it";
+  const unread = "is not a file the check reads (a link, not a file, ignored by git, or under \"ignore\"), so no check reads it as a document";
   if (!there(p.at(AGENTS))) {
     failures.push(failure("entry-missing", `${AGENTS}: does not exist: write the entry, with links to the specification`, AGENTS));
   } else if (!isRead(p, AGENTS)) {
@@ -292,7 +292,7 @@ function coverageFailures(p, replaced) {
 function budgetFailures(p) {
   const budgets = (p.profile.budgets ?? []).map((rule) => ({ files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) }));
   // Every agent file a tool loads, also one in other letters or a link; the check measures each under the name it stands
-  // for, and a link to another agent file as that file.
+  // for, and a link straight to another of them as that file.
   const measured = new Set(p.measuredAgentFiles);
   return p.agentFiles.flatMap((file) => {
     const name = agentName(file);

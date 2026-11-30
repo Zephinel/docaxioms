@@ -4,7 +4,7 @@
 // Per M2 (A6, A7), every check has a level:
 //   - "gate": predicate is precise; fails exit code 1 on any problem.
 //   - "aid":  review aid; prints findings and counts without failing exit code (unless --strict-aids).
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { toString } from "mdast-util-to-string";
@@ -122,11 +122,11 @@ export function project(root, given) {
   const at = (file) => join(root, file);
   // A path can look inside the repository and still lead out of it through a symbolic link. So take the nearest part
   // of the path that exists and check where it really is, without looking at anything outside the repository.
-  const realRoot = realpathSync(root);
+  const realRoot = realpathSync.native(root);
   const inside = (path) => {
     for (let probe = at(path); ; probe = dirname(probe)) {
       try {
-        const real = realpathSync(probe);
+        const real = realpathSync.native(probe);
         return real === realRoot || real.startsWith(`${realRoot}${sep}`);
       } catch {
         // A broken symbolic link may point anywhere, so it counts as outside.
@@ -192,13 +192,17 @@ export function project(root, given) {
   // An agent file is loaded however its name is written, and through a link that stays in the project.
   const current = (file) => agentName(file) && !inHistory(file) && !inCore(file) && isFile(file);
   const agentFiles = [...all, ...linked].filter(current);
-  // A link to a current agent file is that file, measured once under its own name. The path is the one on disk, in the
-  // letters the disk has.
-  const real = (file) => {
-    try { return realpathSync.native(at(file)); } catch { return undefined; }
+  // A link straight to another of these files is that file, measured once under that file's name; a link to anything
+  // else, history and the core too, is measured under its own. A file is known by what the disk says it is, so a name in
+  // other letters on a disk that ignores case, or through a linked folder, is the same file.
+  const node = (path) => {
+    try { const stat = lstatSync(path); return `${stat.dev}:${stat.ino}`; } catch { return undefined; }
   };
-  const own = new Set(all.filter(current).map(real).filter(Boolean));
-  const measuredAgentFiles = agentFiles.filter((file) => !linked.includes(file) || !own.has(real(file)));
+  const loaded = new Set(agentFiles.map((file) => node(at(file))));
+  const leadsToLoaded = (file) => {
+    try { return loaded.has(node(resolve(dirname(at(file)), readlinkSync(at(file))))); } catch { return false; }
+  };
+  const measuredAgentFiles = agentFiles.filter((file) => !linked.includes(file) || !leadsToLoaded(file));
   const code = all.filter((file) => !inCore(file) && (profile.codeExtensions ?? []).some((extension) => file.endsWith(extension)));
 
   const locate = (fromFile, rawPath) => {
@@ -260,8 +264,7 @@ export function decisionRows(p) {
   const { file, id, landedSection } = p.profile.decisions;
   const md = p.markdown(file);
   const idRegex = new RegExp(`^${escape(id)}(\\d+)$`);
-  // The first line may start with a byte order mark, which the text below keeps so that its offsets hold.
-  const lineIdRegex = new RegExp(`^\uFEFF?\\| ${escape(id)}(\\d+) \\|`);
+  const lineIdRegex = new RegExp(`^\\| ${escape(id)}(\\d+) \\|`);
   const landedAtLine = landedSection
     ? (md.sections.find((sec) => sec.line.startsWith(landedSection))?.start ?? Infinity)
     : -1;
@@ -296,7 +299,8 @@ export function decisionRows(p) {
   }
 
   // Fallback: headerless pipe rows outside fenced code blocks and HTML comments.
-  const lines = md.withoutFencesAndComments.split("\n");
+  // The text keeps a leading byte order mark so that its offsets hold; as lines, the first one is read without it.
+  const lines = md.withoutFencesAndComments.replace(/^\uFEFF/, "").split("\n");
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
     if (rowsByLine.has(lineIndex)) continue;
     const line = lines[lineIndex];
@@ -817,7 +821,7 @@ const CHECKS = [
         const matchers = { files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) };
         const measured = candidates.filter((file) => measures(matchers, file));
         checked += measured.length;
-        if (!measured.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document or agent file that is not exempt, so nothing was measured`);
+        if (!measured.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document or agent file, under the name it is measured by, that is not exempt, so nothing was measured`);
         return measured
           .flatMap((file) => {
             const text = toLf(p.read(file));
