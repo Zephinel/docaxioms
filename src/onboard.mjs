@@ -168,7 +168,7 @@ const IMPORT_LINE = /^@[^#\s]\S*$/;
  */
 function entryFailures(p, replaced) {
   const failures = [];
-  const unread = "is not a file the check reads (a link, not a file, ignored by git, or under \"ignore\"), so no check reads it as a document";
+  const unread = "is not a document the check reads (a link, not a file, ignored by git, or under \"ignore\"), so the document checks do not see it";
   if (!there(p.at(AGENTS))) {
     failures.push(failure("entry-missing", `${AGENTS}: does not exist: write the entry, with links to the specification`, AGENTS));
   } else if (!isRead(p, AGENTS)) {

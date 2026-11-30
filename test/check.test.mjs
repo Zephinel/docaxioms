@@ -815,7 +815,7 @@ test("a configured rule that matches nothing says so in a note (A6)", async () =
     sections: [...PROFILE.sections, { ...PROFILE.sections[0], files: "^nowhere/" }],
     codeToDocs: [...PROFILE.codeToDocs, { code: "nowhere/**", docs: ["docs/design.md"], base: "main" }],
   });
-  assert.deepEqual(notesOf(results, "documents with a size budget"), ['budget files "nowhere/*.md" match no current document or agent file, under the name it is measured by, that is not exempt, so nothing was measured']);
+  assert.deepEqual(notesOf(results, "documents with a size budget"), ['budget files "nowhere/*.md" match no current document or agent file that is not exempt, as measured under the name it stands for, so nothing was measured']);
   assert.deepEqual(notesOf(results, "cited sections"), ['section files "^nowhere/" match no code file, so nothing was searched for citations']);
   assert.deepEqual(notesOf(results, "code changed"), ['codeToDocs code "nowhere/**" matches no file, so no change can be noticed']);
   const plain = await runFixture(() => {});
@@ -899,7 +899,7 @@ test("a note for a rule that matches nothing is not given when a matching file w
   assert.deepEqual(deleted.notes, []);
   assert.equal(deleted.problems.length, 1);
   const exempt = (await runFixture(() => {}, { ...PROFILE, budgets: [{ files: "README.md", exempt: ["README.md"], maxLines: 1 }] })).find((r) => r.name.startsWith("documents with a size budget"));
-  assert.deepEqual(exempt.notes, ['budget files "README.md" match no current document or agent file, under the name it is measured by, that is not exempt, so nothing was measured']);
+  assert.deepEqual(exempt.notes, ['budget files "README.md" match no current document or agent file that is not exempt, as measured under the name it stands for, so nothing was measured']);
 });
 
 test("a check result of null, or with a hole in a list, is an error", async () => {
