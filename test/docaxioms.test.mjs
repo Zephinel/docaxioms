@@ -9,6 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { check } from "../src/check.mjs";
 import { checkCommand, init, packageVersion, source, update } from "../src/manage.mjs";
+import { parseMarkdown } from "../src/markdown.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/docaxioms.mjs", import.meta.url));
 
@@ -609,4 +610,14 @@ inProject("a new project's profile reaches the documents and agent files of its 
     assert.deepEqual(await named("every current document is reachable"), [...orphans].sort(), docs);
     assert.deepEqual(await named("documents with a size budget"), agentFiles, docs);
   }
+});
+
+// The entry asks for the axioms and the stage card up front, and for each part of the guide only when a task reaches it.
+test("the template entry leads to each part of the guide, not to the whole of it in order", () => {
+  const entry = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../templates/AGENTS.md"), "utf8");
+  const guide = parseMarkdown(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../core/GUIDE.md"), "utf8"));
+  const parts = guide.anchors.filter((one) => one.heading && one.line > 1).map((one) => one.name);
+  const linked = new Set(parseMarkdown(entry).links().filter((url) => url.startsWith("docaxioms/GUIDE.md#")).map((url) => url.split("#")[1]));
+  assert.deepEqual(parts.filter((name) => !linked.has(name)), []);
+  assert.doesNotMatch(entry, /in this order/i);
 });
