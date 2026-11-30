@@ -619,6 +619,8 @@ inProject("a decision number inside a longer name cites nothing, and a landing m
   appendFileSync(at("docs/decisions.md"), "| D-1 | Size | Small | active | [here](README.md) |\n");
   appendFileSync(at("docs/README.md"), "\nSee foo-D-1.\n");
   assert.deepEqual(await failing(root, profile()), ["a decision links to where it landed, and that passage mentions it"]);
+  appendFileSync(at("docs/README.md"), "\nSee D-1-beta.\n");
+  assert.deepEqual(await failing(root, profile()), ["a decision links to where it landed, and that passage mentions it"]);
 });
 
 inProject("an agent file in other letters, or one that is a link, is measured by the budget for its name", async ({ root, at, profile }) => {
@@ -636,8 +638,36 @@ inProject("an agent file in other letters, or one that is a link, is measured by
   assert.deepEqual(await failing(root, profile()), ["documents with a size budget stay within it"]);
 });
 
-inProject("a link to a drive is a path, not an address", async ({ root, at, profile }) => {
+inProject("a link to a drive is a path, not an address, and it leads outside", async ({ root, at, profile }) => {
   init(root, "c1");
-  appendFileSync(at("docs/README.md"), "\n[old](C:/repo/old.md)\n");
-  assert.deepEqual(await failing(root, profile()), ["links and anchors resolve"]);
+  for (const target of ["C:/repo/old.md", "<\\\\\\\\server\\\\share\\\\old.md>"]) {
+    writeFileSync(at("docs/drive.md"), `# Drive\n\n[old](${target})\n`);
+    appendFileSync(at("docs/README.md"), "\n[drive](drive.md)\n");
+    const result = (await check(root, profile())).find((one) => one.name === "links and anchors resolve");
+    assert.deepEqual(result.problems.map((one) => / leads outside the repository$/.test(one)), [true], target);
+  }
+});
+
+test("a decision number is bounded by a dash on its own", async () => {
+  const { citing } = await import("../src/check.mjs");
+  const cites = (text) => [...text.matchAll(new RegExp(citing("D-(\\d{1,4})"), "g"))].map((one) => one[1]);
+  assert.deepEqual(cites("See D-1--D-3, D-4. Not foo-D-5, D-6-beta or D-7x."), ["1", "3", "4"]);
+});
+
+inProject("a budget rule holds for the name an agent file has as for the one it stands for", async ({ root, at, profile }) => {
+  init(root, "c1");
+  mkdirSync(at("sub"));
+  writeFileSync(at("sub/agents.md"), "A line.\n".repeat(120));
+  const set = (budgets) => ({ ...profile(), budgets });
+  assert.deepEqual(await failing(root, set([{ files: "**/AGENTS.md", maxLines: 100, exempt: "sub/agents.md" }])), []);
+  assert.deepEqual(await failing(root, set([{ files: "sub/agents.md", maxLines: 100 }])), ["documents with a size budget stay within it"]);
+});
+
+inProject("a CLAUDE.md that links to AGENTS.md is the entry, measured once under its name", async ({ root, at, profile }) => {
+  if (process.platform === "win32") return;
+  init(root, "c1");
+  rmSync(at("CLAUDE.md"), { force: true });
+  symlinkSync("AGENTS.md", at("CLAUDE.md"));
+  const budgets = [{ files: "**/AGENTS.md", maxLines: 100 }, { files: "**/CLAUDE.md", maxLines: 2 }];
+  assert.deepEqual(await failing(root, { ...profile(), budgets }), []);
 });

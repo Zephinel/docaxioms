@@ -2,7 +2,7 @@
 // state: everything is read from the repository each time.
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { check, decisionRows, logFiles, makeMatcher, project, reachableFrom } from "./check.mjs";
+import { agentName, check, decisionRows, logFiles, makeMatcher, measures, project, reachableFrom } from "./check.mjs";
 import { coreFiles } from "./manage.mjs";
 import { isAddress } from "./markdown.mjs";
 import { relaxations } from "./relaxations.mjs";
@@ -12,9 +12,7 @@ const BRIDGE = "CLAUDE.md";
 const SPECIFICATION = ["AXIOMS.lock.md", "GUIDE.md"];
 // The files a tool loads on its own, in any case of letters: a file system that ignores case gives either.
 const named = (file, name) => basename(file).toLowerCase() === name.toLowerCase();
-// The name, as written here, of the agent file `file` is in any letters, or undefined.
-const isAgent = (file) => [AGENTS, BRIDGE].find((name) => named(file, name));
-const isAgentFile = (file) => Boolean(isAgent(file));
+const isAgentFile = (file) => Boolean(agentName(file));
 
 const failure = (code, message, file) => ({ code, message, ...(file !== undefined && { file }) });
 
@@ -293,13 +291,12 @@ function coverageFailures(p, replaced) {
 
 function budgetFailures(p) {
   const budgets = (p.profile.budgets ?? []).map((rule) => ({ files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) }));
-  // Every file of these names: the check measures one in other letters under the name it stands for.
-  return p.all.filter((file) => isAgentFile(file) && !p.inHistory(file) && !p.inCore(file)).flatMap((file) => {
-    const name = isAgent(file);
-    const asNamed = `${file.slice(0, file.lastIndexOf("/") + 1)}${name}`;
+  // The agent files the check measures, each under the name it stands for, also one in other letters or a link.
+  return p.agentFiles.flatMap((file) => {
+    const name = agentName(file);
     return [
       ...(basename(file) === name ? [] : [failure("agent-file-name", `${file}: a tool may look only for ${name}; rename it to ${name}`, file)]),
-      ...(budgets.some((one) => one.files(asNamed) && !one.exempt(asNamed)) ? []
+      ...(budgets.some((one) => measures(one, file)) ? []
         : [failure("agent-file-unbudgeted", `${file}: is loaded into every session there, but no budget measures it; add it to "budgets" in docaxioms.json`, file)]),
     ];
   });

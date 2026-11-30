@@ -885,3 +885,18 @@ inProject("a file with a colon in its name is a file before it is an address", a
   write("AGENTS.md", `${read("AGENTS.md")}\n@notes:draft.md\n`);
   assert.ok(codes(await run()).includes("entry-import AGENTS.md"));
 });
+
+// Defect 28, onboard's side: an agent file that is a link is loaded as one, so it must be under a budget too.
+inProject("an agent file that is a link is under a budget, by its own name", async ({ root, at, write, run, set }) => {
+  if (process.platform === "win32") return;
+  init(root, null);
+  set((p) => { p.budgets = [{ files: ["**/AGENTS.md", "CLAUDE.md"], maxLines: 100 }]; });
+  write("notes/rules.md", "# Rules\n");
+  mkdirSync(at("sub"));
+  symlinkSync("../notes/rules.md", at("sub/CLAUDE.md"));
+  const budgetCodes = async () => codes(await run()).filter((one) => one.startsWith("agent-file"));
+  assert.deepEqual(await budgetCodes(), ["agent-file-unbudgeted sub/CLAUDE.md"]);
+  rmSync(at("sub/CLAUDE.md"));
+  symlinkSync("../notes/rules.md", at("sub/agents.md"));
+  assert.deepEqual(await budgetCodes(), ["agent-file-name sub/agents.md"]);
+});
