@@ -12,13 +12,21 @@ import { visit } from "unist-util-visit";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
+/**
+ * Whether a link or import target is an address of another site rather than a path: a scheme of two letters or more,
+ * or `//`. One letter and a colon is a drive.
+ */
+export const isAddress = (target) => /^(?:[a-z][a-z0-9+.-]+:|\/\/)/i.test(target);
+
 const safeDecode = (text) => {
   try { return decodeURIComponent(text); } catch { return text; }
 };
 
 /** Parse a Markdown document once and expose AST-derived queries. */
 export function parseMarkdown(text) {
-  const tree = parser.parse(text);
+  // The parser drops a leading byte order mark and counts offsets without it. Read as a space it keeps every offset on
+  // the text as written, and changes nothing the Markdown means.
+  const tree = parser.parse(text.startsWith("\uFEFF") ? ` ${text.slice(1)}` : text);
   const lines = text.split("\n");
 
   const definitions = new Map();
@@ -133,12 +141,10 @@ export function parseMarkdown(text) {
   const withoutCode = blankRanges(codeRanges, " ");
 
   // Source text with every code block, indented ones too, and all inline code blanked out, preserving lines. The code is
-  // filled with a letter, not a space, so that what follows it is still not at the start of a word. The parser drops
-  // one byte order mark and counts offsets without it.
-  const dropped = text.startsWith("\uFEFF") ? 1 : 0;
+  // filled with a letter, not a space, so that what follows it is still not at the start of a word.
   const allCode = [];
   visit(tree, ["code", "inlineCode"], (node) => {
-    if (node.position) allCode.push([node.position.start.offset + dropped, node.position.end.offset + dropped]);
+    if (node.position) allCode.push([node.position.start.offset, node.position.end.offset]);
   });
   const withoutAnyCode = blankRanges(allCode, "x");
 

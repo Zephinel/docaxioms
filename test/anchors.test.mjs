@@ -190,3 +190,10 @@ test("a link fragment is matched as written first, then percent-decoded", () => 
   assert.equal(passage(['<a id="%78"></a>', "", "One.", "", '<a id="x"></a>', "", "Two."], "%78"), "One.");
   assert.equal(passage(['<a id="x"></a>', "", "Two."], "%78"), "Two.");
 });
+
+// Defect 33: the parser drops a leading byte order mark from its offsets; what is cut from the text must not shift.
+test("a byte order mark shifts no comment and no code", () => {
+  const parsed = parseMarkdown("\uFEFF<!-- x -->\n\nsee `x` end\n");
+  assert.deepEqual(parsed.htmlComments.map(({ raw, open }) => ({ raw, open })), [{ raw: "<!-- x -->", open: false }]);
+  assert.equal(parsed.withoutCode.split("\n")[2], "see     end");
+});

@@ -4,6 +4,7 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "no
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { check, decisionRows, logFiles, makeMatcher, project, reachableFrom } from "./check.mjs";
 import { coreFiles } from "./manage.mjs";
+import { isAddress } from "./markdown.mjs";
 import { relaxations } from "./relaxations.mjs";
 
 const AGENTS = "AGENTS.md";
@@ -56,12 +57,12 @@ function fileAt(p, path) {
  */
 function resolveImport(p, from, written) {
   const markdown = /\.md$/i.test(written);
-  // A scheme has two letters or more; one letter and a colon is a drive.
-  if (/^[a-z][a-z0-9+.-]+:|^\/\//i.test(written)) return undefined;
   if (/^~(?:$|[^/\\\s]*[/\\])/.test(written)) return { written, problem: "outside" };
   const target = isAbsolute(written) ? written : join(dirname(from), written);
   const file = fileAt(p, target);
   if (file !== undefined) return { written, path: file };
+  // A file is a file first; then a scheme makes it an address (a drive is a path).
+  if (isAddress(written)) return undefined;
   if (!markdown) return undefined;
   // Where the nearest part of it that is there really is: in the project, the file is missing; else it leads out.
   let probe = resolve(p.root, target);
@@ -292,14 +293,15 @@ function coverageFailures(p, replaced) {
 
 function budgetFailures(p) {
   const budgets = (p.profile.budgets ?? []).map((rule) => ({ files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) }));
-  const measured = new Set(p.currentDocs);
-  // Every file of these names, also one whose name the check does not take for Markdown.
+  // Every file of these names: the check measures one in other letters under the name it stands for.
   return p.all.filter((file) => isAgentFile(file) && !p.inHistory(file) && !p.inCore(file)).flatMap((file) => {
-    const said = (why) => [failure("agent-file-unbudgeted", `${file}: is loaded into every session there, but ${why}`, file)];
     const name = isAgent(file);
-    const rename = basename(file) === name ? "" : `rename it to ${name}, or `;
-    if (!measured.has(file)) return said(`the check reads only names that end in .md, so nothing measures it: rename it to ${name}`);
-    return budgets.some((one) => one.files(file) && !one.exempt(file)) ? [] : said(`no budget measures it: ${rename}add it to "budgets" in docaxioms.json`);
+    const asNamed = `${file.slice(0, file.lastIndexOf("/") + 1)}${name}`;
+    return [
+      ...(basename(file) === name ? [] : [failure("agent-file-name", `${file}: a tool may look only for ${name}; rename it to ${name}`, file)]),
+      ...(budgets.some((one) => one.files(asNamed) && !one.exempt(asNamed)) ? []
+        : [failure("agent-file-unbudgeted", `${file}: is loaded into every session there, but no budget measures it; add it to "budgets" in docaxioms.json`, file)]),
+    ];
   });
 }
 
