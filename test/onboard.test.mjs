@@ -908,4 +908,7 @@ inProject("an agent file that links to another is named as a tool looks for it, 
   write("sub/AGENTS.md", "# Sub\n");
   symlinkSync("AGENTS.md", at("sub/claude.md"));
   assert.deepEqual(codes(await run()).filter((one) => one.startsWith("agent-file")), ["agent-file-name sub/claude.md"]);
+  // It is measured as the file it leads to, so no rule for its own name is needed.
+  set((p) => { p.budgets = [{ files: "**/AGENTS.md", maxLines: 100 }]; });
+  assert.deepEqual(codes(await run()).filter((one) => one.startsWith("agent-file")), ["agent-file-name sub/claude.md", "agent-file-unbudgeted CLAUDE.md"]);
 });

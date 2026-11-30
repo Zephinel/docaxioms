@@ -674,8 +674,8 @@ inProject("a CLAUDE.md that links to AGENTS.md is the entry, measured once under
   const exceeded = async () => (await check(root, { ...profile(), budgets })).find((one) => one.name === "documents with a size budget stay within it").problems;
   assert.equal((await exceeded()).length, 1);
   assert.match((await exceeded())[0], /^AGENTS\.md: /);
-  if (process.platform !== "darwin") return;
   // On a disk that ignores case, a link that spells its target in other letters leads to the same file.
+  if (!existsSync(at("agents.md"))) return;
   rmSync(at("CLAUDE.md"));
   symlinkSync("agents.md", at("CLAUDE.md"));
   assert.equal((await exceeded()).length, 1);
@@ -689,11 +689,29 @@ inProject("a link to an agent file in history is measured under its own name", a
   mkdirSync(at("sub"));
   symlinkSync("../docs/history/AGENTS.md", at("sub/AGENTS.md"));
   assert.deepEqual(await failing(root, profile()), ["documents with a size budget stay within it"]);
+  const budget = (await check(root, profile())).find((one) => one.name === "documents with a size budget stay within it");
+  assert.deepEqual(budget.problems.map((one) => one.split(":")[0]), ["sub/AGENTS.md"]);
+});
+
+inProject("a link to a link to an agent file is that agent file", async ({ root, at, profile }) => {
+  if (process.platform === "win32") return;
+  init(root, "c1");
+  mkdirSync(at("notes"));
+  writeFileSync(at("notes/rules.md"), "A line.\n".repeat(60));
+  mkdirSync(at("sub"));
+  symlinkSync("../notes/rules.md", at("sub/AGENTS.md"));
+  symlinkSync("AGENTS.md", at("sub/CLAUDE.md"));
+  const budgets = [{ files: "**/AGENTS.md", maxLines: 100 }, { files: "**/CLAUDE.md", maxLines: 2 }];
+  assert.deepEqual(await failing(root, { ...profile(), budgets }), []);
 });
 
 inProject("a decision row with no header is read on the first line after a byte order mark", async ({ root, at, profile }) => {
   init(root, "c1");
-  writeFileSync(at("docs/decisions.md"), "﻿| D-1 | Size | Small | active | [here](README.md) |\n");
+  writeFileSync(at("docs/decisions.md"), "\uFEFF| D-1 | Size | Small | active | [here](README.md) |\n");
   appendFileSync(at("docs/README.md"), "\nSee D-1.\n");
   assert.deepEqual(await failing(root, profile()), []);
+  assert.deepEqual((await check(root, profile())).flatMap((one) => one.errors ?? []), []);
+  // Only the mark at the start of the file is one; further down it is text, and the line is not a row.
+  writeFileSync(at("docs/decisions.md"), "# Decisions\n\n\uFEFF| D-1 | Size | Small | active | [here](README.md) |\n");
+  assert.notDeepEqual(await failing(root, profile()), []);
 });
