@@ -132,6 +132,13 @@ export function parseMarkdown(text) {
   });
   const withoutCode = blankRanges(codeRanges, " ");
 
+  // Source text with every code block, indented ones too, and all inline code blanked out, preserving lines.
+  const allCode = [];
+  visit(tree, ["code", "inlineCode"], (node) => {
+    if (node.position) allCode.push([node.position.start.offset, node.position.end.offset]);
+  });
+  const withoutAnyCode = blankRanges(allCode, " ");
+
   // Prose text nodes (for review aids such as evolutionary phrasing detection).
   const proseSegments = [];
   visit(tree, "text", (node) => {
@@ -195,6 +202,7 @@ export function parseMarkdown(text) {
     withoutFences: withoutFencesText,
     withoutFencesAndComments,
     withoutCode,
+    withoutAnyCode,
     proseSegments,
   };
 }
