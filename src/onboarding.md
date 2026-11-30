@@ -75,8 +75,9 @@ Then no current document may link to or import what you retired. Two records may
 ## 5. Agent files
 
 - `AGENTS.md` at the root links to the axioms and `GUIDE.md`.
-- `CLAUDE.md` imports it with a line that is only `@AGENTS.md`. If nothing reads `CLAUDE.md`, delete it.
-- Every `@` import under a `CLAUDE.md` leads to a file in the project, and not to history or to a file still to be retired.
+- `CLAUDE.md` at the root holds only import lines: one that is `@AGENTS.md`, and one for each renamed file until it is retired. Move anything else into `AGENTS.md`. If nothing reads `CLAUDE.md`, delete it.
+- An `AGENTS.md` imports nothing: an import is loaded into every session, so link the document, to be read when needed. A `CLAUDE.md` in a subfolder imports only an `AGENTS.md`. (A3, M4)
+- `onboard` reads each current document for imports as written: `@` and a path, at the start of a line or after a space, outside code. None may lead to a missing file, out of the project, into history, or to a file still to be retired. The log, and the rows of decisions that no longer hold, are records and are not read. A tool that reads imports another way may load files this does not name. (A5, A6)
 - A budget measures every `AGENTS.md` and `CLAUDE.md`, also in subfolders. For one that is too long, move detail into a document and link to it. Rename one written in other letters, such as `agents.md`.
 
 ## 6. Documents nothing reaches
