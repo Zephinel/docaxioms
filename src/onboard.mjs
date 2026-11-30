@@ -56,7 +56,8 @@ function fileAt(p, path) {
  */
 function resolveImport(p, from, written) {
   const markdown = /\.md$/i.test(written);
-  if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(written)) return undefined;
+  // A scheme has two letters or more; one letter and a colon is a drive.
+  if (/^[a-z][a-z0-9+.-]+:|^\/\//i.test(written)) return undefined;
   if (/^~(?:$|[^/\\\s]*[/\\])/.test(written)) return { written, problem: "outside" };
   const target = isAbsolute(written) ? written : join(dirname(from), written);
   const file = fileAt(p, target);
@@ -182,8 +183,9 @@ function entryFailures(p, replaced) {
   const entry = actual(p, AGENTS);
   const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
   // A line that leads straight to the root's AGENTS.md; also when it is missing, which entry-missing says.
-  const isEntry = (root, one) => one.path === entry
-    || (entry === undefined && one.problem === "missing" && resolve(p.root, join(dirname(root), one.written)) === resolve(p.root, AGENTS));
+  const isEntry = (root, one) => (entry !== undefined && one.path === entry)
+    || (entry === undefined && one.problem === "missing"
+      && resolve(p.root, isAbsolute(one.written) ? one.written : join(dirname(root), one.written)) === resolve(p.root, AGENTS));
   for (const root of rootBridges(p)) {
     // A CLAUDE.md that is a link to the entry is the entry.
     if (entry !== undefined && actual(p, root) === entry) continue;
@@ -201,7 +203,7 @@ function entryFailures(p, replaced) {
     }
     for (const one of targets) {
       if (isEntry(root, one) || moving.has(one.path)) continue;
-      if (one.problem === "other") failures.push(failure("bridge-target", `${root}: the line @${one.written} names no file of the project; remove it`, root));
+      if (one.problem === "other") failures.push(failure("bridge-target", `${root}: the line @${one.written} imports no file of the project; remove it`, root));
       else failures.push(importFailure(p, root, one, "remove the line") ?? bridgeTarget(root, one.written));
     }
   }
