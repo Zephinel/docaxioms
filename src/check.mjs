@@ -5,7 +5,7 @@
 //   - "gate": predicate is precise; fails exit code 1 on any problem.
 //   - "aid":  review aid; prints findings and counts without failing exit code (unless --strict-aids).
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { toString } from "mdast-util-to-string";
 import picomatch from "picomatch";
@@ -189,11 +189,16 @@ export function project(root, given) {
   // The core's content is its own repository's to check; here it only has to be the pinned version.
   const inCore = (file) => Boolean(profile.core?.dir) && file.startsWith(`${profile.core.dir}/`);
   const currentDocs = all.filter((file) => file.endsWith(".md") && !inHistory(file) && !inCore(file));
-  // An agent file is loaded however its name is written, and through a link that stays in the project. A link to another
-  // agent file is that file, measured under its own name.
-  const leadsTo = (file) => relative(realRoot, realpathSync(at(file))).split(sep).join("/");
-  const loaded = linked.filter((file) => isFile(file) && !(agentName(leadsTo(file)) && all.includes(leadsTo(file))));
-  const agentFiles = [...all, ...loaded].filter((file) => agentName(file) && !inHistory(file) && !inCore(file) && isFile(file));
+  // An agent file is loaded however its name is written, and through a link that stays in the project.
+  const current = (file) => agentName(file) && !inHistory(file) && !inCore(file) && isFile(file);
+  const agentFiles = [...all, ...linked].filter(current);
+  // A link to a current agent file is that file, measured once under its own name. The path is the one on disk, in the
+  // letters the disk has.
+  const real = (file) => {
+    try { return realpathSync.native(at(file)); } catch { return undefined; }
+  };
+  const own = new Set(all.filter(current).map(real).filter(Boolean));
+  const measuredAgentFiles = agentFiles.filter((file) => !linked.includes(file) || !own.has(real(file)));
   const code = all.filter((file) => !inCore(file) && (profile.codeExtensions ?? []).some((extension) => file.endsWith(extension)));
 
   const locate = (fromFile, rawPath) => {
@@ -233,6 +238,7 @@ export function project(root, given) {
     inCore,
     currentDocs,
     agentFiles,
+    measuredAgentFiles,
     code,
     markdown,
     sections,
@@ -254,7 +260,8 @@ export function decisionRows(p) {
   const { file, id, landedSection } = p.profile.decisions;
   const md = p.markdown(file);
   const idRegex = new RegExp(`^${escape(id)}(\\d+)$`);
-  const lineIdRegex = new RegExp(`^\\| ${escape(id)}(\\d+) \\|`);
+  // The first line may start with a byte order mark, which the text below keeps so that its offsets hold.
+  const lineIdRegex = new RegExp(`^\uFEFF?\\| ${escape(id)}(\\d+) \\|`);
   const landedAtLine = landedSection
     ? (md.sections.find((sec) => sec.line.startsWith(landedSection))?.start ?? Infinity)
     : -1;
@@ -705,7 +712,7 @@ const CHECKS = [
         // Only the folder's own index needs no status.
         for (const file of p.currentDocs.filter((name) => name.startsWith(`${research.dir}/`) && name !== `${research.dir}/README.md`)) {
           checked += 1;
-          if (!/^\uFEFF?Status: open \(.+\)$/m.test(toLf(p.read(file)).split("\n").slice(0, 12).join("\n"))) {
+          if (!/^Status: open \(.+\)$/m.test(toLf(p.read(file)).replace(/^\uFEFF/, "").split("\n").slice(0, 12).join("\n"))) {
             findings.push(found("research-status", `${file}: open research must have \`Status: open (<item>)\` in its first lines; move done or dropped research to history`, file));
           } else if (!linked.has(file)) {
             findings.push(found("research-unlinked", `${file}: no open item in ${research.items} links to this research`, file));
@@ -805,7 +812,7 @@ const CHECKS = [
       const notes = [];
       let checked = 0;
       // An agent file is measured under the name it stands for.
-      const candidates = [...new Set([...p.currentDocs, ...p.agentFiles])];
+      const candidates = [...new Set([...p.currentDocs, ...p.measuredAgentFiles])];
       const findings = (p.profile.budgets ?? []).flatMap((rule) => {
         const matchers = { files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) };
         const measured = candidates.filter((file) => measures(matchers, file));

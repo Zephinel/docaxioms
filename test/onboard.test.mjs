@@ -900,3 +900,12 @@ inProject("an agent file that is a link is under a budget, by its own name", asy
   symlinkSync("../notes/rules.md", at("sub/agents.md"));
   assert.deepEqual(await budgetCodes(), ["agent-file-name sub/agents.md"]);
 });
+
+inProject("an agent file that links to another is named as a tool looks for it, and measured once", async ({ root, at, write, run, set }) => {
+  if (process.platform === "win32") return;
+  init(root, null);
+  set((p) => { p.budgets = [{ files: "**/AGENTS.md", maxLines: 100 }, { files: "**/CLAUDE.md", maxLines: 100 }]; });
+  write("sub/AGENTS.md", "# Sub\n");
+  symlinkSync("AGENTS.md", at("sub/claude.md"));
+  assert.deepEqual(codes(await run()).filter((one) => one.startsWith("agent-file")), ["agent-file-name sub/claude.md"]);
+});

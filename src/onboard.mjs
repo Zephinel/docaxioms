@@ -291,12 +291,14 @@ function coverageFailures(p, replaced) {
 
 function budgetFailures(p) {
   const budgets = (p.profile.budgets ?? []).map((rule) => ({ files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) }));
-  // The agent files the check measures, each under the name it stands for, also one in other letters or a link.
+  // Every agent file a tool loads, also one in other letters or a link; the check measures each under the name it stands
+  // for, and a link to another agent file as that file.
+  const measured = new Set(p.measuredAgentFiles);
   return p.agentFiles.flatMap((file) => {
     const name = agentName(file);
     return [
       ...(basename(file) === name ? [] : [failure("agent-file-name", `${file}: a tool may look only for ${name}; rename it to ${name}`, file)]),
-      ...(budgets.some((one) => measures(one, file)) ? []
+      ...(!measured.has(file) || budgets.some((one) => measures(one, file)) ? []
         : [failure("agent-file-unbudgeted", `${file}: is loaded into every session there, but no budget measures it; add it to "budgets" in docaxioms.json`, file)]),
     ];
   });

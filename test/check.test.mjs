@@ -113,6 +113,7 @@ const FAULTS = [
   ["commands named", ({ add }) => add("README.md", "\nRun `make deploy`.\n")],
   ["commands named", ({ put }) => put("pkg.json", "{bad json"), { ...PROFILE, commands: [{ prefix: "run ", jsonFile: "pkg.json", key: "scripts" }] }],
   ["open research", ({ swap }) => swap("docs/ideas/wind.md", "open (wind)", "built")],
+  ["open research", ({ swap }) => swap("docs/ideas/wind.md", "Status: open (wind)", "\uFEFFStatus: open (wind)")],
   ["open research", ({ swap }) => swap("docs/todo.md", "[notes](ideas/wind.md)", "notes")],
   ["open research", ({ swap }) => swap("docs/old/first.md", "OUT OF DATE", "Fine")],
   ["every current document", ({ put }) => put("docs/lost.md", "# Lost\n")],
