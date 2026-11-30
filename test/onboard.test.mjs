@@ -842,6 +842,12 @@ inProject("a root CLAUDE.md gets one finding for each thing to fix", async ({ ro
   assert.deepEqual(codes(await run()).filter((one) => one.endsWith(" CLAUDE.md")), ["import-missing CLAUDE.md"]);
   write("CLAUDE.md", "@gone.md\n");
   assert.deepEqual(codes(await run()).filter((one) => one.endsWith(" CLAUDE.md")), ["bridge-import CLAUDE.md"]);
+  // An entry that leads out of the project is unread, not missing from the bridge.
+  if (process.platform !== "win32") {
+    write("CLAUDE.md", "@AGENTS.md\n@gone.md\n");
+    symlinkSync(join(tmpdir(), "nowhere-docaxioms.md"), at("AGENTS.md"));
+    assert.deepEqual(codes(await run()).filter((one) => one.endsWith(" CLAUDE.md")), ["import-missing CLAUDE.md"]);
+  }
 });
 
 inProject("an address is not a file, a home folder is outside however it is written, and a byte order mark moves nothing", async ({ root, write, read, run }) => {
