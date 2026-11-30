@@ -1,9 +1,8 @@
 // onboard: whether a project's move to docaxioms passes mechanical acceptance. It writes nothing and keeps no
 // state: everything is read from the repository each time.
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { check, decisionRows, logFiles, makeMatcher, project, reachableFrom } from "./check.mjs";
-import { importSites, importsIn, LOADED_DEPTH } from "./imports.mjs";
 import { coreFiles } from "./manage.mjs";
 import { relaxations } from "./relaxations.mjs";
 
@@ -50,57 +49,48 @@ function fileAt(p, path) {
 }
 
 /**
- * What one import of the file at `from` leads to: { written, path } for a file that is loaded, or { written, problem }.
- * A path from a home folder, or from the machine's root to elsewhere, is not the project's. An `@word` that names no
- * file is a name or a package, unless it ends in `.md`.
+ * What one import of the file at `from` leads to: { written, path } for a file of the project, or { written, problem }.
+ * A relative path is read from the importing file's folder. A path from a home folder (`~`, `~/`, `~user/`) leads out of
+ * the project. An address (`https:`, `//`) is not a file. An `@word` that names no file is a name or a package, unless
+ * it ends in `.md`.
  */
 function resolveImport(p, from, written) {
-  if (written.startsWith("~")) return undefined;
-  const absolute = isAbsolute(written);
-  // From the importing file's folder; it may leave the project's folder and come back, or name it another way.
-  const target = absolute ? written : join(dirname(from), written);
+  const markdown = /\.md$/i.test(written);
+  // A scheme has two letters or more; one letter and a colon is a drive.
+  if (/^[a-z][a-z0-9+.-]+:|^\/\//i.test(written)) return undefined;
+  if (/^~(?:$|[^/\\\s]*[/\\])/.test(written)) return { written, problem: "outside" };
+  const target = isAbsolute(written) ? written : join(dirname(from), written);
   const file = fileAt(p, target);
   if (file !== undefined) return { written, path: file };
-  if (!/\.md$/i.test(written)) return undefined;
-  // Where the nearest part of it that is there really is.
-  const whole = resolve(p.root, target);
-  let probe = whole;
+  if (!markdown) return undefined;
+  // Where the nearest part of it that is there really is: in the project, the file is missing; else it leads out.
+  let probe = resolve(p.root, target);
   while (realPath(probe) === undefined && dirname(probe) !== probe) probe = dirname(probe);
-  if (actual(p, probe) !== undefined) return { written, problem: "missing" };
-  // Written into the project, it leads out of it through a link; from the machine's root to elsewhere, it is not ours.
-  return absolute && leaves(relative(p.root, written)) ? undefined : { written, problem: "outside" };
+  return { written, problem: actual(p, probe) !== undefined ? "missing" : "outside" };
+}
+
+// An import as written: `@` at the start of a line or after a space, the path up to the next space, an anchor dropped.
+const WRITTEN = /(?:^|\s)@(\S+)/g;
+
+/**
+ * Each import `file` writes, as { path, line }, each path once a line: read literally, with its code blocks and inline code
+ * left out. Nothing is followed. Rows of the text that are records are the caller's to pass over, by their line.
+ */
+function importSites(p, file) {
+  const sites = new Map();
+  p.markdown(file).withoutAnyCode.split("\n").forEach((line, index) => {
+    for (const match of line.matchAll(WRITTEN)) {
+      const path = match[1].split("#")[0];
+      if (path) sites.set(`${index + 1}\0${path}`, { path, line: index + 1 });
+    }
+  });
+  return [...sites.values()];
 }
 
 const text = (p, path) => {
   const bytes = readFileSync(join(p.root, path));
   return bytes.includes(0) ? "" : bytes.toString("utf8");
 };
-
-/**
- * Every import that loading `file` leads to, as { shown, written, path | problem }, and the files loaded. As the loader
- * does: depth first, in the order written, each file once, so a file first met too deep to read on is not read again.
- * A relative path is read from where the importing file really is. What is in history is reported where it is imported
- * and followed no further.
- */
-function loaded(p, file) {
-  const found = [];
-  const files = new Set();
-  const load = (path, shown, depth) => {
-    files.add(path);
-    if (depth + 1 >= LOADED_DEPTH) return;
-    for (const written of importsIn(text(p, path))) {
-      const one = resolveImport(p, path, written);
-      if (!one) continue;
-      found.push({ shown, ...one });
-      if (one.path === undefined || files.has(one.path)) continue;
-      if (p.inHistory(one.path)) files.add(one.path);
-      else load(one.path, one.path, depth + 1);
-    }
-  };
-  const start = fileAt(p, file);
-  if (start !== undefined) load(start, file, 0);
-  return { found, files };
-}
 
 /**
  * The check tells history, the core, the log and the other roles by the names the profile writes. A path written
@@ -157,16 +147,32 @@ function coreFailures(p) {
     : [failure("core-unpinned", "docaxioms.json: does not pin the whole specification (core.dir, core.version and core.files): restore \"core\" from git, then run docaxioms update", "docaxioms.json")];
 }
 
-/** The entry leads to the specification; CLAUDE.md loads the entry; nothing loads what is gone or out of date. */
+/** The CLAUDE.md files at the root, in the letters the disk has: each is loaded whether or not the check reads it. */
+function rootBridges(p) {
+  return readdirSync(p.root).filter((name) => named(name, BRIDGE));
+}
+
+/** Whether `file` is a file of its own that the check reads, in whatever letters the disk has its name. */
+function isRead(p, file) {
+  const kind = there(p.at(file));
+  return kind !== undefined && !kind.isSymbolicLink() && p.currentDocs.some((one) => identity(p, one) === identity(p, file));
+}
+
+/** Whether `file`, as git or the disk spells it, is a CLAUDE.md at the root. */
+const isRootBridge = (file) => !file.includes("/") && named(file, BRIDGE);
+
+const IMPORT_LINE = /^@[^#\s]\S*$/;
+
+/**
+ * The entry leads to the specification. The root's CLAUDE.md, unless it is a link to the entry, holds only import
+ * lines: one leads straight to the entry, and the others to files still to be retired. Nothing is followed.
+ */
 function entryFailures(p, replaced) {
   const failures = [];
-  const current = new Set(p.currentDocs.map((file) => identity(p, file)));
-  // A file of its own that is checked, in whatever letters the disk has its name.
-  const isRead = (file) => !there(p.at(file)).isSymbolicLink() && current.has(identity(p, file));
   const unread = "is not a file the check reads (a link, not a file, ignored by git, or under \"ignore\"), so nothing measures it";
   if (!there(p.at(AGENTS))) {
     failures.push(failure("entry-missing", `${AGENTS}: does not exist: write the entry, with links to the specification`, AGENTS));
-  } else if (!isRead(AGENTS)) {
+  } else if (!isRead(p, AGENTS)) {
     failures.push(failure("entry-unread", `${AGENTS}: ${unread}: make it a file of its own that is checked`, AGENTS));
   } else {
     const core = p.profile.core?.dir;
@@ -175,32 +181,73 @@ function entryFailures(p, replaced) {
     if (missing.length) failures.push(failure("entry-specification", `${AGENTS}: does not link to ${missing.join(" or ")}: link both`, AGENTS));
   }
   const entry = actual(p, AGENTS);
-  // Also one the check does not take for Markdown: what it imports is loaded all the same.
-  const bridges = p.all.filter((file) => named(file, BRIDGE) && !p.inHistory(file) && !p.inCore(file));
-  // The root's is loaded whether or not the check reads it, by its name in any letters on a disk that ignores case.
-  const root = bridges.find((file) => !file.includes("/")) ?? (there(p.at(BRIDGE)) ? BRIDGE : undefined);
-  if (root && !bridges.includes(root)) bridges.unshift(root);
-  // A CLAUDE.md that is a link to the entry is the entry.
-  if (root && !(entry !== undefined && actual(p, root) === entry)) {
-    if (!isRead(root)) failures.push(failure("bridge-unread", `${root}: ${unread}: make it a file of its own that is checked, or a link to ${AGENTS}`, root));
-    if (entry === undefined || !loaded(p, root).files.has(entry)) {
-      failures.push(failure("bridge-import", `${root}: does not import the entry: add a line that is only @${AGENTS}, or delete the file if nothing reads it`, root));
+  const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
+  // A line that leads straight to the root's AGENTS.md; also when that is missing or unread, which entry-* says.
+  const isEntry = (root, one) => (entry !== undefined && one.path === entry)
+    || (entry === undefined && one.problem !== "other"
+      && resolve(p.root, isAbsolute(one.written) ? one.written : join(dirname(root), one.written)) === resolve(p.root, AGENTS));
+  for (const root of rootBridges(p)) {
+    // A CLAUDE.md that is a link to the entry is the entry.
+    if (entry !== undefined && actual(p, root) === entry) continue;
+    if (!isRead(p, root)) failures.push(failure("bridge-unread", `${root}: ${unread}: make it a file of its own that is checked, or a link to ${AGENTS}`, root));
+    const lines = fileAt(p, root) === undefined ? [] : text(p, root).split("\n").map((line) => line.trim()).filter(Boolean);
+    const prose = lines.some((line) => !IMPORT_LINE.test(line));
+    if (prose) failures.push(failure("bridge-form", `${root}: holds more than import lines; keep only lines like @${AGENTS}, and move the rest into ${AGENTS}`, root));
+    // A line that names no file of the project is not one of these imports either.
+    const targets = [...new Set(lines.filter((line) => IMPORT_LINE.test(line)).map((line) => line.slice(1).split("#")[0]))]
+      .map((written) => resolveImport(p, root, written) ?? { written, problem: "other" });
+    if (!prose && !targets.some((one) => isEntry(root, one))) {
+      // One finding says it all: the other lines are reported once it imports the entry.
+      failures.push(failure("bridge-import", `${root}: does not import the entry; add a line that is only @${AGENTS}, or delete the file if nothing reads it`, root));
+      continue;
+    }
+    for (const one of targets) {
+      if (isEntry(root, one) || moving.has(one.path)) continue;
+      if (one.problem === "other") failures.push(failure("bridge-target", `${root}: the line @${one.written} imports no file of the project; remove it`, root));
+      else failures.push(importFailure(p, root, one, "remove the line") ?? bridgeTarget(root, one.written));
     }
   }
-  const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
-  const reported = new Set();
-  for (const { shown, written, path, problem } of bridges.flatMap((file) => loaded(p, file).found)) {
-    const report = (code, why) => {
-      const key = `${code}\0${shown}\0${written}`;
-      if (!reported.has(key)) failures.push(failure(code, `${shown}: imports @${written}, ${why}`, shown));
-      reported.add(key);
-    };
-    if (problem === "missing") report("import-missing", "which does not name a file: correct or remove the import");
-    else if (problem === "outside") report("import-outside", "which leads out of the project: correct or remove the import");
-    else if (p.inHistory(path)) report("import-history", "which is out of date: remove the import");
-    else if (moving.has(path)) report("import-transition", "which is still to be retired: move what is needed into current documents, then remove the import");
-  }
   return failures;
+}
+
+const bridgeTarget = (file, written) => failure("bridge-target", `${file}: imports @${written}; a CLAUDE.md imports only an ${AGENTS} the check reads, so put the rule in ${AGENTS}, or link the document from it`, file);
+
+/** What is wrong with one import that leads nowhere, out of the project, or into history; undefined otherwise. */
+function importFailure(p, file, { written, path, problem }, fix = "remove the import; to name a file without importing it, write it as code") {
+  const said = (code, why) => failure(code, `${file}: imports @${written}, ${why}; ${fix}`, file);
+  if (problem === "missing") return said("import-missing", "which names no file");
+  if (problem === "outside") return said("import-outside", "which leads out of the project");
+  if (p.inHistory(path)) return said("import-history", "which is out of date");
+  return undefined;
+}
+
+/**
+ * Every current document but the root's CLAUDE.md, read for imports as written. None leads nowhere, out of the project,
+ * into history, or to a file still to be retired. An AGENTS.md imports no file of the project: an import puts the file
+ * into the entry, past its budget, so it links instead. A CLAUDE.md in a subfolder imports only an AGENTS.md the check
+ * reads. The log, and the rows of decisions that no longer hold, are records, and are not read (A5).
+ */
+function importFailures(p, replaced) {
+  const isLog = logFiles(p);
+  const isRecord = oldRows(p);
+  const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
+  // Also an agent file the check does not take for Markdown: a tool loads it all the same.
+  const files = [...new Set([...p.currentDocs, ...p.all.filter((file) => isAgentFile(file) && !p.inHistory(file) && !p.inCore(file))])]
+    .filter((file) => !isRootBridge(file) && (isAgentFile(file) || !isLog(file)));
+  return files.flatMap((file) => {
+    const said = new Set();
+    return importSites(p, file).filter((site) => !isRecord(file, site.line)).flatMap((site) => {
+      const one = resolveImport(p, file, site.path);
+      if (!one || said.has(one.written)) return [];
+      said.add(one.written);
+      const wrong = importFailure(p, file, one);
+      if (wrong) return [wrong];
+      if (moving.has(one.path)) return [failure("import-transition", `${file}: imports @${one.written}, which is still to be retired; move what is needed into current documents, then remove the import`, file)];
+      if (named(file, AGENTS)) return [failure("entry-import", `${file}: imports @${one.written}, which puts the whole file into the entry, past its budget; link the document instead, for readers to open when they need it`, file)];
+      if (named(file, BRIDGE) && !(named(one.path, AGENTS) && isRead(p, one.path))) return [bridgeTarget(file, one.written)];
+      return [];
+    });
+  });
 }
 
 /**
@@ -224,12 +271,9 @@ function archiveFailures(p, replaced) {
   const isRecord = oldRows(p);
   const archive = identity(p, `${history}/onboarding`);
   return p.currentDocs.filter((file) => !isLog(file)).flatMap((file) => {
-    const links = p.links(file).filter((link) => !link.outside && !isRecord(file, link.line)).map((link) => identity(p, link.path));
-    // Imports under CLAUDE.md are reported where they are loaded. The text is read whole, and record rows passed over.
-    const imports = named(file, BRIDGE) ? [] : importSites(text(p, file))
-      .filter((site) => !isRecord(file, site.line))
-      .map((site) => resolveImport(p, file, site.path)?.path).filter(Boolean);
-    return [...links, ...imports].filter((path) => within(path, archive))
+    // Imports into history are reported by importFailures.
+    return p.links(file).filter((link) => !link.outside && !isRecord(file, link.line)).map((link) => identity(p, link.path))
+      .filter((path) => within(path, archive))
       .map((path) => failure("archive-linked", `${file}: leads to ${path}, which is out of date: link the current document instead; only the log says where things came from`, file));
   });
 }
@@ -293,6 +337,7 @@ export async function onboard(root, given) {
       ...roleFailures(p),
       ...transitionFailures(replaced),
       ...entryFailures(p, replaced),
+      ...importFailures(p, replaced),
       ...archiveFailures(p, replaced),
       ...coverageFailures(p, replaced),
       ...budgetFailures(p),
