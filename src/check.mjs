@@ -195,10 +195,12 @@ export function project(root, given) {
   // A link straight to another of these files is that file, measured once under that file's name; a link to anything
   // else, history and the core too, is measured under its own. A file is known by what the disk says it is, so a name in
   // other letters on a disk that ignores case, or through a linked folder, is the same file.
+  // As exact numbers: a file number on Windows may be past what a plain number holds. A disk that numbers no file (0)
+  // tells nothing, and then each link is measured under its own name.
   const node = (path) => {
-    try { const stat = lstatSync(path); return `${stat.dev}:${stat.ino}`; } catch { return undefined; }
+    try { const { dev, ino } = lstatSync(path, { bigint: true }); return ino ? `${dev}:${ino}` : undefined; } catch { return undefined; }
   };
-  const loaded = new Set(agentFiles.map((file) => node(at(file))));
+  const loaded = new Set(agentFiles.map((file) => node(at(file))).filter(Boolean));
   const leadsToLoaded = (file) => {
     try { return loaded.has(node(resolve(dirname(at(file)), readlinkSync(at(file))))); } catch { return false; }
   };
@@ -821,7 +823,7 @@ const CHECKS = [
         const matchers = { files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) };
         const measured = candidates.filter((file) => measures(matchers, file));
         checked += measured.length;
-        if (!measured.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document or agent file, under the name it is measured by, that is not exempt, so nothing was measured`);
+        if (!measured.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document or agent file that is not exempt, as measured under the name it stands for, so nothing was measured`);
         return measured
           .flatMap((file) => {
             const text = toLf(p.read(file));

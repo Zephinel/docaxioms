@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { check } from "../src/check.mjs";
+import { check, project } from "../src/check.mjs";
 import { checkCommand, init, packageVersion, source, update } from "../src/manage.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/docaxioms.mjs", import.meta.url));
@@ -703,6 +703,7 @@ inProject("a link to a link to an agent file is that agent file", async ({ root,
   symlinkSync("AGENTS.md", at("sub/CLAUDE.md"));
   const budgets = [{ files: "**/AGENTS.md", maxLines: 100 }, { files: "**/CLAUDE.md", maxLines: 2 }];
   assert.deepEqual(await failing(root, { ...profile(), budgets }), []);
+  assert.deepEqual(project(root, profile()).measuredAgentFiles.filter((file) => file.startsWith("sub/")), ["sub/AGENTS.md"]);
 });
 
 inProject("a decision row with no header is read on the first line after a byte order mark", async ({ root, at, profile }) => {
