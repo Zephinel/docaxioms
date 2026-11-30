@@ -610,3 +610,34 @@ inProject("a new project's profile reaches the documents and agent files of its 
     assert.deepEqual(await named("documents with a size budget"), agentFiles, docs);
   }
 });
+
+// Defects 6, 28 and 34: a decision number inside a longer name, agent files the budget missed, and a drive read as an address.
+inProject("a decision number inside a longer name cites nothing, and a landing must name its decision itself", async ({ root, at, profile }) => {
+  init(root, "c1");
+  appendFileSync(at("docs/README.md"), "\nThe foo-D-9 build.\n");
+  assert.deepEqual(await failing(root, profile()), []);
+  appendFileSync(at("docs/decisions.md"), "| D-1 | Size | Small | active | [here](README.md) |\n");
+  appendFileSync(at("docs/README.md"), "\nSee foo-D-1.\n");
+  assert.deepEqual(await failing(root, profile()), ["a decision links to where it landed, and that passage mentions it"]);
+});
+
+inProject("an agent file in other letters, or one that is a link, is measured by the budget for its name", async ({ root, at, profile }) => {
+  init(root, "c1");
+  const long = "A line.\n".repeat(120);
+  mkdirSync(at("sub"));
+  writeFileSync(at("sub/agents.md"), long);
+  assert.deepEqual(await failing(root, profile()), ["documents with a size budget stay within it"]);
+  rmSync(at("sub"), { recursive: true });
+  if (process.platform === "win32") return;
+  mkdirSync(at("notes"));
+  writeFileSync(at("notes/rules.txt"), long);
+  mkdirSync(at("tool"));
+  symlinkSync("../notes/rules.txt", at("tool/CLAUDE.md"));
+  assert.deepEqual(await failing(root, profile()), ["documents with a size budget stay within it"]);
+});
+
+inProject("a link to a drive is a path, not an address", async ({ root, at, profile }) => {
+  init(root, "c1");
+  appendFileSync(at("docs/README.md"), "\n[old](C:/repo/old.md)\n");
+  assert.deepEqual(await failing(root, profile()), ["links and anchors resolve"]);
+});

@@ -125,13 +125,13 @@ inProject("every AGENTS.md and CLAUDE.md is under a budget that measures it", as
   init(root, null);
   write("sub/agents.md", "# Sub\n");
   write("sub/CLAUDE.md", "@../AGENTS.md\n");
-  assert.deepEqual(codes(await run()), ["agent-file-unbudgeted sub/agents.md"]);
+  assert.deepEqual(codes(await run()), ["agent-file-name sub/agents.md"]);
   set((p) => { p.budgets = [{ files: "**/AGENTS.md", maxLines: 100, exempt: "AGENTS.md" }]; });
   assert.deepEqual(codes(await run()), [
+    "agent-file-name sub/agents.md",
     "agent-file-unbudgeted AGENTS.md",
     "agent-file-unbudgeted CLAUDE.md",
     "agent-file-unbudgeted sub/CLAUDE.md",
-    "agent-file-unbudgeted sub/agents.md",
   ]);
 });
 
@@ -402,7 +402,7 @@ inProject("what is loaded in every session must be a file the check reads", asyn
   write("docs/history/old.md", "# Old\n\nOut of date.\n");
   write("sub/claude.md", "@../docs/history/old.md\n");
   set((p) => { p.budgets.push({ files: "**/claude.md", maxLines: 100 }); });
-  assert.deepEqual(codes(await run()), ["import-history sub/claude.md"]);
+  assert.deepEqual(codes(await run()), ["agent-file-name sub/claude.md", "import-history sub/claude.md"]);
   if (process.platform === "win32") return;
   rmSync(at("sub/claude.md"));
   write("docs/entry.md", read("AGENTS.md").replace(/\]\(/g, "](../"));
@@ -516,7 +516,7 @@ inProject("what is not a file is not read, and an entry the check skips is said 
   mkdirSync(at("folder.md"));
   write("CLAUDE.md", "@AGENTS.md\n@folder.md\n");
   write("sub/AGENTS.MD", "# Sub\n");
-  assert.deepEqual(codes(await run()), ["agent-file-unbudgeted sub/AGENTS.MD", "import-missing CLAUDE.md"]);
+  assert.deepEqual(codes(await run()), ["agent-file-name sub/AGENTS.MD", "import-missing CLAUDE.md"]);
   rmSync(at("sub"), { recursive: true });
   rmSync(at("CLAUDE.md"));
   mkdirSync(at("CLAUDE.md"));
@@ -527,7 +527,7 @@ inProject("a root CLAUDE.md in other letters is one file", async ({ root, at, wr
   init(root, null);
   rmSync(at("CLAUDE.md"));
   write("claude.md", "@AGENTS.md\n@missing.md\n");
-  assert.deepEqual(codes(await run()), ["agent-file-unbudgeted claude.md", "import-missing claude.md"]);
+  assert.deepEqual(codes(await run()), ["agent-file-name claude.md", "import-missing claude.md"]);
 });
 
 inProject("a decision that no longer holds may still link to what was retired", async ({ root, read, write, run }) => {
@@ -666,7 +666,7 @@ inProject("a record row is passed over without changing what the rows around it 
 inProject("the imports of a CLAUDE.md in other letters are read at once", async ({ root, write, run }) => {
   init(root, null);
   write("sub/CLAUDE.MD", "@missing.md\n");
-  assert.deepEqual(codes(await run()), ["agent-file-unbudgeted sub/CLAUDE.MD", "import-missing sub/CLAUDE.MD"]);
+  assert.deepEqual(codes(await run()), ["agent-file-name sub/CLAUDE.MD", "import-missing sub/CLAUDE.MD"]);
 });
 
 inProject("a record row is passed over by the lines its imports are on, the text read as it is", async ({ root, write, read, run }) => {
@@ -692,7 +692,7 @@ inProject("a root CLAUDE.md in any letters must import the entry, and an agent f
   write("claude.md", "Use tabs.\n");
   write("sub/agents.md", "# Sub\n");
   const out = await run();
-  assert.deepEqual(codes(out), ["agent-file-unbudgeted claude.md", "agent-file-unbudgeted sub/agents.md", "bridge-form claude.md"]);
+  assert.deepEqual(codes(out), ["agent-file-name claude.md", "agent-file-name sub/agents.md", "bridge-form claude.md"]);
   assert.match(out.failing.find((one) => one.file === "sub/agents.md").message, /rename it to AGENTS\.md/);
 });
 
@@ -876,4 +876,12 @@ inProject("a root CLAUDE.md that git and the disk spell in other letters is chec
   renameSync(at("moving.md"), at("claude.md"));
   const found = codes(await run()).filter((one) => one.startsWith("import"));
   assert.deepEqual(found, ["import-history claude.md"]);
+});
+
+inProject("a file with a colon in its name is a file before it is an address", async ({ root, write, read, run }) => {
+  if (process.platform === "win32") return;
+  init(root, null);
+  write("notes:draft.md", "# Draft\n");
+  write("AGENTS.md", `${read("AGENTS.md")}\n@notes:draft.md\n`);
+  assert.ok(codes(await run()).includes("entry-import AGENTS.md"));
 });
