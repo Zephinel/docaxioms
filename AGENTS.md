@@ -8,7 +8,7 @@ Read [`core/AXIOMS.lock.md`](core/AXIOMS.lock.md), [`core/GUIDE.md`](core/GUIDE.
 - `init` puts a new project's documents in the folder it is given, `docs/` by default, and checks every place it would write before writing anything (AD-8).
 - `init` renames a project's own entry, card, index or plan aside, and never overwrites it (AD-14).
 - Of this repository's own check, only its links, paths, commands and axiom pin block a merge, held by a test; findings of the rest are a report, though an error running it still fails (AD-7).
-- The core is compared byte for byte and kept LF; elsewhere CRLF reads as LF (AD-9).
+- The core is compared byte for byte and kept LF; history, sizes, research status and pin digests read CRLF as LF (AD-9, AD-17).
 - Plan items link to their research; a future one-file-per-task layout links the other way (AD-10).
 - An `<a id>` on its own names the next block; within a document a name names one place (AD-11).
 - A withdrawn decision keeps its row and number; new projects get the prefix `D-` (AD-12).
