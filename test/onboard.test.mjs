@@ -174,7 +174,7 @@ inProject("a CLAUDE.md that is a link is read where it leads, and a link to the 
   if (process.platform !== "win32") {
     rmSync(at("CLAUDE.md"));
     symlinkSync("shared.md", at("CLAUDE.md"));
-    assert.deepEqual(codes(await run()), ["bridge-import CLAUDE.md", "bridge-unread CLAUDE.md", "import-history CLAUDE.md", "import-history shared.md"]);
+    assert.deepEqual(codes(await run()), ["bridge-import CLAUDE.md", "bridge-unread CLAUDE.md", "import-history shared.md"]);
     rmSync(at("CLAUDE.md"));
     symlinkSync("AGENTS.md", at("CLAUDE.md"));
     assert.deepEqual(codes(await run()), ["import-history shared.md"]);
@@ -706,7 +706,7 @@ inProject("a root CLAUDE.md holds only import lines, and one of them leads strai
     return codes(await run());
   };
   // Through another file it is not straight to the entry: imports are not followed.
-  assert.deepEqual(await found("@docs/bridge.md\n"), ["bridge-import CLAUDE.md", "bridge-target CLAUDE.md"]);
+  assert.deepEqual(await found("@docs/bridge.md\n"), ["bridge-import CLAUDE.md"]);
   assert.deepEqual(await found("@AGENTS.md\n\nUse tabs.\n"), ["bridge-form CLAUDE.md"]);
   assert.deepEqual(await found("Read AGENTS.md first.\n"), ["bridge-form CLAUDE.md"]);
   assert.deepEqual(await found("\n"), ["bridge-import CLAUDE.md"]);
@@ -822,4 +822,46 @@ inProject("a renamed CLAUDE.md is imported until it is retired, and an import of
   assert.deepEqual(codes(await run()), ["import-missing CLAUDE.md"]);
   write("CLAUDE.md", "@AGENTS.md\n");
   assert.deepEqual((await run()).failing, []);
+});
+
+inProject("a root CLAUDE.md gets one finding for each thing to fix", async ({ root, at, write, run }) => {
+  init(root, null);
+  write("docs/history/old.md", "# Old\n\nOut of date.\n");
+  // Prose and an old import: both are said at once.
+  write("CLAUDE.md", "# Claude\n@AGENTS.md\n@docs/history/old.md\n");
+  assert.deepEqual(codes(await run()), ["bridge-form CLAUDE.md", "import-history CLAUDE.md"]);
+  // A line that names no file is not called an import of one, and a retired file's line is to be removed.
+  write("CLAUDE.md", "@AGENTS.md\n@alice\n@gone.md\n");
+  const out = await run();
+  assert.deepEqual(codes(out), ["bridge-target CLAUDE.md", "import-missing CLAUDE.md"]);
+  assert.match(out.failing.find((one) => one.code === "bridge-target").message, /names no file of the project/);
+  assert.match(out.failing.find((one) => one.code === "import-missing").message, /remove the line$/);
+  // With the entry gone, the line that imports it is right, and only the entry is missing.
+  write("CLAUDE.md", "@AGENTS.md\n");
+  rmSync(at("AGENTS.md"));
+  assert.ok(!codes(await run()).some((one) => one.endsWith(" CLAUDE.md")));
+});
+
+inProject("an address is not a file, a home folder is outside however it is written, and a byte order mark moves nothing", async ({ root, write, read, run }) => {
+  init(root, null);
+  write("docs/history/old.md", "# Old\n\nOut of date.\n");
+  write("docs/README.md", `${read("docs/README.md")}\n[notes](notes.md)\n`);
+  write("docs/notes.md", "# Notes\n\nSee @https://example.com/a.md and @//host/b.md.\n");
+  assert.deepEqual((await run()).failing, []);
+  write("docs/notes.md", "# Notes\n\nSee @~alice/notes.md\n");
+  assert.deepEqual(codes(await run()), ["import-outside docs/notes.md"]);
+  write("docs/notes.md", "﻿# Notes\n\n@history/old.md `note`\n");
+  assert.deepEqual(codes(await run()), ["import-history docs/notes.md"]);
+});
+
+inProject("a root CLAUDE.md that git and the disk spell in other letters is checked once", async ({ root, at, write, run }) => {
+  init(root, null);
+  write("docs/history/old.md", "# Old\n\nOut of date.\n");
+  write("CLAUDE.md", "@AGENTS.md\n@docs/history/old.md\n");
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["add", "-A"], { cwd: root });
+  renameSync(at("CLAUDE.md"), at("moving.md"));
+  renameSync(at("moving.md"), at("claude.md"));
+  const found = codes(await run()).filter((one) => one.startsWith("import"));
+  assert.deepEqual(found, ["import-history claude.md"]);
 });

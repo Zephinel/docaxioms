@@ -50,12 +50,14 @@ function fileAt(p, path) {
 
 /**
  * What one import of the file at `from` leads to: { written, path } for a file of the project, or { written, problem }.
- * A relative path is read from the importing file's folder. A path from a home folder leads out of the project. An
- * `@word` that names no file is a name or a package, unless it ends in `.md`.
+ * A relative path is read from the importing file's folder. A path from a home folder (`~`, `~/`, `~user/`) leads out of
+ * the project. An address (`https:`, `//`) is not a file. An `@word` that names no file is a name or a package, unless
+ * it ends in `.md`.
  */
 function resolveImport(p, from, written) {
   const markdown = /\.md$/i.test(written);
-  if (written === "~" || written.startsWith("~/")) return { written, problem: "outside" };
+  if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(written)) return undefined;
+  if (/^~(?:$|[^/\\\s]*[/\\])/.test(written)) return { written, problem: "outside" };
   const target = isAbsolute(written) ? written : join(dirname(from), written);
   const file = fileAt(p, target);
   if (file !== undefined) return { written, path: file };
@@ -151,9 +153,12 @@ function rootBridges(p) {
 
 /** Whether `file` is a file of its own that the check reads, in whatever letters the disk has its name. */
 function isRead(p, file) {
-  return there(p.at(file)) !== undefined && !there(p.at(file)).isSymbolicLink()
-    && p.currentDocs.some((one) => identity(p, one) === identity(p, file));
+  const kind = there(p.at(file));
+  return kind !== undefined && !kind.isSymbolicLink() && p.currentDocs.some((one) => identity(p, one) === identity(p, file));
 }
+
+/** Whether `file`, as git or the disk spells it, is a CLAUDE.md at the root. */
+const isRootBridge = (file) => !file.includes("/") && named(file, BRIDGE);
 
 const IMPORT_LINE = /^@[^#\s]\S*$/;
 
@@ -176,26 +181,28 @@ function entryFailures(p, replaced) {
   }
   const entry = actual(p, AGENTS);
   const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
+  // A line that leads straight to the root's AGENTS.md; also when it is missing, which entry-missing says.
+  const isEntry = (root, one) => one.path === entry
+    || (entry === undefined && one.problem === "missing" && resolve(p.root, join(dirname(root), one.written)) === resolve(p.root, AGENTS));
   for (const root of rootBridges(p)) {
     // A CLAUDE.md that is a link to the entry is the entry.
     if (entry !== undefined && actual(p, root) === entry) continue;
     if (!isRead(p, root)) failures.push(failure("bridge-unread", `${root}: ${unread}: make it a file of its own that is checked, or a link to ${AGENTS}`, root));
     const lines = fileAt(p, root) === undefined ? [] : text(p, root).split("\n").map((line) => line.trim()).filter(Boolean);
-    if (lines.some((line) => !IMPORT_LINE.test(line))) {
-      failures.push(failure("bridge-form", `${root}: holds more than import lines; keep only lines like @${AGENTS}, and move the rest into ${AGENTS}`, root));
+    const prose = lines.some((line) => !IMPORT_LINE.test(line));
+    if (prose) failures.push(failure("bridge-form", `${root}: holds more than import lines; keep only lines like @${AGENTS}, and move the rest into ${AGENTS}`, root));
+    // A line that names no file of the project is not one of these imports either.
+    const targets = [...new Set(lines.filter((line) => IMPORT_LINE.test(line)).map((line) => line.slice(1).split("#")[0]))]
+      .map((written) => resolveImport(p, root, written) ?? { written, problem: "other" });
+    if (!prose && !targets.some((one) => isEntry(root, one))) {
+      // One finding says it all: the other lines are reported once it imports the entry.
+      failures.push(failure("bridge-import", `${root}: does not import the entry; add a line that is only @${AGENTS}, or delete the file if nothing reads it`, root));
       continue;
     }
-    // A line that names no file of the project is not one of these imports either.
-    const targets = lines.map((line) => line.slice(1).split("#")[0])
-      .map((written) => resolveImport(p, root, written) ?? { written, problem: "other" });
-    if (entry === undefined || !targets.some((one) => one.path === entry)) {
-      failures.push(failure("bridge-import", `${root}: does not import the entry; add a line that is only @${AGENTS}, or delete the file if nothing reads it`, root));
-    }
-    const said = new Set();
     for (const one of targets) {
-      if (one.path === entry || moving.has(one.path) || said.has(one.written)) continue;
-      said.add(one.written);
-      failures.push((one.problem !== "other" && importFailure(p, root, one)) || bridgeTarget(root, one.written));
+      if (isEntry(root, one) || moving.has(one.path)) continue;
+      if (one.problem === "other") failures.push(failure("bridge-target", `${root}: the line @${one.written} names no file of the project; remove it`, root));
+      else failures.push(importFailure(p, root, one, "remove the line") ?? bridgeTarget(root, one.written));
     }
   }
   return failures;
@@ -204,12 +211,11 @@ function entryFailures(p, replaced) {
 const bridgeTarget = (file, written) => failure("bridge-target", `${file}: imports @${written}; a CLAUDE.md imports only an ${AGENTS} the check reads, so put the rule in ${AGENTS}, or link the document from it`, file);
 
 /** What is wrong with one import that leads nowhere, out of the project, or into history; undefined otherwise. */
-function importFailure(p, file, { written, path, problem }) {
-  const said = (code, why) => failure(code, `${file}: imports @${written}, ${why}`, file);
-  const hint = "if it only names a file, write it as code";
-  if (problem === "missing") return said("import-missing", `which names no file; correct or remove the import (${hint})`);
-  if (problem === "outside") return said("import-outside", `which leads out of the project; remove the import (${hint})`);
-  if (p.inHistory(path)) return said("import-history", `which is out of date; remove the import (${hint})`);
+function importFailure(p, file, { written, path, problem }, fix = "remove the import; to name a file without importing it, write it as code") {
+  const said = (code, why) => failure(code, `${file}: imports @${written}, ${why}; ${fix}`, file);
+  if (problem === "missing") return said("import-missing", "which names no file");
+  if (problem === "outside") return said("import-outside", "which leads out of the project");
+  if (p.inHistory(path)) return said("import-history", "which is out of date");
   return undefined;
 }
 
@@ -222,11 +228,10 @@ function importFailure(p, file, { written, path, problem }) {
 function importFailures(p, replaced) {
   const isLog = logFiles(p);
   const isRecord = oldRows(p);
-  const roots = new Set(rootBridges(p));
   const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
   // Also an agent file the check does not take for Markdown: a tool loads it all the same.
   const files = [...new Set([...p.currentDocs, ...p.all.filter((file) => isAgentFile(file) && !p.inHistory(file) && !p.inCore(file))])]
-    .filter((file) => !roots.has(file) && (isAgentFile(file) || !isLog(file)));
+    .filter((file) => !isRootBridge(file) && (isAgentFile(file) || !isLog(file)));
   return files.flatMap((file) => {
     const said = new Set();
     return importSites(p, file).filter((site) => !isRecord(file, site.line)).flatMap((site) => {
