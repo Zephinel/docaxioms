@@ -2,7 +2,7 @@
 
 前提：在本地把好文档的关，让文档在合适的时候更新（自动或被动），不过时、不腐化。
 
-来源：graph-brief3..6、agy-graph3..6、pi-graph3..6、claude-graph3。下文是 graph-q2 的 A–E 加上 q3（R1–R12）和 q4（S1–S5）的修改，以及第四轮两边补的措辞。
+来源：graph-brief3..6、agy-graph3..6、pi-graph3..6、claude-graph3。下文是 graph-brief4 的 A–E 加上 graph-brief5（R1–R12）和 graph-brief6（S1–S5）的修改，以及第四轮两边补的措辞。
 
 ## 目标设计
 - 节点：锚定段落（标题段或 `<a id>` 块；首标题前归文件根）。源节点：代码切片、决策、任务状态、生成物输入。
