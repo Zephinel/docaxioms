@@ -90,7 +90,7 @@ inProject("a file renamed at init must be retired into history, not left and not
 inProject("the entry leads to the specification, and CLAUDE.md loads the entry and nothing old", async ({ root, read, write, run }) => {
   init(root, null);
   const entry = read("AGENTS.md");
-  write("AGENTS.md", entry.replace("docaxioms/GUIDE.md)", "docs/README.md)"));
+  write("AGENTS.md", entry.replace(/docaxioms\/GUIDE\.md(?:#[^)]*)?\)/g, "docs/README.md)"));
   assert.deepEqual(codes(await run()), ["entry-specification AGENTS.md"]);
   write("AGENTS.md", entry);
 
