@@ -95,7 +95,7 @@ inProject("the entry leads to the specification, and CLAUDE.md loads the entry a
   write("AGENTS.md", entry);
 
   write("CLAUDE.md", "Read AGENTS.md first.\n");
-  assert.deepEqual(codes(await run()), ["bridge-form CLAUDE.md", "bridge-import CLAUDE.md"]);
+  assert.deepEqual(codes(await run()), ["bridge-form CLAUDE.md"]);
   write("CLAUDE.md", "@AGENTS.md\n");
 
   // In code, and as a person's name, `@` imports nothing; a document's imports are read where it is, not followed.
@@ -372,7 +372,7 @@ inProject("a line of the root CLAUDE.md is an import only as a whole", async ({ 
   init(root, null);
   for (const bridge of ['"@AGENTS.md"\n', "See @AGENTS.md.\n", "<!-- @AGENTS.md -->\n", "@AGENTS.md and more\n"]) {
     write("CLAUDE.md", bridge);
-    assert.deepEqual(codes(await run()), ["bridge-form CLAUDE.md", "bridge-import CLAUDE.md"], bridge);
+    assert.deepEqual(codes(await run()), ["bridge-form CLAUDE.md"], bridge);
   }
   write("CLAUDE.md", "@AGENTS.md#start\n");
   assert.deepEqual((await run()).failing, []);
@@ -382,7 +382,7 @@ inProject("an import is followed to the file it really is, and one that leads no
   init(root, null);
   write("docs/history/old.md", "# Old\n\nOut of date.\n");
   write("CLAUDE.md", "@AGENTS.md\n@../elsewhere.md\n@~/mine.md\n@~/.config\n");
-  assert.deepEqual(codes(await run()), ["bridge-target CLAUDE.md", "import-outside CLAUDE.md", "import-outside CLAUDE.md"]);
+  assert.deepEqual(codes(await run()), ["import-outside CLAUDE.md", "import-outside CLAUDE.md", "import-outside CLAUDE.md"]);
   if (process.platform === "win32") return;
   symlinkSync("docs/history/old.md", at("old.md"));
   symlinkSync("nowhere.md", at("broken.md"));
@@ -692,7 +692,7 @@ inProject("a root CLAUDE.md in any letters must import the entry, and an agent f
   write("claude.md", "Use tabs.\n");
   write("sub/agents.md", "# Sub\n");
   const out = await run();
-  assert.deepEqual(codes(out), ["agent-file-unbudgeted claude.md", "agent-file-unbudgeted sub/agents.md", "bridge-form claude.md", "bridge-import claude.md"]);
+  assert.deepEqual(codes(out), ["agent-file-unbudgeted claude.md", "agent-file-unbudgeted sub/agents.md", "bridge-form claude.md"]);
   assert.match(out.failing.find((one) => one.file === "sub/agents.md").message, /rename it to AGENTS\.md/);
 });
 
@@ -708,11 +708,11 @@ inProject("a root CLAUDE.md holds only import lines, and one of them leads strai
   // Through another file it is not straight to the entry: imports are not followed.
   assert.deepEqual(await found("@docs/bridge.md\n"), ["bridge-import CLAUDE.md", "bridge-target CLAUDE.md"]);
   assert.deepEqual(await found("@AGENTS.md\n\nUse tabs.\n"), ["bridge-form CLAUDE.md"]);
-  assert.deepEqual(await found("Read AGENTS.md first.\n"), ["bridge-form CLAUDE.md", "bridge-import CLAUDE.md"]);
+  assert.deepEqual(await found("Read AGENTS.md first.\n"), ["bridge-form CLAUDE.md"]);
   assert.deepEqual(await found("\n"), ["bridge-import CLAUDE.md"]);
   assert.deepEqual(await found("  @AGENTS.md  \n\n"), []);
   // Every other line leads to a file still to be retired; one that names no file of the project is not an import of one.
-  assert.deepEqual(await found("@AGENTS.md\n@~/.config/rules\n@alice\n"), ["bridge-target CLAUDE.md", "bridge-target CLAUDE.md"]);
+  assert.deepEqual(await found("@AGENTS.md\n@~/.config/rules\n@alice\n"), ["bridge-target CLAUDE.md", "import-outside CLAUDE.md"]);
 });
 
 inProject("an entry links to documents and imports none", async ({ root, write, read, run }) => {
@@ -757,4 +757,69 @@ inProject("every current document is read for imports as written, with its code 
   // A row that still partly holds is read; the decision check has its own findings about this row.
   write("docs/decisions.md", `${table}\n| D-1 | Old | Load @gone.md | partly superseded (one by D-2) | - |\n`);
   assert.deepEqual(codes(await run()).filter((one) => one.startsWith("import")), ["import-missing docs/decisions.md"]);
+});
+
+inProject("an import is judged by the file on the disk, and each one is reported once", async ({ root, write, read, run, set }) => {
+  init(root, null);
+  write("docs/history/old.md", "# Old\n\nOut of date.\n");
+  write("docs/README.md", `${read("docs/README.md")}\n[notes](notes.md)\n`);
+  const found = async (notes) => {
+    write("docs/notes.md", `# Notes\n\n${notes}\n`);
+    return codes(await run());
+  };
+  // Code is left out without making a space: what follows it is not at the start of a word.
+  assert.deepEqual(await found("Write `<user>`@example.md here."), []);
+  // A path from a home folder leads out of the project, whatever it ends in.
+  assert.deepEqual(await found("Read @~/.claude/rules first."), ["import-outside docs/notes.md"]);
+  // The same import on two lines is one finding.
+  assert.deepEqual(await found("@history/old.md\n\nAgain @history/old.md"), ["import-history docs/notes.md"]);
+  // Comments and front matter are text as written.
+  assert.deepEqual(await found("<!-- @history/old.md -->"), ["import-history docs/notes.md"]);
+  write("docs/notes.md", "---\nsee: @history/old.md\n---\n\n# Notes\n");
+  assert.deepEqual(codes(await run()), ["import-history docs/notes.md"]);
+  // Only documents are read.
+  write("docs/notes.md", "# Notes\n");
+  write("docs/notes.txt", "@history/old.md\n");
+  assert.deepEqual((await run()).failing, []);
+  // A CLAUDE.md in a subfolder imports an AGENTS.md the check reads.
+  write("hidden/AGENTS.md", "# Hidden\n");
+  write("sub/AGENTS.md", "# Sub\n");
+  write("sub/CLAUDE.md", "@../hidden/AGENTS.md\n");
+  set((p) => { p.ignore = ["hidden"]; });
+  assert.deepEqual(codes(await run()), ["bridge-target sub/CLAUDE.md"]);
+});
+
+inProject("a root CLAUDE.md is found in any letters, and one of prose is one finding", async ({ root, at, write, run, set }) => {
+  init(root, null);
+  write("CLAUDE.md", "@AGENTS.md\n@#top\n");
+  assert.deepEqual(codes(await run()), ["bridge-form CLAUDE.md"]);
+  write("CLAUDE.md", "Read AGENTS.md first.\n");
+  assert.deepEqual(codes(await run()), ["bridge-form CLAUDE.md"]);
+  rmSync(at("CLAUDE.md"));
+  write("claude.md", "@AGENTS.md\n");
+  set((p) => { p.ignore = ["claude.md"]; });
+  assert.deepEqual(codes(await run()), ["bridge-unread claude.md"]);
+});
+
+inProject("a renamed CLAUDE.md is imported until it is retired, and an import of a file still to retire says so", async ({ root, at, read, write, run }) => {
+  write("CLAUDE.md", "Use tabs.\n");
+  write("AGENTS.md", "# Ours\n");
+  init(root, null);
+  assert.equal(read("CLAUDE.md"), "@AGENTS.md\n@CLAUDE.project.md\n");
+  write("docs/notes.md", "# Notes\n\n@../AGENTS.project.md\n");
+  write("docs/README.md", `${read("docs/README.md")}\n[notes](notes.md)\n`);
+  write("AGENTS.md", `${read("AGENTS.md")}\n@AGENTS.project.md\n`);
+  assert.deepEqual(codes(await run()), [
+    "import-transition AGENTS.md", "import-transition docs/notes.md", "transition-left AGENTS.project.md", "transition-left CLAUDE.project.md",
+  ]);
+  write("AGENTS.md", read("AGENTS.md").replace(/\*\*Read first\.\*\*[\s\S]*?\n\n(?:- .*\n)+\n/, "").replace("\n@AGENTS.project.md\n", "\n"));
+  write("docs/notes.md", "# Notes\n");
+  for (const name of ["AGENTS.project.md", "CLAUDE.project.md"]) {
+    mkdirSync(at("docs/history/onboarding"), { recursive: true });
+    write(`docs/history/onboarding/${name}`, `${read(name)}\nOut of date.\n`);
+    rmSync(at(name));
+  }
+  assert.deepEqual(codes(await run()), ["import-missing CLAUDE.md"]);
+  write("CLAUDE.md", "@AGENTS.md\n");
+  assert.deepEqual((await run()).failing, []);
 });
