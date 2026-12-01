@@ -179,6 +179,16 @@ function entryFailures(p, replaced) {
     const linked = new Set(p.links(AGENTS).filter((link) => !link.outside && !link.image).map((link) => identity(p, link.path)));
     const missing = SPECIFICATION.map((name) => (core ? `${core}/${name}` : name)).filter((file) => !linked.has(identity(p, file)));
     if (missing.length) failures.push(failure("entry-specification", `${AGENTS}: does not link to ${missing.join(" or ")}: link both`, AGENTS));
+    // An entry that leads to parts of the guide, not to the whole of it, leads to every part.
+    const guide = core ? `${core}/GUIDE.md` : "GUIDE.md";
+    const named = new Set(p.links(AGENTS).filter((link) => link.anchor && identity(p, link.path) === identity(p, guide))
+      .map((link) => link.anchor.toLowerCase()));
+    const unnamed = named.size && there(p.at(guide))
+      ? p.sections(guide).filter((one) => one.top && one.level === 2 && !named.has(one.anchor)).map((one) => `#${one.anchor}`)
+      : [];
+    if (unnamed.length) {
+      failures.push(failure("entry-guide-parts", `${AGENTS}: links to parts of ${guide} but not to ${unnamed.join(", ")}: link each part by the task that reaches it`, AGENTS));
+    }
   }
   const entry = actual(p, AGENTS);
   const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
