@@ -323,7 +323,7 @@ inProject("an invalid setting in the profile leaves what reads it unknown, not a
   // Each step reads its own settings: one that is invalid stops that step, with why, instead of a wrong way to fix it.
   for (const [bad, stopped, never] of [
     [{ budgets: [{ files: "**/AGENTS.md", maxLines: 0 }] }, "budgets", "agent-file-unbudgeted"],
-    [{ core: { ...profile.core, version: 5 } }, "the specification", "core-pin"],
+    [{ core: { ...profile.core, version: 5 } }, "the specification", "core-unpinned"],
     [{ log: 5 }, "archives", "archive-linked"],
     [{ decisions: { file: "docs/decisions.md" } }, "imports", "import-history"],
   ]) {
@@ -334,8 +334,10 @@ inProject("an invalid setting in the profile leaves what reads it unknown, not a
   // An invalid setting is named as written, an empty key too.
   out = await run({ ...profile, "": 1 });
   assert.ok(out.failing.some((one) => one.message.includes('invalid setting ("")')), JSON.stringify(out.failing));
-  // A profile with no record of init renamed nothing, whatever else is wrong in it.
+  // A profile with no record of init renamed nothing, whatever else is wrong in it; a null record is none.
   const { init: _, ...noInit } = profile;
+  out = await run({ ...noInit, init: null, ignore: "bad" });
+  assert.equal(out.replaced, undefined);
   out = await run({ ...noInit, ignore: "bad" });
   assert.equal(out.replaced, undefined);
   assert.ok(!out.failing.some((one) => one.message.startsWith("files replaced at init")), JSON.stringify(out.failing));
@@ -1120,6 +1122,12 @@ test("an agent file with a twin in other letters is not told to take its twin's 
       const out = await onboard(root, profile);
       assert.deepEqual(out.failing.filter((one) => one.code === "agent-file-ambiguous").map((one) => one.file), ["sub/AGENTS.md"]);
       assert.ok(!out.failing.some((one) => one.code === "agent-file-name"), JSON.stringify(out.failing));
+      // One that git leaves out is not a file of the project, so not a twin.
+      writeFileSync(join(root, ".gitignore"), "sub/agents.md\n");
+      execFileSync("git", ["init", "-q"], { cwd: root });
+      execFileSync("git", ["add", "-A"], { cwd: root });
+      const ignored = await onboard(root, profile);
+      assert.ok(!ignored.failing.some((one) => one.code === "agent-file-ambiguous"), JSON.stringify(ignored.failing));
     }
     else t.skip("this disk does not tell case apart");
   } finally {

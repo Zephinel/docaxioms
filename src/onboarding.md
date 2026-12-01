@@ -18,7 +18,7 @@ Mechanical acceptance passes when `npx --no-install docaxioms onboard` exits 0. 
 
 1. Read the axioms and `GUIDE.md`.
 2. Start from a commit that holds what `init` did, so that each later change shows in a diff. Ask first if you may not commit.
-3. Run `npx --no-install docaxioms onboard`. Its first line names the files `init` renamed. If it says unknown, a setting in the profile that it reads is not valid, or the profile is not a JSON object: a `FAIL` line names it. If it says no record, the profile holds no record of `init`: a project `init` did not set up has nothing to rename; in one it did, get the record back from git. Each `FAIL` line is work to do. A line that says `could not run` is not a fault in the documents: fix what stopped it, such as a file's permission or an invalid setting, and run it again. A step that says `not run` waits on something that is not known; fix that first.
+3. Run `npx --no-install docaxioms onboard`. Its first line names the files `init` renamed. If it says unknown, a setting in the profile that it reads is not valid, the profile is not a JSON object, or a part of the repository could not be read: a `FAIL` line names it. If it says no record, the profile holds no record of `init`: a project `init` did not set up has nothing to rename; in one it did, get the record back from git. Each `FAIL` line is work to do. A line that says `could not run` is not a fault in the documents: fix what stopped it, such as a file's permission or an invalid setting, and run it again. A step that says `not run` waits on something that is not known; fix that first.
 
 While you move, the check can fail on the renamed files. `npx --no-install docaxioms check --report` does not fail on findings. It still fails when a check cannot run.
 

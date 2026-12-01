@@ -66,7 +66,9 @@ function looserBudgets(template, now) {
  * stricter. Every other setting is read, so an invalid one leaves the comparison unknown.
  */
 export const notCompared = (path) => ["commands", "codeExtensions", "sections", "codeToDocs", "evolutionary", "projectChecks"].includes(path[0])
-  || (path[0] === "core" && path.length > 1 && path[1] !== "dir");
+  || (path[0] === "core" && path.length > 1 && path[1] !== "dir")
+  // It only narrows what counts as open research.
+  || (path[0] === "research" && path[1] === "openUntil");
 
 /**
  * Every difference that lets through what the template would not, or that cannot be told from one. What only makes the
