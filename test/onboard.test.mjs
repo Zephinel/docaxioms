@@ -115,13 +115,22 @@ inProject("the entry leads to the specification, and CLAUDE.md loads the entry a
   // A guide that is not a file of the repository is not read for its parts; the other checks say what is wrong with it.
   const guide = read("docaxioms/GUIDE.md");
   write("AGENTS.md", `${head}\n[Before work](docaxioms/GUIDE.md#before-work)\n`);
-  for (const make of [() => mkdirSync(join(root, "docaxioms/GUIDE.md")), () => symlinkSync(join(tmpdir(), "nowhere.md"), join(root, "docaxioms/GUIDE.md"))]) {
-    rmSync(join(root, "docaxioms/GUIDE.md"), { recursive: true, force: true });
+  const at = join(root, "docaxioms/GUIDE.md");
+  const unix = process.platform !== "win32";
+  for (const make of [
+    () => mkdirSync(at),
+    ...(unix ? [() => symlinkSync(join(tmpdir(), "nowhere.md"), at)] : []),
+  ]) {
+    rmSync(at, { recursive: true, force: true });
     make();
     const out = await run();
     assert.ok(out.failing.length && !out.failing.some((one) => one.code === "entry-guide-parts"), JSON.stringify(out.failing));
-    rmSync(join(root, "docaxioms/GUIDE.md"), { recursive: true, force: true });
+    rmSync(at, { recursive: true, force: true });
   }
+  // Two parts that read the same are two parts.
+  write("docaxioms/GUIDE.md", `${guide}\n## Notes\n\nSame.\n\n## Notes\n\nSame.\n`);
+  write("AGENTS.md", `${entry}\n[Notes](docaxioms/GUIDE.md#notes)\n`);
+  assert.match((await run()).failing.find((one) => one.code === "entry-guide-parts")?.message ?? "", /not to #notes-1: /);
   write("docaxioms/GUIDE.md", guide);
   write("AGENTS.md", entry);
 

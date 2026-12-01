@@ -625,6 +625,7 @@ test("the template entry leads to each part of the guide by name, not to the who
   // Every link, written inline or by reference, with its target as the entry's folder reads it.
   const [title, first] = entry.tree.children;
   assert.deepEqual([title.type, first.type], ["heading", "paragraph"]);
+  assert.deepEqual(entry.linksIn(title), []);
   const links = [];
   const collect = (inFirst) => (node) => {
     const url = node.type === "link" ? node.url : entry.definitions.get(node.identifier.toLowerCase()) ?? "";
@@ -632,7 +633,7 @@ test("the template entry leads to each part of the guide by name, not to the who
     links.push({ path, anchor, text: toString(node), first: inFirst });
   };
   visit(first, ["link", "linkReference"], collect(true));
-  visit({ type: "root", children: entry.tree.children.filter((one) => one !== first) }, ["link", "linkReference"], collect(false));
+  visit({ type: "root", children: entry.tree.children.slice(2) }, ["link", "linkReference"], collect(false));
   const guide = links.filter(({ path }) => path === "docaxioms/GUIDE.md");
   // Up front, in the first paragraph however it is wrapped: the axioms, the card and the index, and the part of the
   // guide that says to read them.
