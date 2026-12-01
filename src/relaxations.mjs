@@ -62,6 +62,13 @@ function looserBudgets(template, now) {
 }
 
 /**
+ * Whether a setting, as a path of keys, is one the comparison with the template does not read: what only makes a check
+ * stricter. Every other setting is read, so an invalid one leaves the comparison unknown.
+ */
+export const notCompared = (path) => ["commands", "codeExtensions", "sections", "codeToDocs", "evolutionary", "projectChecks"].includes(path[0])
+  || (path[0] === "core" && path.length > 1 && path[1] !== "dir");
+
+/**
  * Every difference that lets through what the template would not, or that cannot be told from one. What only makes the
  * check stricter (a command rule, a code extension, another path prefix) is not one. A rule a project added and then
  * removed cannot be seen against the template.

@@ -6,7 +6,7 @@ import { agentName, check, decisionRows, logFiles, makeMatcher, measures, projec
 import { coreFiles } from "./manage.mjs";
 import { isAddress } from "./markdown.mjs";
 import { invalidSettings } from "./profile.mjs";
-import { relaxations } from "./relaxations.mjs";
+import { notCompared, relaxations } from "./relaxations.mjs";
 
 const AGENTS = "AGENTS.md";
 const BRIDGE = "CLAUDE.md";
@@ -311,11 +311,13 @@ function coverageFailures(p, replaced) {
 /**
  * The names an agent file has in its folder on disk: a folder listing, not the path itself, so that a link is not
  * followed and a disk that ignores case still says how the name is written. More than one when files that differ only
- * in case stand side by side; undefined when the folder cannot be listed, so that the name is not known.
+ * in case stand side by side; undefined when the folder cannot be listed or does not hold it, so that the name is not known.
  */
 function namesOnDisk(p, file) {
   try {
-    return readdirSync(dirname(p.at(file))).filter((one) => one.toLowerCase() === basename(file).toLowerCase());
+    const found = readdirSync(dirname(p.at(file)), { withFileTypes: true })
+      .filter((one) => (one.isFile() || one.isSymbolicLink()) && one.name.toLowerCase() === basename(file).toLowerCase()).map((one) => one.name);
+    return found.length ? found : undefined;
   } catch {
     return undefined;
   }
@@ -335,7 +337,7 @@ function budgetFailures(p) {
     const disk = names?.length === 1 ? `${where}${names[0]}` : file;
     const say = (one) => said.set(`${one.code} ${one.file}`, one);
     if (names === undefined) {
-      say(failure("check-not-run", `budgets: could not run: the folder of ${file} could not be read, so the name it has on disk is not known`, file));
+      say(failure("check-not-run", `budgets: could not run: the folder of ${file} could not be read or does not hold it, so the name it has on disk is not known`, file));
     } else if (names.length > 1) {
       // One finding for the pair, whichever of them is listed first.
       const both = names.sort().map((one) => `${where}${one}`);
@@ -390,46 +392,47 @@ export async function onboard(root, given) {
     stopped.push(failure("check-not-run", `${name}: not run: ${why}`));
     return null;
   };
-  // A step that needs what is unknown does not run either, and says so.
-  const after = (needed, name, run) => (needed === null ? skip(name, "it needs what init replaced, which is not known") : step(name, run));
   // A setting the profile holds but the checks could not read is dropped, so what reads it is unknown, not absent. Each
-  // step names what it reads; one setting inside another covers it, either way round.
+  // step names the settings it reads (one setting inside another covers it, either way round), and whether it needs
+  // what init replaced; a step whose input is unknown does not run, and says why, rather than misread it.
   const invalid = invalidSettings(given);
   const covers = (one, other) => one.every((key, at) => at >= other.length || other[at] === key);
   const unread = (reads, unless = () => false) => invalid.filter((path) => !unless(path) && reads.some((read) => covers(path, read)))
     .map((path) => path.map((key) => key || '""').join("."));
-  const name = (paths) => `docaxioms.json has an invalid setting (${paths.join(", ")})`;
-  const unknownInit = unread([["init", "replaced"], ["history", "dir"], ["ignore"]]);
-  const moved = unknownInit.length
-    ? skip("files replaced at init", `${name(unknownInit)}, so what init replaced is not known`)
-    : step("files replaced at init", () => {
-      const replaced = transitions(p);
-      return { replaced, moving: replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)) };
-    });
-  const replaced = moved?.replaced ?? null;
-  // The comparison reads every setting the template holds, and not what only makes a check stricter.
-  const stricterOnly = (path) => ["commands", "codeExtensions", "sections", "codeToDocs", "evolutionary", "projectChecks"].includes(path[0])
-    || (path[0] === "core" && path.length > 1 && path[1] !== "dir");
-  const unknownTemplate = unread([[]], stricterOnly);
-  const allowances = unknownTemplate.length
-    ? skip("settings looser than the template", `${name(unknownTemplate)}, so it cannot be compared with the template`)
-    : after(replaced, "settings looser than the template", () => relaxations(p, new Set(moved.moving), (path) => identity(p, path)));
+  let replaced;
+  const run = (name, reads, work, { needsInit = false, unless } = {}) => {
+    const bad = unread(reads, unless);
+    if (bad.length) return skip(name, `docaxioms.json has an invalid setting (${bad.join(", ")}), so what this step reads is not known`);
+    if (needsInit && replaced === null) return skip(name, "it needs what init replaced, which is not known");
+    return step(name, work);
+  };
+  // Documents: which files are current, and which of them are records.
+  const docs = [["ignore"], ["core", "dir"], ["history", "dir"]];
+  // A profile with no record of init renamed nothing, whatever else is wrong in it.
+  const moved = given?.init === undefined ? { replaced: [], moving: [] } : run("files replaced at init", [["init", "replaced"], ...docs], () => {
+    const found = transitions(p);
+    return { replaced: found, moving: found.filter((one) => one.state === "here").map((one) => identity(p, one.to)) };
+  });
+  replaced = moved?.replaced ?? null;
+  const allowances = run("settings looser than the template", [[]],
+    () => relaxations(p, new Set(moved.moving), (path) => identity(p, path)), { needsInit: true, unless: notCompared });
+  const records = [...docs, ["log"], ["decisions"]];
   const failing = [
-    step("the specification", () => coreFailures(p)),
-    step("the roles of the profile", () => roleFailures(p)),
-    after(replaced, "files still to retire", () => transitionFailures(replaced)),
-    after(replaced, "the entry", () => entryFailures(p, replaced)),
-    after(replaced, "imports", () => importFailures(p, replaced)),
-    after(replaced, "archives", () => archiveFailures(p, replaced)),
-    after(replaced, "coverage", () => coverageFailures(p, replaced)),
-    step("budgets", () => budgetFailures(p)),
+    run("the specification", [["core"]], () => coreFailures(p)),
+    run("the roles of the profile", [], () => roleFailures(p)),
+    run("files still to retire", [], () => transitionFailures(replaced), { needsInit: true }),
+    run("the entry", docs, () => entryFailures(p, replaced), { needsInit: true }),
+    run("imports", records, () => importFailures(p, replaced), { needsInit: true }),
+    run("archives", records, () => archiveFailures(p, replaced), { needsInit: true }),
+    run("coverage", [...records, ["entries"], ["reachable"], ["card", "file"], ["research"]], () => coverageFailures(p, replaced), { needsInit: true }),
+    run("budgets", [...docs, ["budgets"]], () => budgetFailures(p)),
   ].flatMap((one) => one ?? []);
   return {
     pending: allowances?.pending ?? null,
     recorded: allowances?.recorded ?? null,
     ...(allowances?.inferred !== undefined && { inferred: allowances.inferred }),
     notes: [...notes, ...(allowances?.notes ?? [])],
-    replaced: replaced === null ? null : p.profile.init ? replaced : undefined,
+    replaced: replaced === null ? null : given?.init !== undefined ? replaced : undefined,
     failing: [...errors, ...gates, ...stopped, ...failing],
   };
 }
