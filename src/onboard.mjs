@@ -328,12 +328,17 @@ function budgetFailures(p) {
   // Every agent file a tool loads, also one in other letters or a link; the check measures each under the name it stands
   // for, and a link straight to another of them as that file.
   const measured = new Set(p.measuredAgentFiles);
+  const project = new Set([...p.all, ...p.agentFiles]);
   const said = new Map();
   for (const file of p.agentFiles) {
     const name = agentName(file);
     const where = dirname(file) === "." ? "" : `${dirname(file)}/`;
     // The name a tool finds is the one in the folder on disk, which git may record in other letters.
-    const names = namesOnDisk(p, file);
+    // Two spellings side by side happen only on a disk that tells case apart, where git spells names as the disk does:
+    // of them, only files of the project count, not one that git or "ignore" leaves out.
+    const listed = namesOnDisk(p, file);
+    const own = listed?.filter((one) => project.has(`${where}${one}`));
+    const names = listed && listed.length > 1 && own.length ? own : listed;
     const disk = names?.length === 1 ? `${where}${names[0]}` : file;
     const say = (one) => said.set(`${one.code} ${one.file}`, one);
     if (names === undefined) {
@@ -409,16 +414,17 @@ export async function onboard(root, given) {
   // Documents: which files are current, and which of them are records.
   const docs = [["ignore"], ["core", "dir"], ["history", "dir"]];
   // A profile with no record of init renamed nothing, whatever else is wrong in it.
-  const moved = given?.init === undefined ? { replaced: [], moving: [] } : run("files replaced at init", [["init", "replaced"], ...docs], () => {
+  const moved = given?.init == null ? { replaced: [], moving: [] } : run("files replaced at init", [["init", "replaced"], ["ignore"], ["history", "dir"]], () => {
     const found = transitions(p);
     return { replaced: found, moving: found.filter((one) => one.state === "here").map((one) => identity(p, one.to)) };
   });
   replaced = moved?.replaced ?? null;
   const allowances = run("settings looser than the template", [[]],
     () => relaxations(p, new Set(moved.moving), (path) => identity(p, path)), { needsInit: true, unless: notCompared });
-  const records = [...docs, ["log"], ["decisions"]];
+  const records = [...docs, ["log"], ["decisions", "file"], ["decisions", "id"], ["decisions", "landedSection"]];
   const failing = [
-    run("the specification", [["core"]], () => coreFailures(p)),
+    run("the specification", [["core", "dir"], ["core", "version"], ["core", "files"]], () => coreFailures(p)),
+    // A role the checks dropped has no path to compare with the disk, and the profile check fails on it already.
     run("the roles of the profile", [], () => roleFailures(p)),
     run("files still to retire", [], () => transitionFailures(replaced), { needsInit: true }),
     run("the entry", docs, () => entryFailures(p, replaced), { needsInit: true }),
@@ -432,7 +438,7 @@ export async function onboard(root, given) {
     recorded: allowances?.recorded ?? null,
     ...(allowances?.inferred !== undefined && { inferred: allowances.inferred }),
     notes: [...notes, ...(allowances?.notes ?? [])],
-    replaced: replaced === null ? null : given?.init !== undefined ? replaced : undefined,
+    replaced: replaced === null ? null : given?.init != null ? replaced : undefined,
     failing: [...errors, ...gates, ...stopped, ...failing],
   };
 }
