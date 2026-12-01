@@ -475,6 +475,12 @@ test("a link that leads outside the repository fails, and the file there is not 
   } finally { if (outside) rmSync(outside, { force: true }); }
 });
 
+test("a target starting with // or with a scheme of two or more characters is not checked; ./ makes one with : in its first part a path, as the guide says", async () => {
+  const links = async (body) => (await runFixture(({ add }) => add("docs/index.md", body))).find((r) => r.name.startsWith("links and anchors")).problems;
+  assert.deepEqual(await links("\n[a](//nowhere/missing.md) [b](notes:missing.md)\n"), []);
+  assert.ok((await links("\n[b](./notes:missing.md)\n")).some((one) => one.includes("notes:missing.md")));
+});
+
 test("the command name is the first word after the prefix that is not an option", async () => {
   const results = await runFixture(({ add }) => add("README.md", "\nRun `make -s deploy`.\n"));
   const found = results.find((r) => r.name.startsWith("commands named")).problems;
