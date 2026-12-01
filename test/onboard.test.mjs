@@ -93,10 +93,36 @@ inProject("the entry leads to the specification, and CLAUDE.md loads the entry a
   write("AGENTS.md", entry.replace(/docaxioms\/GUIDE\.md(?:#[^)]*)?\)/g, "docs/README.md)"));
   assert.deepEqual(codes(await run()), ["entry-specification AGENTS.md"]);
   // An entry that leads to parts of the guide leads to every part; one that links the whole guide only is enough.
-  write("AGENTS.md", entry.replace(/\nOpen the part[^]*?\n\n/, "\n"));
-  assert.deepEqual(codes(await run()), ["entry-guide-parts AGENTS.md"]);
-  write("AGENTS.md", "# For agents\n\nRead [axioms](docaxioms/AXIOMS.lock.md), then [the guide](docaxioms/GUIDE.md).\n");
+  const head = "# For agents\n\nRead [axioms](docaxioms/AXIOMS.lock.md), then [the guide](docaxioms/GUIDE.md).\n";
+  write("AGENTS.md", head);
   assert.deepEqual((await run()).failing, []);
+  write("AGENTS.md", `${head}\n[Before work](docaxioms/GUIDE.md#before-work)\n`);
+  const partial = (await run()).failing;
+  assert.deepEqual(partial.map((one) => one.code), ["entry-guide-parts"]);
+  assert.match(partial[0].message, /not to #which-document-owns-what, #retire-a-document, #code-pins-review-aids-and-gardening, #accept-a-change, #a-new-rule-or-check, #the-profile: .*or link only the whole guide$/);
+  // A part is named as the link check reads its anchor: in any case, percent-encoded, or by reference. An image names
+  // nothing.
+  write("AGENTS.md", `${head}
+[a](docaxioms/GUIDE.md#BEFORE-WORK) [b][owns] ![c](docaxioms/GUIDE.md#retire-a-document)
+[d](./docaxioms/GUIDE.md#code-pins-review-aids-and-gardening) [e](docaxioms/GUIDE.md#accept-a-change)
+[f](docaxioms/GUIDE.md#a-new-rule-or-check) [g](docaxioms/GUIDE.md#the%2Dprofile)
+
+[owns]: docaxioms/GUIDE.md#which-document-owns-what
+`);
+  const imaged = (await run()).failing;
+  assert.deepEqual(imaged.map((one) => one.code), ["entry-guide-parts"]);
+  assert.match(imaged[0].message, /not to #retire-a-document: /);
+  // A guide that is not a file of the repository is not read for its parts; the other checks say what is wrong with it.
+  const guide = read("docaxioms/GUIDE.md");
+  write("AGENTS.md", `${head}\n[Before work](docaxioms/GUIDE.md#before-work)\n`);
+  for (const make of [() => mkdirSync(join(root, "docaxioms/GUIDE.md")), () => symlinkSync(join(tmpdir(), "nowhere.md"), join(root, "docaxioms/GUIDE.md"))]) {
+    rmSync(join(root, "docaxioms/GUIDE.md"), { recursive: true, force: true });
+    make();
+    const out = await run();
+    assert.ok(out.failing.length && !out.failing.some((one) => one.code === "entry-guide-parts"), JSON.stringify(out.failing));
+    rmSync(join(root, "docaxioms/GUIDE.md"), { recursive: true, force: true });
+  }
+  write("docaxioms/GUIDE.md", guide);
   write("AGENTS.md", entry);
 
   write("CLAUDE.md", "Read AGENTS.md first.\n");

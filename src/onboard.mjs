@@ -179,15 +179,18 @@ function entryFailures(p, replaced) {
     const linked = new Set(p.links(AGENTS).filter((link) => !link.outside && !link.image).map((link) => identity(p, link.path)));
     const missing = SPECIFICATION.map((name) => (core ? `${core}/${name}` : name)).filter((file) => !linked.has(identity(p, file)));
     if (missing.length) failures.push(failure("entry-specification", `${AGENTS}: does not link to ${missing.join(" or ")}: link both`, AGENTS));
-    // An entry that leads to parts of the guide, not to the whole of it, leads to every part.
+    // An entry that links any part of the guide links every second-level part; one that links only the whole guide
+    // passes. A link names a part as the link check reads it. A guide that is not a file of the repository is not
+    // read: the link check reports it.
     const guide = core ? `${core}/GUIDE.md` : "GUIDE.md";
-    const named = new Set(p.links(AGENTS).filter((link) => link.anchor && identity(p, link.path) === identity(p, guide))
-      .map((link) => link.anchor.toLowerCase()));
-    const unnamed = named.size && there(p.at(guide))
-      ? p.sections(guide).filter((one) => one.top && one.level === 2 && !named.has(one.anchor)).map((one) => `#${one.anchor}`)
+    const reached = new Set(p.isFile(guide) ? p.links(AGENTS)
+      .filter((link) => !link.outside && !link.image && link.anchor && identity(p, link.path) === identity(p, guide))
+      .map((link) => p.passage(guide, link.anchor)).filter(Boolean) : []);
+    const unnamed = reached.size
+      ? p.sections(guide).filter((one) => one.top && one.level === 2 && !reached.has(p.passage(guide, one.anchor))).map((one) => `#${one.anchor}`)
       : [];
     if (unnamed.length) {
-      failures.push(failure("entry-guide-parts", `${AGENTS}: links to parts of ${guide} but not to ${unnamed.join(", ")}: link each part by the task that reaches it`, AGENTS));
+      failures.push(failure("entry-guide-parts", `${AGENTS}: links to parts of ${guide} but not to ${unnamed.join(", ")}: link each part by the task that reaches it, or link only the whole guide`, AGENTS));
     }
   }
   const entry = actual(p, AGENTS);
