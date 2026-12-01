@@ -477,7 +477,9 @@ test("a link that leads outside the repository fails, and the file there is not 
 
 test("a target starting with // or with a scheme of two or more characters is not checked; ./ makes one with : in its first part a path, as the guide says", async () => {
   const links = async (body) => (await runFixture(({ add }) => add("docs/index.md", body))).find((r) => r.name.startsWith("links and anchors")).problems;
-  assert.deepEqual(await links("\n[a](//nowhere/missing.md) [b](notes:missing.md)\n"), []);
+  const found = await links("\n[a](//nowhere/missing.md) [b](notes:missing.md) [c](./gone.md)\n");
+  assert.equal(found.length, 1, found.join("\n"));
+  assert.match(found[0], /gone\.md/);
   assert.ok((await links("\n[b](./notes:missing.md)\n")).some((one) => one.includes("notes:missing.md")));
 });
 
