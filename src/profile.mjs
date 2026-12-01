@@ -112,9 +112,17 @@ export function withoutNulls(value) {
     .map(([key, one]) => [key, key.startsWith("x-") ? one : withoutNulls(one)]));
 }
 
-/** The top-level keys of `profile` that hold an invalid setting: the checks drop it, so what depends on it is unknown (A6). */
-export function invalidKeys(profile) {
-  return new Set(isObject(profile) ? problemsOf(profile).map(({ drop }) => drop[0]).filter((key) => typeof key === "string") : []);
+/**
+ * Each setting of `profile` that the checks drop as invalid, as the path of keys to it (a list item stands for its
+ * list): what reads it is unknown, not absent (A6).
+ */
+export function invalidSettings(profile) {
+  if (!isObject(profile)) return [];
+  const paths = problemsOf(profile).map(({ drop }) => {
+    const item = drop.findIndex((key) => typeof key === "number");
+    return item === -1 ? drop : drop.slice(0, Math.max(1, item));
+  });
+  return [...new Map(paths.map((path) => [JSON.stringify(path), path])).values()];
 }
 
 /** One message, starting with "docaxioms.json:", for each problem in `profile`. */
