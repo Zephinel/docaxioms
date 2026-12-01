@@ -9,7 +9,7 @@ import { decodeString } from "micromark-util-decode-string";
 import { resolveTarget } from "./check.mjs";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
-import { rewriteDestinations } from "./markdown.mjs";
+import { isAddress, rewriteDestinations } from "./markdown.mjs";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIR = "docaxioms";
@@ -229,7 +229,7 @@ const safeDecode = (text) => {
  */
 function redirected(project, file, written, renames) {
   const url = decodeString(written);
-  if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return undefined;
+  if (isAddress(url)) return undefined;
   const path = url.split("#")[0].split("?")[0];
   if (!path) return undefined;
   const { path: target, outside } = resolveTarget(file, path);
