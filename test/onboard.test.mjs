@@ -252,9 +252,10 @@ test("a current document that cannot be read fails onboard's steps that read it,
     // A finding of a step that still runs: an agent file in other letters.
     mkdirSync(join(root, "sub"));
     writeFileSync(join(root, "sub/agents.md"), "# Sub\n");
-    const checks = new Set((await check(root, read())).map((one) => one.name));
+    const names = new Set(["files replaced at init", "settings looser than the template", "the specification", "the roles of the profile",
+      "files still to retire", "the entry", "imports", "archives", "coverage", "budgets"]);
     const steps = (out) => out.failing.filter((one) => one.code === "check-not-run")
-      .map((one) => one.message.split(/: (?:could not run|not run)/)[0]).filter((one) => !checks.has(one));
+      .map((one) => one.message.split(/: (?:could not run|not run)/)[0]).filter((one) => names.has(one));
     for (const [file, stopped] of [
       ["docs/notes.md", ["imports", "archives"]],
       ["docaxioms/GUIDE.md", ["the entry", "coverage"]],
@@ -288,26 +289,43 @@ test("a current document that cannot be read fails onboard's steps that read it,
 
 // A setting the checks drop as invalid leaves what rests on it unknown: init's record, and the comparison with the
 // template; the steps that need what init replaced do not run, and say so (A6).
-inProject("an invalid setting in the profile leaves what rests on it unknown, not absent", async ({ root, read, write, run }) => {
+inProject("an invalid setting in the profile leaves what reads it unknown, not absent, and no more", async ({ root, read, write }) => {
+  // A file of the project's own that init renames aside, so that a step run without knowing would misread it.
+  write("AGENTS.md", "# Ours\n");
   init(root, null);
-  write("AGENTS.md", `${read("AGENTS.md")}`);
   const profile = JSON.parse(read("docaxioms.json"));
-  for (const bad of [{ ...profile, init: { ...profile.init, replaced: "bad" } }, { ...profile, init: "bad" }]) {
+  const run = (bad) => {
     write("docaxioms.json", JSON.stringify(bad));
-    const out = await onboard(root, bad);
-    assert.equal(out.replaced, null);
-    assert.equal(out.pending, null);
+    return onboard(root, bad);
+  };
+  for (const bad of [
+    { ...profile, init: { ...profile.init, replaced: "bad" } },
+    { ...profile, init: "bad" },
+    { ...profile, history: { ...profile.history, dir: "./docs/history" } },
+    { ...profile, ignore: "bad" },
+  ]) {
+    const out = await run(bad);
+    assert.deepEqual([out.replaced, out.pending], [null, null], JSON.stringify(bad));
     const said = out.failing.filter((one) => one.code === "check-not-run").map((one) => one.message.split(":")[0]);
     for (const name of ["files replaced at init", "settings looser than the template", "files still to retire", "the entry", "imports", "archives", "coverage"]) {
-      assert.ok(said.includes(name), name);
+      assert.ok(said.includes(name), `${name} ${JSON.stringify(bad)}`);
     }
-    assert.ok(!out.failing.some((one) => one.code === "uncovered"));
+    assert.ok(!out.failing.some((one) => one.code === "uncovered"), JSON.stringify(out.failing));
   }
-  const bad = { ...profile, decisions: { file: "./docs/decisions.md", id: "D-" } };
-  write("docaxioms.json", JSON.stringify(bad));
-  const out = await onboard(root, bad);
+  // What the comparison with the template reads, and nothing more: a command rule only makes a check stricter.
+  let out = await run({ ...profile, decisions: { file: "./docs/decisions.md", id: "D-" } });
   assert.ok(Array.isArray(out.replaced));
   assert.equal(out.pending, null);
+  out = await run({ ...profile, commands: [{ prefix: "npm run " }], init: { ...profile.init, docs: "./docs" } });
+  assert.equal(out.pending, null, "init.docs is read by the comparison");
+  out = await run({ ...profile, commands: [{ prefix: "npm run " }] });
+  assert.ok(Array.isArray(out.pending) && Array.isArray(out.replaced));
+  // The same on the command line.
+  write("docaxioms.json", JSON.stringify({ ...profile, init: "bad" }));
+  const cli = spawnSync(process.execPath, [CLI, "onboard", "--root", root], { encoding: "utf8" });
+  assert.equal(cli.status, 1);
+  assert.match(cli.stdout, /^replaced at init: unknown \(see the FAIL lines\)\n/);
+  assert.match(cli.stdout, /\nFAIL files replaced at init: not run: docaxioms.json has an invalid setting \(init\)/);
 });
 
 inProject("a new project has nothing for the owner to confirm, whatever its folders", async ({ root, run }) => {
@@ -1047,6 +1065,37 @@ test("an agent file named in other letters on disk than in git is renamed, whate
     out = await onboard(root, profile());
     assert.ok(out.failing.some((one) => one.code === "agent-file-name" && one.message.startsWith("agents.md:")), JSON.stringify(out.failing));
     assert.ok(!out.failing.some((one) => one.code === "profile-path"), JSON.stringify(out.failing));
+    // A finding names the file as the disk has it.
+    assert.ok(out.failing.filter((one) => one.code === "agent-file-name").every((one) => one.file === "agents.md"), JSON.stringify(out.failing));
+    // A right disk and a profile that names the entry in other letters: the profile is wrong, as for any path.
+    recase("agents.md", "AGENTS.md");
+    write: {
+      const wrong = { ...profile(), entries: profile().entries.map((one) => (one === "AGENTS.md" ? "agents.md" : one)) };
+      writeFileSync(join(root, "docaxioms.json"), JSON.stringify(wrong));
+      out = await onboard(root, wrong);
+    }
+    assert.ok(out.failing.some((one) => one.code === "profile-path"), JSON.stringify(out.failing));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The name of an agent file is the disk's, and onboard does not guess it: two agent files whose names differ only in case
+// are one too many, not one to rename onto the other (A6).
+test("an agent file with a twin in other letters is not told to take its twin's name", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-"));
+  try {
+    init(root, null);
+    const profile = JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8"));
+    mkdirSync(join(root, "sub"));
+    writeFileSync(join(root, "sub/AGENTS.md"), "# Sub\n");
+    writeFileSync(join(root, "sub/agents.md"), "# Sub too\n");
+    if (readdirSync(join(root, "sub")).length === 2) {
+      const out = await onboard(root, profile);
+      assert.deepEqual(out.failing.filter((one) => one.code === "agent-file-ambiguous").map((one) => one.file), ["sub/AGENTS.md"]);
+      assert.ok(!out.failing.some((one) => one.code === "agent-file-name"), JSON.stringify(out.failing));
+    }
+    else t.skip("this disk does not tell case apart");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

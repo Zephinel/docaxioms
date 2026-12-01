@@ -18,7 +18,7 @@ Mechanical acceptance passes when `npx --no-install docaxioms onboard` exits 0. 
 
 1. Read the axioms and `GUIDE.md`.
 2. Start from a commit that holds what `init` did, so that each later change shows in a diff. Ask first if you may not commit.
-3. Run `npx --no-install docaxioms onboard`. Its first line names the files `init` renamed; if it says unknown, a `FAIL` line says what could not be read, and if it says no record, `init` recorded nothing to rename here. Each `FAIL` line is work to do. A line that says `could not run` is not a fault in the documents: fix what stopped it, such as a file's permission, and run it again.
+3. Run `npx --no-install docaxioms onboard`. Its first line names the files `init` renamed. If it says unknown, a `FAIL` line says why: a file it could not read, or a setting in the profile that is not valid. If it says no record, the profile holds no record of `init`: a project `init` did not set up has nothing to rename; in one it did, get the record back from git. Each `FAIL` line is work to do. A line that says `could not run` is not a fault in the documents: fix what stopped it, such as a file's permission or an invalid setting, and run it again. A step that says `not run` waits on something that is not known; fix that first.
 
 While you move, the check can fail on the renamed files. `npx --no-install docaxioms check --report` does not fail on findings. It still fails when a check cannot run.
 
@@ -87,7 +87,7 @@ Then no current document may link to or import what you retired. Two records may
 
 ## 7. Settings looser than the template
 
-`onboard` prints one line for each setting that is looser than the template, or that it cannot compare. These lines do not fail. Show them to the owner, each with your reason. Undo the ones the owner refuses. (A0, A8)
+`onboard` prints one line for each setting that is looser than the template, or that it cannot compare. These lines do not fail; when the comparison itself cannot run, because a setting it reads is not valid, it says `not run` and fails until that setting is fixed. Show them to the owner, each with your reason. Undo the ones the owner refuses. (A0, A8)
 
 Record the ones the owner allows. Do this only after the owner said yes. (A0)
 

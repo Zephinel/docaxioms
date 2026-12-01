@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { agentName, check, decisionRows, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
 import { coreFiles } from "./manage.mjs";
 import { isAddress } from "./markdown.mjs";
-import { invalidKeys } from "./profile.mjs";
+import { invalidSettings } from "./profile.mjs";
 import { relaxations } from "./relaxations.mjs";
 
 const AGENTS = "AGENTS.md";
@@ -108,8 +108,11 @@ function roleFailures(p) {
   ];
   return roles.flatMap(([key, path]) => {
     const real = path === undefined ? undefined : actual(p, path);
-    // An agent file in other letters is renamed to its name, not written in the profile as it is: agent-file-name says so.
-    if (real !== undefined && agentName(path) && real.toLowerCase() === path.toLowerCase() && dirname(real) === dirname(path)) return [];
+    // An agent file the disk has in other letters is renamed to its name, not written in the profile as the disk has
+    // it: agent-file-name says so. A profile that names it in other letters than a right disk is wrong, as any path is.
+    const wrongOnDisk = real !== undefined && agentName(real) && basename(real) !== agentName(real) && real.toLowerCase() === path.toLowerCase()
+      && p.agentFiles.some((one) => identity(p, one) === real);
+    if (wrongOnDisk) return [];
     return real === undefined || real === path ? [] : [failure("profile-path",
       `docaxioms.json: names ${path} as ${key}, but the disk has ${real}, so the check does not see it in that role: write the path as the disk has it`, "docaxioms.json")];
   });
@@ -306,15 +309,15 @@ function coverageFailures(p, replaced) {
 }
 
 /**
- * The name `file` has in its folder on disk: a folder listing, not the path itself, so that a link is not followed and
- * a disk that ignores case still says how the name is written. The name as given when the folder cannot be listed.
+ * The names an agent file has in its folder on disk: a folder listing, not the path itself, so that a link is not
+ * followed and a disk that ignores case still says how the name is written. More than one when files that differ only
+ * in case stand side by side; undefined when the folder cannot be listed, so that the name is not known.
  */
-function nameOnDisk(p, file) {
+function namesOnDisk(p, file) {
   try {
-    const found = readdirSync(dirname(p.at(file))).filter((one) => one.toLowerCase() === basename(file).toLowerCase());
-    return found.length === 1 ? found[0] : basename(file);
+    return readdirSync(dirname(p.at(file))).filter((one) => one.toLowerCase() === basename(file).toLowerCase());
   } catch {
-    return basename(file);
+    return undefined;
   }
 }
 
@@ -323,18 +326,30 @@ function budgetFailures(p) {
   // Every agent file a tool loads, also one in other letters or a link; the check measures each under the name it stands
   // for, and a link straight to another of them as that file.
   const measured = new Set(p.measuredAgentFiles);
-  return p.agentFiles.flatMap((file) => {
+  const said = new Map();
+  for (const file of p.agentFiles) {
     const name = agentName(file);
-    // The name a tool finds is the one in the folder on disk, which git may record in other letters.
-    const disk = nameOnDisk(p, file);
     const where = dirname(file) === "." ? "" : `${dirname(file)}/`;
-    return [
-      ...(disk !== name ? [failure("agent-file-name", `${where}${disk}: a tool may look only for ${name}; rename it to ${name}`, file)]
-        : basename(file) !== name ? [failure("agent-file-name", `${file}: git records it in other letters than the disk has (${name}); record the new name with git mv`, file)] : []),
-      ...(!measured.has(file) || budgets.some((one) => measures(one, file)) ? []
-        : [failure("agent-file-unbudgeted", `${file}: is loaded into every session there, but no budget measures it; add it to "budgets" in docaxioms.json`, file)]),
-    ];
-  });
+    // The name a tool finds is the one in the folder on disk, which git may record in other letters.
+    const names = namesOnDisk(p, file);
+    const disk = names?.length === 1 ? `${where}${names[0]}` : file;
+    const say = (one) => said.set(`${one.code} ${one.file}`, one);
+    if (names === undefined) {
+      say(failure("check-not-run", `budgets: could not run: the folder of ${file} could not be read, so the name it has on disk is not known`, file));
+    } else if (names.length > 1) {
+      // One finding for the pair, whichever of them is listed first.
+      const both = names.sort().map((one) => `${where}${one}`);
+      say(failure("agent-file-ambiguous", `${both.join(" and ")}: agent files whose names differ only in case, of which a disk that ignores case keeps one; keep one`, both[0]));
+    } else if (basename(disk) !== name) {
+      say(failure("agent-file-name", `${disk}: a tool may look only for ${name}; rename it to ${name}`, disk));
+    } else if (basename(file) !== name) {
+      say(failure("agent-file-name", `${disk}: git records it as ${file}; record the name the disk has (git rm --cached ${file}, then git add ${disk})`, disk));
+    }
+    if (measured.has(file) && !budgets.some((one) => measures(one, file))) {
+      say(failure("agent-file-unbudgeted", `${disk}: is loaded into every session there, but no budget measures it; add it to "budgets" in docaxioms.json`, disk));
+    }
+  }
+  return [...said.values()];
 }
 
 /**
@@ -377,17 +392,27 @@ export async function onboard(root, given) {
   };
   // A step that needs what is unknown does not run either, and says so.
   const after = (needed, name, run) => (needed === null ? skip(name, "it needs what init replaced, which is not known") : step(name, run));
-  // A setting the profile holds but the checks could not read is dropped, so what rests on it is unknown, not absent.
-  const invalid = invalidKeys(given);
-  const moved = invalid.has("init")
-    ? skip("files replaced at init", 'docaxioms.json has an invalid "init" setting, so what init replaced is not known')
+  // A setting the profile holds but the checks could not read is dropped, so what reads it is unknown, not absent. Each
+  // step names what it reads; one setting inside another covers it, either way round.
+  const invalid = invalidSettings(given);
+  const covers = (one, other) => one.every((key, at) => at >= other.length || other[at] === key);
+  const unread = (reads, unless = () => false) => invalid.filter((path) => !unless(path) && reads.some((read) => covers(path, read)))
+    .map((path) => path.map((key) => key || '""').join("."));
+  const name = (paths) => `docaxioms.json has an invalid setting (${paths.join(", ")})`;
+  const unknownInit = unread([["init", "replaced"], ["history", "dir"], ["ignore"]]);
+  const moved = unknownInit.length
+    ? skip("files replaced at init", `${name(unknownInit)}, so what init replaced is not known`)
     : step("files replaced at init", () => {
       const replaced = transitions(p);
       return { replaced, moving: replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)) };
     });
   const replaced = moved?.replaced ?? null;
-  const allowances = invalid.size
-    ? skip("settings looser than the template", `docaxioms.json has invalid settings (${[...invalid].join(", ")}), so it cannot be compared with the template`)
+  // The comparison reads every setting the template holds, and not what only makes a check stricter.
+  const stricterOnly = (path) => ["commands", "codeExtensions", "sections", "codeToDocs", "evolutionary", "projectChecks"].includes(path[0])
+    || (path[0] === "core" && path.length > 1 && path[1] !== "dir");
+  const unknownTemplate = unread([[]], stricterOnly);
+  const allowances = unknownTemplate.length
+    ? skip("settings looser than the template", `${name(unknownTemplate)}, so it cannot be compared with the template`)
     : after(replaced, "settings looser than the template", () => relaxations(p, new Set(moved.moving), (path) => identity(p, path)));
   const failing = [
     step("the specification", () => coreFailures(p)),
