@@ -4,14 +4,14 @@
 // Per M2 (A6, A7), every check has a level:
 //   - "gate": predicate is precise; fails exit code 1 on any problem.
 //   - "aid":  review aid; prints findings and counts without failing exit code (unless --strict-aids).
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { toString } from "mdast-util-to-string";
 import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
-import { clash, extractLinkTargets, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
+import { clash, extractLinkTargets, isAddress, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { pinFindings } from "./pins.mjs";
 import { profileProblems, usableProfile } from "./profile.mjs";
 
@@ -22,6 +22,23 @@ const PACKAGE_VERSION = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The name, as written here, of the agent file `file` is in any letters, or undefined. */
+export const agentName = (file) => ["AGENTS.md", "CLAUDE.md"].find((name) => file.split("/").pop().toLowerCase() === name.toLowerCase());
+/** `file` under the name it stands for: an agent file in other letters as the agent file, any other file as itself. */
+const asNamed = (file) => (agentName(file) ? `${file.slice(0, file.lastIndexOf("/") + 1)}${agentName(file)}` : file);
+/**
+ * Whether a budget rule, as { files, exempt } matchers, measures `file`: by the name it has or the one it stands for, so
+ * that a rule written for either holds.
+ */
+export const measures = (rule, file) => {
+  const names = [file, asNamed(file)];
+  return names.some(rule.files) && !names.some(rule.exempt);
+};
+/**
+ * A pattern for a decision number as a word of its own: not part of a longer name such as foo-D-1 or D-1-beta. A dash
+ * on its own still bounds it, as in D-1--D-3.
+ */
+export const citing = (number) => `(?<!\\w|\\w-)${number}(?!\\w|-\\w)`;
 const asArray = (value) => (Array.isArray(value) ? value : value ? [value] : []);
 const safeDecode = (text) => {
   try { return decodeURIComponent(text); } catch { return text; }
@@ -54,6 +71,8 @@ const readmeOf = (folder) => (folder === "." ? "README.md" : `${folder}/README.m
  */
 export function resolveTarget(fromFile, rawPath) {
   const decoded = safeDecode(rawPath).replace(/\\/g, "/");
+  // A drive (`C:`) or a network share (`//server`) is a place on one machine, out of the repository on any system.
+  if (/^(?:[a-z]:|\/\/)/i.test(decoded)) return { path: decoded, outside: true };
   const joined = decoded.startsWith("/") ? decoded.replace(/^\/+/, "") || "." : join(dirname(fromFile), decoded);
   const path = normalize(joined).replace(/\\/g, "/").replace(/\/$/, "");
   return path === ".." || path.startsWith("../") || isAbsolute(path) ? { path, outside: true } : { path };
@@ -103,11 +122,11 @@ export function project(root, given) {
   const at = (file) => join(root, file);
   // A path can look inside the repository and still lead out of it through a symbolic link. So take the nearest part
   // of the path that exists and check where it really is, without looking at anything outside the repository.
-  const realRoot = realpathSync(root);
+  const realRoot = realpathSync.native(root);
   const inside = (path) => {
     for (let probe = at(path); ; probe = dirname(probe)) {
       try {
-        const real = realpathSync(probe);
+        const real = realpathSync.native(probe);
         return real === realRoot || real.startsWith(`${realRoot}${sep}`);
       } catch {
         // A broken symbolic link may point anywhere, so it counts as outside.
@@ -140,15 +159,19 @@ export function project(root, given) {
   const ignoredPath = (file) => file
     .split("/")
     .some((part, index, parts) => ignored.has(part) || ignored.has(parts.slice(0, index + 1).join("/")));
+  const walked = [];
   const walk = (dir = "", out = []) => {
     for (const name of readdirSync(at(dir || "."))) {
       const path = dir ? `${dir}/${name}` : name;
       if (ignored.has(name) || ignored.has(path) || name === ".DS_Store") continue;
       const stat = lstatSync(at(path));
-      if (stat.isSymbolicLink()) continue;
-      if (stat.isDirectory()) walk(path, out); else out.push(path);
+      if (stat.isSymbolicLink()) walked.push(path);
+      else if (stat.isDirectory()) walk(path, out); else out.push(path);
     }
     return out;
+  };
+  const isLink = (file) => {
+    try { return lstatSync(at(file)).isSymbolicLink(); } catch { return false; }
   };
   // What git ignores is not part of the project; without git, the profile's `ignore` is what there is.
   const listed = inGitRepo(root) ? git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).out : undefined;
@@ -157,11 +180,31 @@ export function project(root, given) {
       .split("\0")
       .filter((file) => file && has(file) && !lstatSync(at(file)).isSymbolicLink() && !ignoredPath(file))
     : walk();
+  // The files that are symbolic links, which `all` leaves out: a tool still loads an agent file that is one.
+  const linked = listed !== undefined
+    ? listed.split("\0").filter((file) => file && isLink(file) && !ignoredPath(file))
+    : walked;
 
   const inHistory = (file) => Boolean(profile.history) && file.startsWith(`${profile.history.dir}/`);
   // The core's content is its own repository's to check; here it only has to be the pinned version.
   const inCore = (file) => Boolean(profile.core?.dir) && file.startsWith(`${profile.core.dir}/`);
   const currentDocs = all.filter((file) => file.endsWith(".md") && !inHistory(file) && !inCore(file));
+  // An agent file is loaded however its name is written, and through a link that stays in the project.
+  const current = (file) => agentName(file) && !inHistory(file) && !inCore(file) && isFile(file);
+  const agentFiles = [...all, ...linked].filter(current);
+  // A link straight to another of these files is that file, measured once under that file's name; a link to anything
+  // else, history and the core too, is measured under its own. A file is known by what the disk says it is, so a name in
+  // other letters on a disk that ignores case, or through a linked folder, is the same file.
+  // As exact numbers: a file number on Windows may be past what a plain number holds. A disk that numbers no file (0)
+  // tells nothing, and then each link is measured under its own name.
+  const node = (path) => {
+    try { const { dev, ino } = lstatSync(path, { bigint: true }); return ino ? `${dev}:${ino}` : undefined; } catch { return undefined; }
+  };
+  const loaded = new Set(agentFiles.map((file) => node(at(file))).filter(Boolean));
+  const leadsToLoaded = (file) => {
+    try { return loaded.has(node(resolve(dirname(at(file)), readlinkSync(at(file))))); } catch { return false; }
+  };
+  const measuredAgentFiles = agentFiles.filter((file) => !linked.includes(file) || !leadsToLoaded(file));
   const code = all.filter((file) => !inCore(file) && (profile.codeExtensions ?? []).some((extension) => file.endsWith(extension)));
 
   const locate = (fromFile, rawPath) => {
@@ -169,9 +212,9 @@ export function project(root, given) {
     return target.outside || inside(target.path) ? target : { ...target, outside: true };
   };
   // Where a link target in `file` leads: { target, anchor, path, outside }. Undefined for a link to another site, one
-  // with a scheme or starting with `//`. A `?query` is not part of the path.
+  // with a scheme or starting with `//` (a drive is a path). A `?query` is not part of the path.
   const targetOf = (file, target) => {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("//")) return undefined;
+    if (isAddress(target)) return undefined;
     const [address, anchor] = target.split("#");
     const path = address.split("?")[0];
     return { target, anchor, ...(path ? locate(file, path) : { path: file }) };
@@ -197,9 +240,12 @@ export function project(root, given) {
     isFile,
     isFolder,
     all,
+    linked,
     inHistory,
     inCore,
     currentDocs,
+    agentFiles,
+    measuredAgentFiles,
     code,
     markdown,
     sections,
@@ -257,7 +303,8 @@ export function decisionRows(p) {
   }
 
   // Fallback: headerless pipe rows outside fenced code blocks and HTML comments.
-  const lines = md.withoutFencesAndComments.split("\n");
+  // The text keeps a leading byte order mark so that its offsets hold; as lines, the first one is read without it.
+  const lines = md.withoutFencesAndComments.replace(/^\uFEFF/, "").split("\n");
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
     if (rowsByLine.has(lineIndex)) continue;
     const line = lines[lineIndex];
@@ -488,7 +535,7 @@ const CHECKS = [
       const findings = rows
         .filter((row, index) => rows.findIndex((one) => one.name === row.name) !== index)
         .map((row) => found("decision-duplicate", `${row.name} has more than one row`, table, row.line));
-      const cite = new RegExp(`\\b${escape(id)}(\\d{1,4})\\b`, "g");
+      const cite = new RegExp(citing(`${escape(id)}(\\d{1,4})`), "g");
       const exempt = new RegExp(citeExempt ?? "^$");
       const missing = new Map();
       // Each row is looked at for its number, and each citation for its row.
@@ -673,7 +720,7 @@ const CHECKS = [
         // Only the folder's own index needs no status.
         for (const file of p.currentDocs.filter((name) => name.startsWith(`${research.dir}/`) && name !== `${research.dir}/README.md`)) {
           checked += 1;
-          if (!/^Status: open \(.+\)$/m.test(toLf(p.read(file)).split("\n").slice(0, 12).join("\n"))) {
+          if (!/^Status: open \(.+\)$/m.test(toLf(p.read(file)).replace(/^\uFEFF/, "").split("\n").slice(0, 12).join("\n"))) {
             findings.push(found("research-status", `${file}: open research must have \`Status: open (<item>)\` in its first lines; move done or dropped research to history`, file));
           } else if (!linked.has(file)) {
             findings.push(found("research-unlinked", `${file}: no open item in ${research.items} links to this research`, file));
@@ -738,7 +785,7 @@ const CHECKS = [
           if (!file.endsWith(".md") || !p.isFile(file)) { report("landing-not-document", `landing ${target} is not a Markdown document`); continue; }
           const text = anchor ? p.passage(file, anchor) : p.read(file);
           if (text === undefined) report("landing-anchor-missing", `landing ${target} names a heading that does not exist`);
-          else if (!new RegExp(`\\b${escape(name)}\\b`).test(text)) report("landing-unmentioned", `landing ${target} does not mention ${name}`);
+          else if (!new RegExp(citing(escape(name))).test(text)) report("landing-unmentioned", `landing ${target} does not mention ${name}`);
         }
         return problems;
       });
@@ -772,12 +819,13 @@ const CHECKS = [
     run: (p) => {
       const notes = [];
       let checked = 0;
+      // An agent file is measured under the name it stands for.
+      const candidates = [...new Set([...p.currentDocs, ...p.measuredAgentFiles])];
       const findings = (p.profile.budgets ?? []).flatMap((rule) => {
-        const isMatch = makeMatcher(rule.files);
-        const isExempt = makeMatcher(rule.exempt);
-        const measured = p.currentDocs.filter((file) => isMatch(file) && !isExempt(file));
+        const matchers = { files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) };
+        const measured = candidates.filter((file) => measures(matchers, file));
         checked += measured.length;
-        if (!measured.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document that is not exempt, so nothing was measured`);
+        if (!measured.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document or agent file that is not exempt, as measured under the name it stands for, so nothing was measured`);
         return measured
           .flatMap((file) => {
             const text = toLf(p.read(file));

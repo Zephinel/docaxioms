@@ -113,6 +113,7 @@ const FAULTS = [
   ["commands named", ({ add }) => add("README.md", "\nRun `make deploy`.\n")],
   ["commands named", ({ put }) => put("pkg.json", "{bad json"), { ...PROFILE, commands: [{ prefix: "run ", jsonFile: "pkg.json", key: "scripts" }] }],
   ["open research", ({ swap }) => swap("docs/ideas/wind.md", "open (wind)", "built")],
+  ["open research", ({ swap }) => swap("docs/ideas/wind.md", "Status: open (wind)", "\uFEFFStatus: open (wind)")],
   ["open research", ({ swap }) => swap("docs/todo.md", "[notes](ideas/wind.md)", "notes")],
   ["open research", ({ swap }) => swap("docs/old/first.md", "OUT OF DATE", "Fine")],
   ["every current document", ({ put }) => put("docs/lost.md", "# Lost\n")],
@@ -309,6 +310,7 @@ ALLOWED.push(
   ["a link to a heading of a folder's README", ({ put, add }) => { put("docs/README.md", "# Docs\n\n## Here\n"); add("docs/index.md", "\n[d](/docs#here)\n"); }],
   ["a path with a placeholder in its fragment", ({ add }) => add("README.md", "\nSee `weather/gone.py#<line>`.\n")],
   ["a path under a gone folder, written with ./", ({ add }) => add("README.md", "\nOnce `weather/./legacy/a.py`.\n")],
+  ["open research whose status line comes first, after a byte order mark", (p) => { p.put("docs/ideas/marked.md", "\uFEFFStatus: open (marked)\n\n# Marked\n"); p.add("docs/todo.md", "\n[m](ideas/marked.md)\n"); p.add("docs/index.md", "\n[m](ideas/marked.md)\n"); }],
   ["a word that starts with a command prefix that has no trailing space", ({ add }) => add("README.md", "\nThe `makefile` is plain.\n"), { ...PROFILE, commands: [{ prefix: "make", makefile: "Makefile" }] }],
   ["a link with a query", ({ add }) => add("docs/index.md", "\n[d](design.md?plain=1#1-cache)\n")],
   ["a history file whose definition target changes, with a backtick in its label", ({ swap }) => swap("docs/old/label.md", "../todo.md", "../design.md")],
@@ -813,7 +815,7 @@ test("a configured rule that matches nothing says so in a note (A6)", async () =
     sections: [...PROFILE.sections, { ...PROFILE.sections[0], files: "^nowhere/" }],
     codeToDocs: [...PROFILE.codeToDocs, { code: "nowhere/**", docs: ["docs/design.md"], base: "main" }],
   });
-  assert.deepEqual(notesOf(results, "documents with a size budget"), ['budget files "nowhere/*.md" match no current document that is not exempt, so nothing was measured']);
+  assert.deepEqual(notesOf(results, "documents with a size budget"), ['budget files "nowhere/*.md" match no current document or agent file that is not exempt, as measured under the name it stands for, so nothing was measured']);
   assert.deepEqual(notesOf(results, "cited sections"), ['section files "^nowhere/" match no code file, so nothing was searched for citations']);
   assert.deepEqual(notesOf(results, "code changed"), ['codeToDocs code "nowhere/**" matches no file, so no change can be noticed']);
   const plain = await runFixture(() => {});
@@ -897,7 +899,7 @@ test("a note for a rule that matches nothing is not given when a matching file w
   assert.deepEqual(deleted.notes, []);
   assert.equal(deleted.problems.length, 1);
   const exempt = (await runFixture(() => {}, { ...PROFILE, budgets: [{ files: "README.md", exempt: ["README.md"], maxLines: 1 }] })).find((r) => r.name.startsWith("documents with a size budget"));
-  assert.deepEqual(exempt.notes, ['budget files "README.md" match no current document that is not exempt, so nothing was measured']);
+  assert.deepEqual(exempt.notes, ['budget files "README.md" match no current document or agent file that is not exempt, as measured under the name it stands for, so nothing was measured']);
 });
 
 test("a check result of null, or with a hole in a list, is an error", async () => {
@@ -942,4 +944,23 @@ test("a project in a folder its repository ignores is checked file by file; a .g
   }, { ...PROFILE, history: { ...PROFILE.history, base: "v1" } });
   const history = tagged.find((r) => r.name.startsWith("a history file"));
   assert.deepEqual([history.notes, history.errors], [[], []]);
+});
+
+// Defect 33: a pin is written where its comment is, in a document that starts with a byte order mark too.
+test("a pin is written in place in a document that starts with a byte order mark", () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-"));
+  try {
+    const at = (file) => join(root, file);
+    for (const [file, text] of Object.entries(FILES)) {
+      mkdirSync(dirname(at(file)), { recursive: true });
+      writeFileSync(at(file), text);
+    }
+    const doc = "\uFEFF# Marked\n\n<!-- pin: weather/cli.py#L2-L3 -->\n";
+    writeFileSync(at("docs/marked.md"), doc);
+    appendFileSync(at("docs/index.md"), "\n[Marked](marked.md)\n");
+    syncPins(project(root, PROFILE), { write: true, files: ["docs/marked.md"] });
+    assert.equal(readFileSync(at("docs/marked.md"), "utf8"), doc.replace("#L2-L3 -->", `#L2-L3@${CLI_PIN} -->`));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

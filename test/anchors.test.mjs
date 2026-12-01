@@ -190,3 +190,27 @@ test("a link fragment is matched as written first, then percent-decoded", () => 
   assert.equal(passage(['<a id="%78"></a>', "", "One.", "", '<a id="x"></a>', "", "Two."], "%78"), "One.");
   assert.equal(passage(['<a id="x"></a>', "", "Two."], "%78"), "Two.");
 });
+
+// Defect 33: the parser drops a leading byte order mark from its offsets; what is cut from the text must not shift.
+test("a byte order mark shifts no comment and no code", () => {
+  const parsed = parseMarkdown("\uFEFF<!-- x -->\n\nsee `x` end\n");
+  assert.deepEqual(parsed.htmlComments.map(({ raw, open }) => ({ raw, open })), [{ raw: "<!-- x -->", open: false }]);
+  assert.equal(parsed.withoutCode.split("\n")[2], "see     end");
+});
+
+// Defect 33, the other parser paths: every offset the parser gives lands on the text as written, and a byte order mark
+// changes nothing the Markdown means.
+test("a byte order mark shifts no link target and changes no first block", async () => {
+  const { rewriteDestinations, withoutLinkTargets } = await import("../src/markdown.mjs");
+  assert.equal(withoutLinkTargets("\uFEFFUse [abc](one.md) now.\n"), "\uFEFFUse [abc]() now.\n");
+  assert.equal(rewriteDestinations("\uFEFFUse [abc](one.md) now.\n", () => "two.md"), "\uFEFFUse [abc](two.md) now.\n");
+  for (const text of ["   # Title\n", "   - one\n", "   <div>x</div>\n"]) {
+    const types = (source) => parseMarkdown(source).tree.children.map((node) => node.type);
+    assert.deepEqual(types(`\uFEFF${text}`), types(text), text);
+  }
+  assert.deepEqual(parseMarkdown("\uFEFF   # Title\n").anchors.map((one) => one.name), ["title"]);
+});
+
+test("a byte order mark is not part of the first line's text", () => {
+  assert.equal(parseMarkdown("\uFEFF## Landed\n\nD-1.\n").sections[0].line, "## Landed");
+});

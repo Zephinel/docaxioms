@@ -1,7 +1,7 @@
 // What a profile allows that the template it started from does not, and which of it the project's decisions record.
 // One difference is one line of JSON. A confirmation holds that line, so a value that changes is confirmed again.
 // This only reads what the repository says: it cannot tell who approved anything.
-import { decisionRows } from "./check.mjs";
+import { citing, decisionRows } from "./check.mjs";
 import { docsFolder, templateProfile } from "./manage.mjs";
 
 const BLOCK = "docaxioms-allow";
@@ -136,7 +136,7 @@ function recorded(p, moving, identity) {
         if (document.hasBlock(BLOCK)) notes.push(`${name}: lands on ${target}, which is not a heading, so no ${BLOCK} block is read there`);
         continue;
       }
-      if (!new RegExp(`\\b${escape(name)}\\b`).test(section.text)) {
+      if (!new RegExp(citing(escape(name))).test(section.text)) {
         if (section.blocks.length) notes.push(`${name}: the ${BLOCK} block under ${target} is not read: mention ${name} under that heading, before the next one`);
         continue;
       }

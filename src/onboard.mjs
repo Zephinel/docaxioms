@@ -2,8 +2,9 @@
 // state: everything is read from the repository each time.
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { check, decisionRows, logFiles, makeMatcher, project, reachableFrom } from "./check.mjs";
+import { agentName, check, decisionRows, logFiles, makeMatcher, measures, project, reachableFrom } from "./check.mjs";
 import { coreFiles } from "./manage.mjs";
+import { isAddress } from "./markdown.mjs";
 import { relaxations } from "./relaxations.mjs";
 
 const AGENTS = "AGENTS.md";
@@ -11,9 +12,7 @@ const BRIDGE = "CLAUDE.md";
 const SPECIFICATION = ["AXIOMS.lock.md", "GUIDE.md"];
 // The files a tool loads on its own, in any case of letters: a file system that ignores case gives either.
 const named = (file, name) => basename(file).toLowerCase() === name.toLowerCase();
-// The name, as written here, of the agent file `file` is in any letters, or undefined.
-const isAgent = (file) => [AGENTS, BRIDGE].find((name) => named(file, name));
-const isAgentFile = (file) => Boolean(isAgent(file));
+const isAgentFile = (file) => Boolean(agentName(file));
 
 const failure = (code, message, file) => ({ code, message, ...(file !== undefined && { file }) });
 
@@ -56,12 +55,12 @@ function fileAt(p, path) {
  */
 function resolveImport(p, from, written) {
   const markdown = /\.md$/i.test(written);
-  // A scheme has two letters or more; one letter and a colon is a drive.
-  if (/^[a-z][a-z0-9+.-]+:|^\/\//i.test(written)) return undefined;
   if (/^~(?:$|[^/\\\s]*[/\\])/.test(written)) return { written, problem: "outside" };
   const target = isAbsolute(written) ? written : join(dirname(from), written);
   const file = fileAt(p, target);
   if (file !== undefined) return { written, path: file };
+  // A file is a file first; then a scheme makes it an address (a drive is a path).
+  if (isAddress(written)) return undefined;
   if (!markdown) return undefined;
   // Where the nearest part of it that is there really is: in the project, the file is missing; else it leads out.
   let probe = resolve(p.root, target);
@@ -169,7 +168,7 @@ const IMPORT_LINE = /^@[^#\s]\S*$/;
  */
 function entryFailures(p, replaced) {
   const failures = [];
-  const unread = "is not a file the check reads (a link, not a file, ignored by git, or under \"ignore\"), so nothing measures it";
+  const unread = "is not a document the check reads (a link, not a file, ignored by git, or under \"ignore\"), so the document checks do not see it";
   if (!there(p.at(AGENTS))) {
     failures.push(failure("entry-missing", `${AGENTS}: does not exist: write the entry, with links to the specification`, AGENTS));
   } else if (!isRead(p, AGENTS)) {
@@ -305,14 +304,16 @@ function coverageFailures(p, replaced) {
 
 function budgetFailures(p) {
   const budgets = (p.profile.budgets ?? []).map((rule) => ({ files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) }));
-  const measured = new Set(p.currentDocs);
-  // Every file of these names, also one whose name the check does not take for Markdown.
-  return p.all.filter((file) => isAgentFile(file) && !p.inHistory(file) && !p.inCore(file)).flatMap((file) => {
-    const said = (why) => [failure("agent-file-unbudgeted", `${file}: is loaded into every session there, but ${why}`, file)];
-    const name = isAgent(file);
-    const rename = basename(file) === name ? "" : `rename it to ${name}, or `;
-    if (!measured.has(file)) return said(`the check reads only names that end in .md, so nothing measures it: rename it to ${name}`);
-    return budgets.some((one) => one.files(file) && !one.exempt(file)) ? [] : said(`no budget measures it: ${rename}add it to "budgets" in docaxioms.json`);
+  // Every agent file a tool loads, also one in other letters or a link; the check measures each under the name it stands
+  // for, and a link straight to another of them as that file.
+  const measured = new Set(p.measuredAgentFiles);
+  return p.agentFiles.flatMap((file) => {
+    const name = agentName(file);
+    return [
+      ...(basename(file) === name ? [] : [failure("agent-file-name", `${file}: a tool may look only for ${name}; rename it to ${name}`, file)]),
+      ...(!measured.has(file) || budgets.some((one) => measures(one, file)) ? []
+        : [failure("agent-file-unbudgeted", `${file}: is loaded into every session there, but no budget measures it; add it to "budgets" in docaxioms.json`, file)]),
+    ];
   });
 }
 
