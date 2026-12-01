@@ -160,6 +160,8 @@ export function parseMarkdown(text) {
     return [];
   };
   const passage = (anchor) => named(anchor)[0]?.passage;
+  // Where the place `anchor` names starts in the text: one offset for every name of one place.
+  const place = (anchor) => named(anchor)[0]?.at;
   // What stands under the heading `anchor` names, before the next heading of any level and inside what holds it: its
   // source, and what each of its code blocks marked `lang` holds. Undefined when the anchor names no heading.
   const under = (anchor, lang) => {
@@ -196,6 +198,7 @@ export function parseMarkdown(text) {
     linkSites: () => linkSitesIn(tree),
     linksIn,
     passage,
+    place,
     under,
     hasBlock: has,
     anchors,

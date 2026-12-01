@@ -178,6 +178,7 @@ export function project(root, given) {
   };
   const sections = (file) => markdown(file).sections;
   const passage = (file, anchor) => markdown(file).passage(anchor);
+  const place = (file, anchor) => markdown(file).place(anchor);
   const links = (file) => markdown(file)
     .linkSites()
     .map(({ url, line, image }) => {
@@ -203,6 +204,7 @@ export function project(root, given) {
     markdown,
     sections,
     passage,
+    place,
     links,
     targetOf,
     inside,
