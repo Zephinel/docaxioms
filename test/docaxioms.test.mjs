@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { check, project } from "../src/check.mjs";
 import { checkCommand, init, packageVersion, source, update } from "../src/manage.mjs";
 import { parseMarkdown } from "../src/markdown.mjs";
+import { slug } from "github-slugger";
 import { toString } from "mdast-util-to-string";
 import { visit } from "unist-util-visit";
 
@@ -622,9 +623,10 @@ test("the template entry leads to each part of the guide by name, not to the who
   const entry = parseMarkdown(at("templates/AGENTS.md"));
   const guideText = parseMarkdown(at("core/GUIDE.md"));
   const parts = new Map(guideText.sections.filter((one) => one.top && one.level === 2).map((one) => [one.anchor, one.title]));
-  // A part is linked by its title's anchor, so no two parts share a title: the second would be named only by a number.
-  const titles = guideText.sections.filter((one) => one.top && one.level === 2).map((one) => one.title.toLowerCase());
-  assert.deepEqual(titles.filter((one, at) => titles.indexOf(one) !== at), []);
+  // A part is linked by its title's anchor, so each part's anchor is its title's own: a part whose title reads like an
+  // earlier one's would be named only by a number added to it.
+  assert.deepEqual(guideText.sections.filter((one) => one.top && one.level === 2 && one.anchor !== slug(one.title))
+    .map((one) => `${one.title} is #${one.anchor}, not #${slug(one.title)}`), []);
   // Every link, written inline or by reference, with its target as the entry's folder reads it.
   const [title, first] = entry.tree.children;
   assert.deepEqual([title.type, first.type], ["heading", "paragraph"]);
@@ -763,6 +765,8 @@ inProject("a decision row with no header is read on the first line after a byte 
 test("every page of the walkthrough says it is a snapshot and where the present is described", () => {
   const folder = join(dirname(fileURLToPath(import.meta.url)), "../walkthrough");
   for (const name of readdirSync(folder).filter((one) => one.endsWith(".html"))) {
-    assert.match(readFileSync(join(folder, name), "utf8"), /<\/h1>\n<p class="lead snapshot">.*href="\.\.\/README\.md".*href="\.\.\/core\/GUIDE\.md"/, name);
+    const banner = readFileSync(join(folder, name), "utf8").match(/<\/h1>\s*<p[^>]*class="[^"]*\bsnapshot\b[^"]*"[^>]*>([\s\S]*?)<\/p>/);
+    assert.ok(banner, `${name}: no snapshot banner right under its title`);
+    for (const target of ["../README.md", "../core/GUIDE.md"]) assert.ok(banner[1].includes(`href="${target}"`), `${name}: ${target}`);
   }
 });

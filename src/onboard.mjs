@@ -319,13 +319,13 @@ function budgetFailures(p) {
 
 /**
  * { replaced, failing, pending, recorded, notes, inferred }: what init renamed and where it is now (undefined when
- * there is no record of init, so that it is not known), everything that does not pass, what is looser than the
+ * there is no record of init; null when it could not be read, so that it is not known), everything that does not pass, what is looser than the
  * template (relaxations.mjs), and what could not be compared. Mechanical acceptance passes when `failing` is empty;
  * the rest does not change that. It does not show that what was moved is still right.
  */
 export async function onboard(root, given) {
   const results = await check(root, given);
-  const errors = results.flatMap(({ name, errors: why = [] }) => why.map((one) => failure("check-not-run", `${name}: could not run: ${one}`)));
+  const errors = results.flatMap(({ name, errors: reasons = [] }) => reasons.map((one) => failure("check-not-run", `${name}: could not run: ${one}`)));
   const gates = results
     .filter((result) => result.level !== "aid")
     .flatMap(({ name, findings }) => findings.map((one) => failure("check", `${name}: ${one.message}`, one.file)));
@@ -335,36 +335,40 @@ export async function onboard(root, given) {
     p = project(realpathSync(root), given);
   } catch (error) {
     // Every check has said why already; without them, say it here, so that this is never a pass.
-    return { failing: errors.length ? errors : [failure("check-not-run", error.message)], pending: [], recorded: { count: 0, by: [] }, notes };
+    return { failing: errors.length ? errors : [failure("check-not-run", error.message)], replaced: null, pending: null, recorded: null, notes };
   }
   // A step that cannot run, for instance on a file it cannot read, fails with why, as a check that cannot run does;
   // the other steps still run (A6).
+  // A step that does not run leaves what it would have found unknown, never "nothing": it returns null, and a step that
+  // needs its result does not run either, since it would report what it cannot know.
   const stopped = [];
-  const step = (name, run, otherwise = []) => {
+  const step = (name, run) => {
     try {
       return run();
     } catch (error) {
       stopped.push(failure("check-not-run", `${name}: could not run: ${why(error)}`));
-      return otherwise;
+      return null;
     }
   };
+  const after = (needed, name, run) => (needed === null ? null : step(name, run));
   const replaced = step("files replaced at init", () => transitions(p));
-  const moving = replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to));
-  const allowances = step("settings looser than the template", () => relaxations(p, new Set(moving), (path) => identity(p, path)),
-    { pending: [], recorded: { count: 0, by: [] }, notes: [] });
+  const moving = after(replaced, "files replaced at init", () => replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
+  const allowances = after(moving, "settings looser than the template", () => relaxations(p, new Set(moving), (path) => identity(p, path)));
   const failing = [
-    ...step("the specification", () => coreFailures(p)),
-    ...step("the roles of the profile", () => roleFailures(p)),
-    ...step("files replaced at init", () => transitionFailures(replaced)),
-    ...step("the entry", () => entryFailures(p, replaced)),
-    ...step("imports", () => importFailures(p, replaced)),
-    ...step("archives", () => archiveFailures(p, replaced)),
-    ...step("coverage", () => coverageFailures(p, replaced)),
-    ...step("budgets", () => budgetFailures(p)),
-  ];
+    step("the specification", () => coreFailures(p)),
+    step("the roles of the profile", () => roleFailures(p)),
+    after(replaced, "files still to retire", () => transitionFailures(replaced)),
+    after(replaced, "the entry", () => entryFailures(p, replaced)),
+    after(replaced, "imports", () => importFailures(p, replaced)),
+    after(replaced, "archives", () => archiveFailures(p, replaced)),
+    after(replaced, "coverage", () => coverageFailures(p, replaced)),
+    step("budgets", () => budgetFailures(p)),
+  ].flatMap((one) => one ?? []);
   return {
-    ...allowances,
-    notes: [...notes, ...allowances.notes],
+    pending: allowances?.pending ?? null,
+    recorded: allowances?.recorded ?? null,
+    ...(allowances?.inferred !== undefined && { inferred: allowances.inferred }),
+    notes: [...notes, ...(allowances?.notes ?? [])],
     replaced: p.profile.init ? replaced : undefined,
     failing: [...errors, ...gates, ...stopped, ...failing],
   };
