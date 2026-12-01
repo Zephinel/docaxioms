@@ -301,6 +301,7 @@ inProject("an invalid setting in the profile leaves what reads it unknown, not a
   for (const bad of [
     { ...profile, init: { ...profile.init, replaced: "bad" } },
     { ...profile, init: "bad" },
+    { ...profile, init: { docs: profile.init.docs, replace: { "AGENTS.md": "AGENTS.project.md" } } },
     { ...profile, history: { ...profile.history, dir: "./docs/history" } },
     { ...profile, ignore: "bad" },
   ]) {
