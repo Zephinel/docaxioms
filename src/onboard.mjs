@@ -2,7 +2,7 @@
 // state: everything is read from the repository each time.
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { agentName, check, decisionRows, logFiles, makeMatcher, measures, project, reachableFrom } from "./check.mjs";
+import { agentName, check, decisionRows, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
 import { coreFiles } from "./manage.mjs";
 import { isAddress } from "./markdown.mjs";
 import { relaxations } from "./relaxations.mjs";
@@ -337,24 +337,35 @@ export async function onboard(root, given) {
     // Every check has said why already; without them, say it here, so that this is never a pass.
     return { failing: errors.length ? errors : [failure("check-not-run", error.message)], pending: [], recorded: { count: 0, by: [] }, notes };
   }
-  const replaced = transitions(p);
+  // A step that cannot run, for instance on a file it cannot read, fails with why, as a check that cannot run does;
+  // the other steps still run (A6).
+  const stopped = [];
+  const step = (name, run, otherwise = []) => {
+    try {
+      return run();
+    } catch (error) {
+      stopped.push(failure("check-not-run", `${name}: could not run: ${why(error)}`));
+      return otherwise;
+    }
+  };
+  const replaced = step("files replaced at init", () => transitions(p));
   const moving = replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to));
-  const allowances = relaxations(p, new Set(moving), (path) => identity(p, path));
+  const allowances = step("settings looser than the template", () => relaxations(p, new Set(moving), (path) => identity(p, path)),
+    { pending: [], recorded: { count: 0, by: [] }, notes: [] });
+  const failing = [
+    ...step("the specification", () => coreFailures(p)),
+    ...step("the roles of the profile", () => roleFailures(p)),
+    ...step("files replaced at init", () => transitionFailures(replaced)),
+    ...step("the entry", () => entryFailures(p, replaced)),
+    ...step("imports", () => importFailures(p, replaced)),
+    ...step("archives", () => archiveFailures(p, replaced)),
+    ...step("coverage", () => coverageFailures(p, replaced)),
+    ...step("budgets", () => budgetFailures(p)),
+  ];
   return {
     ...allowances,
     notes: [...notes, ...allowances.notes],
     replaced: p.profile.init ? replaced : undefined,
-    failing: [
-      ...errors,
-      ...gates,
-      ...coreFailures(p),
-      ...roleFailures(p),
-      ...transitionFailures(replaced),
-      ...entryFailures(p, replaced),
-      ...importFailures(p, replaced),
-      ...archiveFailures(p, replaced),
-      ...coverageFailures(p, replaced),
-      ...budgetFailures(p),
-    ],
+    failing: [...errors, ...gates, ...stopped, ...failing],
   };
 }

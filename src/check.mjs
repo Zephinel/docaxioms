@@ -977,7 +977,7 @@ const result = (name, axioms, level, { findings = [], notes = [], errors = [], c
 });
 
 /** Any thrown value as text, even null or an object without a prototype; this function itself never throws. */
-function why(error) {
+export function why(error) {
   try { return error instanceof Error ? error.message : String(error); } catch { return "a value that could not be turned into text"; }
 }
 

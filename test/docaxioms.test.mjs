@@ -622,6 +622,9 @@ test("the template entry leads to each part of the guide by name, not to the who
   const entry = parseMarkdown(at("templates/AGENTS.md"));
   const guideText = parseMarkdown(at("core/GUIDE.md"));
   const parts = new Map(guideText.sections.filter((one) => one.top && one.level === 2).map((one) => [one.anchor, one.title]));
+  // A part is linked by its title's anchor, so no two parts share a title: the second would be named only by a number.
+  const titles = guideText.sections.filter((one) => one.top && one.level === 2).map((one) => one.title.toLowerCase());
+  assert.deepEqual(titles.filter((one, at) => titles.indexOf(one) !== at), []);
   // Every link, written inline or by reference, with its target as the entry's folder reads it.
   const [title, first] = entry.tree.children;
   assert.deepEqual([title.type, first.type], ["heading", "paragraph"]);
@@ -754,4 +757,12 @@ inProject("a decision row with no header is read on the first line after a byte 
   // Only the mark at the start of the file is one; further down it is text, and the line is not a row.
   writeFileSync(at("docs/decisions.md"), "# Decisions\n\n\uFEFF| D-1 | Size | Small | active | [here](README.md) |\n");
   assert.notDeepEqual(await failing(root, profile()), []);
+});
+
+// The walkthrough is a record of one commit: every page says so, and where the present is described (A3, A5).
+test("every page of the walkthrough says it is a snapshot and where the present is described", () => {
+  const folder = join(dirname(fileURLToPath(import.meta.url)), "../walkthrough");
+  for (const name of readdirSync(folder).filter((one) => one.endsWith(".html"))) {
+    assert.match(readFileSync(join(folder, name), "utf8"), /<\/h1>\n<p class="lead snapshot">.*href="\.\.\/README\.md".*href="\.\.\/core\/GUIDE\.md"/, name);
+  }
 });
