@@ -413,11 +413,12 @@ export async function onboard(root, given) {
   };
   // Documents: which files are current, and which of them are records.
   const docs = [["ignore"], ["core", "dir"], ["history", "dir"]];
-  // A profile with no record of init renamed nothing, whatever else is wrong in it.
-  const moved = given?.init == null ? { replaced: [], moving: [] } : run("files replaced at init", [["init", "replaced"], ["ignore"], ["history", "dir"]], () => {
+  // A profile with no record of init renamed nothing, whatever else is wrong in it. Any other wrong key of the record,
+  // such as a misspelt `replaced`, leaves what it renamed unknown.
+  const moved = given?.init == null ? { replaced: [], moving: [] } : run("files replaced at init", [["init"], ["ignore"], ["history", "dir"]], () => {
     const found = transitions(p);
     return { replaced: found, moving: found.filter((one) => one.state === "here").map((one) => identity(p, one.to)) };
-  });
+  }, { unless: (path) => path[0] === "init" && path[1] === "docs" });
   replaced = moved?.replaced ?? null;
   const allowances = run("settings looser than the template", [[]],
     () => relaxations(p, new Set(moved.moving), (path) => identity(p, path)), { needsInit: true, unless: notCompared });
