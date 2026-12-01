@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 import { check } from "../src/check.mjs";
 import { checkCommand, init, packageVersion, source, update } from "../src/manage.mjs";
 import { parseMarkdown } from "../src/markdown.mjs";
+import { toString } from "mdast-util-to-string";
+import { visit } from "unist-util-visit";
 
 const CLI = fileURLToPath(new URL("../bin/docaxioms.mjs", import.meta.url));
 
@@ -612,12 +614,24 @@ inProject("a new project's profile reaches the documents and agent files of its 
   }
 });
 
-// The entry asks for the axioms and the stage card up front, and for each part of the guide only when a task reaches it.
-test("the template entry leads to each part of the guide, not to the whole of it in order", () => {
-  const entry = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../templates/AGENTS.md"), "utf8");
-  const guide = parseMarkdown(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../core/GUIDE.md"), "utf8"));
-  const parts = guide.anchors.filter((one) => one.heading && one.line > 1).map((one) => one.name);
-  const linked = new Set(parseMarkdown(entry).links().filter((url) => url.startsWith("docaxioms/GUIDE.md#")).map((url) => url.split("#")[1]));
-  assert.deepEqual(parts.filter((name) => !linked.has(name)), []);
-  assert.doesNotMatch(entry, /in this order/i);
+// The entry asks for the axioms, the stage card and the index up front, and for each part of the guide only when a task
+// reaches it, by the name of that part.
+test("the template entry leads to each part of the guide by name, not to the whole of it in order", () => {
+  const at = (file) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", file), "utf8");
+  const entry = parseMarkdown(at("templates/AGENTS.md"));
+  const parts = new Map(parseMarkdown(at("core/GUIDE.md")).sections.filter((one) => one.level === 2).map((one) => [one.anchor, one.title]));
+  const links = [];
+  visit(entry.tree, "link", (node) => {
+    links.push({ url: node.url, text: toString(node), first: node.position.start.line === 3 });
+  });
+  const guide = links.filter(({ url }) => url.startsWith("docaxioms/GUIDE.md"));
+  // Up front: the axioms, the card and the index, and the part of the guide that says to read them.
+  assert.deepEqual(links.filter(({ first }) => first).map(({ url }) => url),
+    ["docaxioms/AXIOMS.lock.md", "CURRENT.md", "docs/README.md", "docaxioms/GUIDE.md#before-work"]);
+  // The guide as a whole is linked once; every other link to it names a part, by that part's title.
+  assert.equal(guide.filter(({ url }) => !url.includes("#")).length, 1);
+  for (const { url, text } of guide.filter(({ url: one }) => one.includes("#"))) {
+    assert.equal(text, parts.get(url.split("#")[1]), url);
+  }
+  assert.deepEqual([...parts.keys()].filter((name) => !guide.some(({ url }) => url.endsWith(`#${name}`))), []);
 });
