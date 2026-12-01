@@ -240,19 +240,35 @@ test("every key of the template profile has a rule for what is looser than it", 
   ]);
 });
 
-// A file that cannot be read fails the step that reads it, as a check that cannot run does; the other steps still run (A6).
-test("a current document that cannot be read fails onboard, and does not stop it", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+// A file that cannot be read fails the step that reads it, as a check that cannot run does; the other steps still run,
+// and what a step could not find out is unknown, never "nothing" (A6).
+test("a current document that cannot be read fails onboard's steps that read it, and no others", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "docaxioms-"));
+  const steps = ["files replaced at init", "settings looser than the template", "the specification", "the roles of the profile",
+    "files still to retire", "the entry", "imports", "archives", "coverage", "budgets"];
   try {
     init(root, null);
-    for (const file of ["docs/notes.md", "docaxioms/GUIDE.md"]) {
-      writeFileSync(join(root, "docs/notes.md"), "# Notes\n");
+    writeFileSync(join(root, "docs/notes.md"), "# Notes\n");
+    for (const [file, stopped] of [
+      ["docs/notes.md", ["imports", "archives"]],
+      ["docaxioms/GUIDE.md", ["the entry", "coverage"]],
+      ["AGENTS.md", ["the entry", "imports", "archives", "coverage"]],
+    ]) {
       chmodSync(join(root, file), 0o000);
       const out = await onboard(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")));
-      assert.ok(out.failing.some((one) => one.code === "check-not-run" && one.message.includes("could not run")), file);
-      assert.ok(Array.isArray(out.pending), file);
       chmodSync(join(root, file), 0o644);
+      const named = out.failing.filter((one) => one.code === "check-not-run").map((one) => one.message.split(": could not run")[0]);
+      assert.deepEqual(named.filter((one) => steps.includes(one)), stopped, file);
+      assert.ok(Array.isArray(out.replaced) && Array.isArray(out.pending), file);
     }
+    // A profile that cannot be read: what init replaced and what the owner is to confirm are unknown.
+    writeFileSync(join(root, "docaxioms.json"), "[]");
+    const out = await onboard(root, []);
+    assert.deepEqual([out.replaced, out.pending, out.recorded], [null, null, null]);
+    const cli = spawnSync(process.execPath, [CLI, "onboard", "--root", root], { encoding: "utf8" });
+    assert.equal(cli.status, 1);
+    assert.match(cli.stdout, /^replaced at init: unknown \(a step could not run\)\n/);
+    assert.match(cli.stdout, /\nowner to confirm: unknown \(a step could not run\)\n/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

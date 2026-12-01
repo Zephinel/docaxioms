@@ -71,7 +71,8 @@ const readmeOf = (folder) => (folder === "." ? "README.md" : `${folder}/README.m
  */
 export function resolveTarget(fromFile, rawPath) {
   const decoded = safeDecode(rawPath).replace(/\\/g, "/");
-  // A drive (`C:`) or a network share (`//server`) is a place on one machine, out of the repository on any system.
+  // A drive (`C:`) or a network share (`\\\\server`, read here as `//server`) is a place on one machine, out of the
+  // repository on any system. A link written `//host` is an address and is set aside before it gets here.
   if (/^(?:[a-z]:|\/\/)/i.test(decoded)) return { path: decoded, outside: true };
   const joined = decoded.startsWith("/") ? decoded.replace(/^\/+/, "") || "." : join(dirname(fromFile), decoded);
   const path = normalize(joined).replace(/\\/g, "/").replace(/\/$/, "");
@@ -1015,7 +1016,12 @@ export async function check(root, given) {
     const file = profile.projectChecks;
     // Project checks are code that runs: load them only from a file inside the repository, never through a link out.
     let own = [];
-    let failure = fileFault(p, file, "projectChecks");
+    let failure;
+    try {
+      failure = fileFault(p, file, "projectChecks");
+    } catch (error) {
+      failure = `${file}: ${why(error)}`;
+    }
     if (!failure) {
       try {
         own = (await import(pathToFileURL(p.at(file)).href)).default;
