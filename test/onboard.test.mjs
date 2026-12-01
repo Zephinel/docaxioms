@@ -305,7 +305,7 @@ inProject("an invalid setting in the profile leaves what reads it unknown, not a
     { ...profile, ignore: "bad" },
   ]) {
     const out = await run(bad);
-    assert.deepEqual([out.replaced, out.pending], [null, null], JSON.stringify(bad));
+    assert.deepEqual([out.replaced, out.pending, out.recorded], [null, null, null], JSON.stringify(bad));
     const said = out.failing.filter((one) => one.code === "check-not-run").map((one) => one.message.split(":")[0]);
     for (const name of ["files replaced at init", "settings looser than the template", "files still to retire", "the entry", "imports", "archives", "coverage"]) {
       assert.ok(said.includes(name), `${name} ${JSON.stringify(bad)}`);
@@ -320,6 +320,25 @@ inProject("an invalid setting in the profile leaves what reads it unknown, not a
   assert.equal(out.pending, null, "init.docs is read by the comparison");
   out = await run({ ...profile, commands: [{ prefix: "npm run " }] });
   assert.ok(Array.isArray(out.pending) && Array.isArray(out.replaced));
+  // Each step reads its own settings: one that is invalid stops that step, with why, instead of a wrong way to fix it.
+  for (const [bad, stopped, never] of [
+    [{ budgets: [{ files: "**/AGENTS.md", maxLines: 0 }] }, "budgets", "agent-file-unbudgeted"],
+    [{ core: { ...profile.core, version: 5 } }, "the specification", "core-pin"],
+    [{ log: 5 }, "archives", "archive-linked"],
+    [{ decisions: { file: "docs/decisions.md" } }, "imports", "import-history"],
+  ]) {
+    out = await run({ ...profile, ...bad });
+    assert.ok(out.failing.some((one) => one.message.startsWith(`${stopped}: not run: docaxioms.json has an invalid setting`)), JSON.stringify(bad));
+    assert.ok(!out.failing.some((one) => one.code === never), JSON.stringify(out.failing));
+  }
+  // An invalid setting is named as written, an empty key too.
+  out = await run({ ...profile, "": 1 });
+  assert.ok(out.failing.some((one) => one.message.includes('invalid setting ("")')), JSON.stringify(out.failing));
+  // A profile with no record of init renamed nothing, whatever else is wrong in it.
+  const { init: _, ...noInit } = profile;
+  out = await run({ ...noInit, ignore: "bad" });
+  assert.equal(out.replaced, undefined);
+  assert.ok(!out.failing.some((one) => one.message.startsWith("files replaced at init")), JSON.stringify(out.failing));
   // The same on the command line.
   write("docaxioms.json", JSON.stringify({ ...profile, init: "bad" }));
   const cli = spawnSync(process.execPath, [CLI, "onboard", "--root", root], { encoding: "utf8" });
@@ -1069,12 +1088,19 @@ test("an agent file named in other letters on disk than in git is renamed, whate
     assert.ok(out.failing.filter((one) => one.code === "agent-file-name").every((one) => one.file === "agents.md"), JSON.stringify(out.failing));
     // A right disk and a profile that names the entry in other letters: the profile is wrong, as for any path.
     recase("agents.md", "AGENTS.md");
-    write: {
-      const wrong = { ...profile(), entries: profile().entries.map((one) => (one === "AGENTS.md" ? "agents.md" : one)) };
-      writeFileSync(join(root, "docaxioms.json"), JSON.stringify(wrong));
-      out = await onboard(root, wrong);
-    }
-    assert.ok(out.failing.some((one) => one.code === "profile-path"), JSON.stringify(out.failing));
+    const wrong = { ...profile(), entries: profile().entries.map((one) => (one === "AGENTS.md" ? "agents.md" : one)) };
+    writeFileSync(join(root, "docaxioms.json"), JSON.stringify(wrong));
+    out = await onboard(root, wrong);
+    assert.ok(out.failing.some((one) => one.code === "profile-path" && one.message.includes("names agents.md as entries")), JSON.stringify(out.failing));
+    writeFileSync(join(root, "docaxioms.json"), JSON.stringify({ ...wrong, entries: profile().entries.map((one) => (one === "agents.md" ? "AGENTS.md" : one)) }));
+    // The disk right and git in other letters: record the disk's name in git.
+    recase("AGENTS.md", "agents.md");
+    execFileSync("git", ["rm", "-q", "--cached", "AGENTS.md"], { cwd: root });
+    execFileSync("git", ["add", "agents.md"], { cwd: root });
+    recase("agents.md", "AGENTS.md");
+    out = await onboard(root, profile());
+    const recorded = out.failing.find((one) => one.code === "agent-file-name");
+    assert.ok(recorded && recorded.file === "AGENTS.md" && recorded.message.includes("git rm --cached agents.md, then git add AGENTS.md"), JSON.stringify(out.failing));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1097,6 +1123,26 @@ test("an agent file with a twin in other letters is not told to take its twin's 
     }
     else t.skip("this disk does not tell case apart");
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// In a git repository a folder can be entered but not listed: the name of an agent file in it is then not known (A6).
+test("an agent file in a folder that cannot be listed is not given a guessed name", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-"));
+  try {
+    init(root, null);
+    mkdirSync(join(root, "sub"));
+    writeFileSync(join(root, "sub/AGENTS.md"), "# Sub\n");
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    chmodSync(join(root, "sub"), 0o111);
+    const out = await onboard(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")));
+    chmodSync(join(root, "sub"), 0o755);
+    assert.ok(out.failing.some((one) => one.code === "check-not-run" && one.message.startsWith("budgets: could not run: the folder of sub/AGENTS.md")), JSON.stringify(out.failing));
+    assert.ok(!out.failing.some((one) => one.code === "agent-file-name"), JSON.stringify(out.failing));
+  } finally {
+    chmodSync(join(root, "sub"), 0o755);
     rmSync(root, { recursive: true, force: true });
   }
 });
