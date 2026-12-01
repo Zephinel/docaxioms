@@ -274,6 +274,7 @@ inProject("init holds the specification in the folder it is given", async ({ roo
   assert.equal(existsSync(at("spec/core/AXIOMS.lock.md")), true);
   assert.match(read("AGENTS.md"), /\]\(spec\/core\/GUIDE\.md\)/);
   assert.match(read("AGENTS.md"), /npx --no-install docaxioms garden/);
+  assert.match(read("AGENTS.md"), /The files in `spec\/core\/` are pinned copies/);
   assert.deepEqual(await failing(root, profile()), []);
   update(root, "c2");
   assert.equal(profile().core.dir, "spec/core");
@@ -621,13 +622,12 @@ test("the template entry leads to each part of the guide by name, not to the who
   const entry = parseMarkdown(at("templates/AGENTS.md"));
   const guideText = parseMarkdown(at("core/GUIDE.md"));
   const parts = new Map(guideText.sections.filter((one) => one.top && one.level === 2).map((one) => [one.anchor, one.title]));
-  const definitions = new Map();
-  visit(entry.tree, "definition", (node) => { definitions.set(node.identifier, node.url); });
   // Every link, written inline or by reference, with its target as the entry's folder reads it.
-  const first = entry.tree.children.find((one) => one.type === "paragraph");
+  const [title, first] = entry.tree.children;
+  assert.deepEqual([title.type, first.type], ["heading", "paragraph"]);
   const links = [];
   const collect = (inFirst) => (node) => {
-    const url = node.type === "link" ? node.url : definitions.get(node.identifier) ?? "";
+    const url = node.type === "link" ? node.url : entry.definitions.get(node.identifier.toLowerCase()) ?? "";
     const [path, anchor] = url.replace(/^(\.\/)+/, "").split("#");
     links.push({ path, anchor, text: toString(node), first: inFirst });
   };
