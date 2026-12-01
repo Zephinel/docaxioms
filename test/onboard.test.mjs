@@ -90,8 +90,48 @@ inProject("a file renamed at init must be retired into history, not left and not
 inProject("the entry leads to the specification, and CLAUDE.md loads the entry and nothing old", async ({ root, read, write, run }) => {
   init(root, null);
   const entry = read("AGENTS.md");
-  write("AGENTS.md", entry.replace("docaxioms/GUIDE.md)", "docs/README.md)"));
+  write("AGENTS.md", entry.replace(/docaxioms\/GUIDE\.md(?:#[^)]*)?\)/g, "docs/README.md)"));
   assert.deepEqual(codes(await run()), ["entry-specification AGENTS.md"]);
+  // An entry that leads to parts of the guide leads to every part; one that links the whole guide only is enough.
+  const head = "# For agents\n\nRead [axioms](docaxioms/AXIOMS.lock.md), then [the guide](docaxioms/GUIDE.md).\n";
+  write("AGENTS.md", head);
+  assert.deepEqual((await run()).failing, []);
+  write("AGENTS.md", `${head}\n[Before work](docaxioms/GUIDE.md#before-work)\n`);
+  const partial = (await run()).failing;
+  assert.deepEqual(partial.map((one) => one.code), ["entry-guide-parts"]);
+  assert.match(partial[0].message, /not to #which-document-owns-what, #retire-a-document, #code-pins-review-aids-and-gardening, #accept-a-change, #a-new-rule-or-check, #the-profile: .*or link only the whole guide$/);
+  // A part is named as the link check reads its anchor: in any case, percent-encoded, or by reference. An image names
+  // nothing.
+  write("AGENTS.md", `${head}
+[a](docaxioms/GUIDE.md#BEFORE-WORK) [b][owns] ![c](docaxioms/GUIDE.md#retire-a-document)
+[d](./docaxioms/GUIDE.md#code-pins-review-aids-and-gardening) [e](docaxioms/GUIDE.md#accept-a-change)
+[f](docaxioms/GUIDE.md#a-new-rule-or-check) [g](docaxioms/GUIDE.md#the%2Dprofile)
+
+[owns]: docaxioms/GUIDE.md#which-document-owns-what
+`);
+  const imaged = (await run()).failing;
+  assert.deepEqual(imaged.map((one) => one.code), ["entry-guide-parts"]);
+  assert.match(imaged[0].message, /not to #retire-a-document: /);
+  // A guide that is not a file of the repository is not read for its parts; the other checks say what is wrong with it.
+  const guide = read("docaxioms/GUIDE.md");
+  write("AGENTS.md", `${head}\n[Before work](docaxioms/GUIDE.md#before-work)\n`);
+  const at = join(root, "docaxioms/GUIDE.md");
+  const unix = process.platform !== "win32";
+  for (const make of [
+    () => mkdirSync(at),
+    ...(unix ? [() => symlinkSync(join(tmpdir(), "nowhere.md"), at)] : []),
+  ]) {
+    rmSync(at, { recursive: true, force: true });
+    make();
+    const out = await run();
+    assert.ok(out.failing.length && !out.failing.some((one) => one.code === "entry-guide-parts"), JSON.stringify(out.failing));
+    rmSync(at, { recursive: true, force: true });
+  }
+  // Two parts that read the same are two parts.
+  write("docaxioms/GUIDE.md", `${guide}\n## Notes\n\nSame.\n\n## Notes\n\nSame.\n`);
+  write("AGENTS.md", `${entry}\n[Notes](docaxioms/GUIDE.md#notes)\n`);
+  assert.match((await run()).failing.find((one) => one.code === "entry-guide-parts")?.message ?? "", /not to #notes-1: /);
+  write("docaxioms/GUIDE.md", guide);
   write("AGENTS.md", entry);
 
   write("CLAUDE.md", "Read AGENTS.md first.\n");
@@ -203,7 +243,7 @@ test("every key of the template profile has a rule for what is looser than it", 
 inProject("a new project has nothing for the owner to confirm, whatever its folders", async ({ root, run }) => {
   init(root, null, { docs: "handbook", core: "spec/docaxioms" });
   const out = await run();
-  assert.deepEqual([out.pending, out.recorded, out.inferred], [[], { count: 0, by: [] }, undefined]);
+  assert.deepEqual([out.failing, out.pending, out.recorded, out.inferred], [[], [], { count: 0, by: [] }, undefined]);
 });
 
 inProject("what is looser than the template is listed, and what is stricter is not", async (project) => {

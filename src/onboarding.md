@@ -74,7 +74,7 @@ Then no current document may link to or import what you retired. Two records may
 
 ## 5. Agent files
 
-- `AGENTS.md` at the root links to the axioms and `GUIDE.md`.
+- `AGENTS.md` at the root links to the axioms and `GUIDE.md`. When it links any part of the guide, it links every second-level part, each by the task that reaches it, as the template does; one that links only the whole guide is enough. An entry that links the whole guide and one or two of its parts fails until it links them all or drops the parts. `onboard` checks that each part is linked, not that the line names the task that reaches it. (A3, M4)
 - `CLAUDE.md` at the root holds only import lines: one that is `@AGENTS.md`, and one for each renamed file until you retire it. Move anything else into `AGENTS.md`. It may also be a symbolic link to `AGENTS.md`. If nothing reads `CLAUDE.md`, delete it.
 - An `AGENTS.md` imports no file of the project. An import puts the whole file into the entry, past its budget; link the document, and readers open it when they need it. A `CLAUDE.md` in a subfolder imports only an `AGENTS.md` that the check reads. (A3, M4)
 - `onboard` reads every current document but the root `CLAUDE.md` for imports as written: `@` and a path, at the start of a line or after a space, outside code. An `@` word that names no file of the project and does not end in `.md` is a name or a package, not an import; an address such as `https:` is not one either. No import may lead to a missing file, out of the project (a home folder is outside), into history, or to a file still to retire. To name a file without importing it, write it as code. (A6)
