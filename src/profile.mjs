@@ -112,6 +112,11 @@ export function withoutNulls(value) {
     .map(([key, one]) => [key, key.startsWith("x-") ? one : withoutNulls(one)]));
 }
 
+/** The top-level keys of `profile` that hold an invalid setting: the checks drop it, so what depends on it is unknown (A6). */
+export function invalidKeys(profile) {
+  return new Set(isObject(profile) ? problemsOf(profile).map(({ drop }) => drop[0]).filter((key) => typeof key === "string") : []);
+}
+
 /** One message, starting with "docaxioms.json:", for each problem in `profile`. */
 export function profileProblems(profile) {
   return problemsOf(profile).map(({ text }) => `docaxioms.json: ${text}`);
