@@ -1,6 +1,6 @@
 # For agents
 
-Read [`core/AXIOMS.lock.md`](core/AXIOMS.lock.md), [`core/GUIDE.md`](core/GUIDE.md), [`core/GARDEN.md`](core/GARDEN.md), and [`README.md`](README.md). The axioms file is locked (AD-1).
+Read [`core/AXIOMS.lock.md`](core/AXIOMS.lock.md) and [`README.md`](README.md). The axioms file is locked (AD-1). Before changing what a part of [`core/GUIDE.md`](core/GUIDE.md) or [`core/GARDEN.md`](core/GARDEN.md) describes, read that part; before changing either file, read all of it.
 
 - This repository is the source of the pure-text specification that other projects hold as a pinned copy, so nothing in `core/` may name a project, another tool, a path of one, or a language; a test holds that for the words it lists (AD-2, AD-3, AD-4).
 - The guide and the garden page may name docaxioms' own commands, profile file and formats; the axioms name nothing of it (AD-15).

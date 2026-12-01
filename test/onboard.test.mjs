@@ -1,7 +1,7 @@
 // onboard: read-only mechanical acceptance of a project's move to docaxioms.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import test from "node:test";
@@ -238,6 +238,24 @@ test("every key of the template profile has a rule for what is looser than it", 
   assert.deepEqual(Object.keys(templateProfile()).sort(), [
     "budgets", "card", "codeExtensions", "decisions", "entries", "garden", "history", "log", "pathPrefixes", "reachable", "research",
   ]);
+});
+
+// A file that cannot be read fails the step that reads it, as a check that cannot run does; the other steps still run (A6).
+test("a current document that cannot be read fails onboard, and does not stop it", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-"));
+  try {
+    init(root, null);
+    for (const file of ["docs/notes.md", "docaxioms/GUIDE.md"]) {
+      writeFileSync(join(root, "docs/notes.md"), "# Notes\n");
+      chmodSync(join(root, file), 0o000);
+      const out = await onboard(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")));
+      assert.ok(out.failing.some((one) => one.code === "check-not-run" && one.message.includes("could not run")), file);
+      assert.ok(Array.isArray(out.pending), file);
+      chmodSync(join(root, file), 0o644);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 inProject("a new project has nothing for the owner to confirm, whatever its folders", async ({ root, run }) => {
