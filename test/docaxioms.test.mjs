@@ -619,19 +619,32 @@ inProject("a new project's profile reaches the documents and agent files of its 
 test("the template entry leads to each part of the guide by name, not to the whole of it in order", () => {
   const at = (file) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", file), "utf8");
   const entry = parseMarkdown(at("templates/AGENTS.md"));
-  const parts = new Map(parseMarkdown(at("core/GUIDE.md")).sections.filter((one) => one.level === 2).map((one) => [one.anchor, one.title]));
+  const guideText = parseMarkdown(at("core/GUIDE.md"));
+  const parts = new Map(guideText.sections.filter((one) => one.top && one.level === 2).map((one) => [one.anchor, one.title]));
+  const definitions = new Map();
+  visit(entry.tree, "definition", (node) => { definitions.set(node.identifier, node.url); });
+  // Every link, written inline or by reference, with its target as the entry's folder reads it.
+  const first = entry.tree.children.find((one) => one.type === "paragraph");
   const links = [];
-  visit(entry.tree, "link", (node) => {
-    links.push({ url: node.url, text: toString(node), first: node.position.start.line === 3 });
-  });
-  const guide = links.filter(({ url }) => url.startsWith("docaxioms/GUIDE.md"));
-  // Up front: the axioms, the card and the index, and the part of the guide that says to read them.
-  assert.deepEqual(links.filter(({ first }) => first).map(({ url }) => url),
+  const collect = (inFirst) => (node) => {
+    const url = node.type === "link" ? node.url : definitions.get(node.identifier) ?? "";
+    const [path, anchor] = url.replace(/^(\.\/)+/, "").split("#");
+    links.push({ path, anchor, text: toString(node), first: inFirst });
+  };
+  visit(first, ["link", "linkReference"], collect(true));
+  visit({ type: "root", children: entry.tree.children.filter((one) => one !== first) }, ["link", "linkReference"], collect(false));
+  const guide = links.filter(({ path }) => path === "docaxioms/GUIDE.md");
+  // Up front, in the first paragraph however it is wrapped: the axioms, the card and the index, and the part of the
+  // guide that says to read them.
+  assert.deepEqual(links.filter((one) => one.first).map(({ path, anchor }) => (anchor ? `${path}#${anchor}` : path)),
     ["docaxioms/AXIOMS.lock.md", "CURRENT.md", "docs/README.md", "docaxioms/GUIDE.md#before-work"]);
-  // The guide as a whole is linked once; every other link to it names a part, by that part's title.
-  assert.equal(guide.filter(({ url }) => !url.includes("#")).length, 1);
-  for (const { url, text } of guide.filter(({ url: one }) => one.includes("#"))) {
-    assert.equal(text, parts.get(url.split("#")[1]), url);
+  // The guide as a whole is linked once, after that; a link to one of its parts is named by that part's title, and
+  // every other anchor it names is in the guide.
+  assert.equal(guide.filter(({ anchor }) => !anchor).length, 1);
+  for (const { anchor, text } of guide.filter((one) => one.anchor)) {
+    if (parts.has(anchor)) assert.equal(text, parts.get(anchor), anchor);
+    else assert.ok(guideText.anchors.some((one) => one.name === anchor), `#${anchor} is not in the guide`);
   }
-  assert.deepEqual([...parts.keys()].filter((name) => !guide.some(({ url }) => url.endsWith(`#${name}`))), []);
+  // Every part of the guide is reached from the entry: a new part needs a line here, by the task that reaches it.
+  assert.deepEqual([...parts.keys()].filter((name) => !guide.some(({ anchor }) => anchor === name)), []);
 });

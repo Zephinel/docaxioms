@@ -92,6 +92,11 @@ inProject("the entry leads to the specification, and CLAUDE.md loads the entry a
   const entry = read("AGENTS.md");
   write("AGENTS.md", entry.replace(/docaxioms\/GUIDE\.md(?:#[^)]*)?\)/g, "docs/README.md)"));
   assert.deepEqual(codes(await run()), ["entry-specification AGENTS.md"]);
+  // An entry that leads to parts of the guide leads to every part; one that links the whole guide only is enough.
+  write("AGENTS.md", entry.replace(/\nOpen the part[^]*?\n\n/, "\n"));
+  assert.deepEqual(codes(await run()), ["entry-guide-parts AGENTS.md"]);
+  write("AGENTS.md", "# For agents\n\nRead [axioms](docaxioms/AXIOMS.lock.md), then [the guide](docaxioms/GUIDE.md).\n");
+  assert.deepEqual((await run()).failing, []);
   write("AGENTS.md", entry);
 
   write("CLAUDE.md", "Read AGENTS.md first.\n");
@@ -203,7 +208,7 @@ test("every key of the template profile has a rule for what is looser than it", 
 inProject("a new project has nothing for the owner to confirm, whatever its folders", async ({ root, run }) => {
   init(root, null, { docs: "handbook", core: "spec/docaxioms" });
   const out = await run();
-  assert.deepEqual([out.pending, out.recorded, out.inferred], [[], { count: 0, by: [] }, undefined]);
+  assert.deepEqual([out.failing, out.pending, out.recorded, out.inferred], [[], [], { count: 0, by: [] }, undefined]);
 });
 
 inProject("what is looser than the template is listed, and what is stricter is not", async (project) => {
