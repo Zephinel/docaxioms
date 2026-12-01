@@ -410,7 +410,9 @@ export function rewriteDestinations(text, change) {
 
 /** Blank ONLY fenced code blocks (``` / ~~~) from arbitrary text while preserving line numbers and indented code. */
 export function withoutFences(text) {
-  return text.replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, (block) => block.replace(/[^\n]/g, ""));
+  // A byte order mark at the start is not text: a fence on the first line still opens there.
+  const mark = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+  return mark + text.slice(mark.length).replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, (block) => block.replace(/[^\n]/g, ""));
 }
 
 /** Extract markdown link and image targets from a snippet using the same AST rules. */

@@ -177,14 +177,14 @@ try {
     const { replaced, failing, pending, recorded, notes, inferred } = await onboard(root, loadProfile(root));
     // First, what init replaced: a record that was cut short shows here and in the diff, nowhere else.
     const where = ({ from, to, archive, state }) => `${from} (${{ here: `still at ${to}`, retired: `retired to ${archive}`, unread: `at ${archive}, unread`, gone: `${to} is gone` }[state]})`;
-    console.log(`replaced at init: ${replaced === null ? "unknown (a step could not run)" : replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
+    console.log(`replaced at init: ${replaced === null ? "unknown (see the FAIL lines)" : replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
     for (const { message } of failing) console.log(`FAIL ${message}`);
     if (inferred !== undefined) {
       console.log(`note the documents folder was not recorded and cannot be verified; compared as if it were ${inferred}/, which may list too much or too little`);
     }
     for (const note of notes) console.log(`note ${note}`);
     // Reported, never a failure: whether to allow them is the owner's.
-    if (pending === null) console.log("owner to confirm: unknown (a step could not run)");
+    if (pending === null) console.log("owner to confirm: unknown, and so is what is recorded (see the FAIL lines)");
     if (pending?.length) {
       console.log(`compared with the template of docaxioms ${packageVersion()}; owner to confirm: ${pending.length}`);
       for (const line of pending) console.log(`  ${line}`);

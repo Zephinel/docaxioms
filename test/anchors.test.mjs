@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { check } from "../src/check.mjs";
-import { parseMarkdown } from "../src/markdown.mjs";
+import { parseMarkdown, withoutFences } from "../src/markdown.mjs";
 
 const passage = (lines, anchor = "x") => parseMarkdown(lines.join("\n")).passage(anchor);
 
@@ -213,4 +213,10 @@ test("a byte order mark shifts no link target and changes no first block", async
 
 test("a byte order mark is not part of the first line's text", () => {
   assert.equal(parseMarkdown("\uFEFF## Landed\n\nD-1.\n").sections[0].line, "## Landed");
+});
+
+// Defect 33: a byte order mark at the start is not text, so a fence on the first line still opens there.
+test("a fence on the first line is a fence after a byte order mark too", () => {
+  assert.equal(withoutFences("﻿```\nD-99\n```\n"), "﻿\n\n\n");
+  assert.equal(withoutFences("```\nD-99\n```\n"), "\n\n\n");
 });
