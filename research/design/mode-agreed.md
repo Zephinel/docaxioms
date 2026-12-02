@@ -1,5 +1,7 @@
 # 直管与委托两种模式：三方定稿（Claude、agy、Pi）
 
+第三种模式 balanced 与交互式 init 的增改见 [balanced-agreed.md](balanced-agreed.md)。
+
 前提：owner 的新需求（2026-12-01）——除现在的直管模式（direct），再有一种委托模式（delegated）：人只提需求、验收成果，agent 承担技术与文档 owner 的职责；工具仍要保证文档不过时、不腐化、在合适的时候更新。
 
 来源：[mode-brief1.md](mode-brief1.md) 到 [mode-brief20.md](mode-brief20.md)，两方各轮答复（agy-mode*、pi-mode*）。第 7 轮是合并稿，第 8 轮是定稿稿；第 9–19 轮逐条并入两方给出的失败输入，第 12 轮起两方没有方向分歧，只剩精确化；第 20–21 轮两方确认全文（第 21 轮 agy 一致，Pi 的唯一条件——写时 gate 的“改回”统一成“改动”——已照改）。下文只写定下的；被推翻的写法只留在各轮记录里（A4）。最后一节“实现注”是落地时照做的细节，不是设计取舍。
