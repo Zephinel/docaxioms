@@ -12,14 +12,44 @@ import { visit } from "unist-util-visit";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
+/**
+ * Whether a link or import target is an address of another site rather than a path: a scheme of two letters or more,
+ * or `//`. One letter and a colon is a drive.
+ */
+export const isAddress = (target) => /^(?:[a-z][a-z0-9+.-]+:|\/\/)/i.test(target);
+
 const safeDecode = (text) => {
   try { return decodeURIComponent(text); } catch { return text; }
 };
 
+// The parser drops one leading byte order mark and counts its offsets without it; a second one is text. Every offset
+// taken from the parser goes through `treeOf` or `tokensOf`, which move it by this much onto the text as written.
+const dropped = (text) => (text.startsWith("\uFEFF") ? 1 : 0);
+const moved = (point, by) => ({ ...point, offset: point.offset + by });
+
+/** The syntax tree of `text`, with every offset on the text as written. */
+function treeOf(text) {
+  const tree = parser.parse(text);
+  const by = dropped(text);
+  if (by) visit(tree, (node) => {
+    if (node.position) node.position = { ...node.position, start: moved(node.position.start, by), end: moved(node.position.end, by) };
+  });
+  return tree;
+}
+
+/** The parser's tokens of `text` in order, each as { type, start, end }, with offsets on the text as written. */
+function tokensOf(text) {
+  const by = dropped(text);
+  return postprocess(parse({ extensions: [gfm()] }).document().write(preprocess()(text, undefined, true)))
+    .filter(([kind]) => kind === "enter")
+    .map(([, token]) => ({ type: token.type, start: token.start.offset + by, end: token.end.offset + by }));
+}
+
 /** Parse a Markdown document once and expose AST-derived queries. */
 export function parseMarkdown(text) {
-  const tree = parser.parse(text);
-  const lines = text.split("\n");
+  const tree = treeOf(text);
+  // Lines are read as the text they hold, so the first one does not start with a byte order mark.
+  const lines = text.slice(dropped(text)).split("\n");
 
   const definitions = new Map();
   visit(tree, "definition", (node) => {
@@ -133,12 +163,10 @@ export function parseMarkdown(text) {
   const withoutCode = blankRanges(codeRanges, " ");
 
   // Source text with every code block, indented ones too, and all inline code blanked out, preserving lines. The code is
-  // filled with a letter, not a space, so that what follows it is still not at the start of a word. The parser drops
-  // one byte order mark and counts offsets without it.
-  const dropped = text.startsWith("\uFEFF") ? 1 : 0;
+  // filled with a letter, not a space, so that what follows it is still not at the start of a word.
   const allCode = [];
   visit(tree, ["code", "inlineCode"], (node) => {
-    if (node.position) allCode.push([node.position.start.offset + dropped, node.position.end.offset + dropped]);
+    if (node.position) allCode.push([node.position.start.offset, node.position.end.offset]);
   });
   const withoutAnyCode = blankRanges(allCode, "x");
 
@@ -345,15 +373,14 @@ const AUTOLINKS = new Set(["autolinkProtocol", "autolinkEmail"]);
  * text, so it stays too.
  */
 export function withoutLinkTargets(text) {
-  const events = postprocess(parse({ extensions: [gfm()] }).document().write(preprocess()(text, undefined, true)));
-  const entered = events.filter(([kind]) => kind === "enter").map(([, token]) => token);
+  const entered = tokensOf(text);
   const imageLabels = entered
     .filter((token, index) => token.type === "label" && entered[index - 1]?.type === "image")
-    .map((token) => [token.start.offset, token.end.offset]);
-  const inImageLabel = (token) => imageLabels.some(([start, end]) => token.start.offset >= start && token.end.offset <= end);
+    .map((token) => [token.start, token.end]);
+  const inImageLabel = (token) => imageLabels.some(([start, end]) => token.start >= start && token.end <= end);
   const ranges = entered
     .filter((token) => DESTINATIONS.has(token.type) || (AUTOLINKS.has(token.type) && !inImageLabel(token)))
-    .map((token) => [token.start.offset, token.end.offset])
+    .map((token) => [token.start, token.end])
     .sort((a, b) => a[0] - b[0]);
   let out = "";
   let cursor = 0;
@@ -369,13 +396,10 @@ const DESTINATION_STRINGS = new Set(["resourceDestinationString", "definitionDes
 
 /** `text` with each link, image and definition destination that `change` gives a new one for; nothing else changes. */
 export function rewriteDestinations(text, change) {
-  // The parser drops one byte order mark and counts offsets without it; a second one is text, as the check reads it.
-  const dropped = text.startsWith("\uFEFF") ? 1 : 0;
   let out = "";
   let cursor = 0;
-  for (const [kind, token] of postprocess(parse({ extensions: [gfm()] }).document().write(preprocess()(text, undefined, true)))) {
-    if (kind !== "enter" || !DESTINATION_STRINGS.has(token.type)) continue;
-    const [start, end] = [token.start.offset + dropped, token.end.offset + dropped];
+  for (const { type, start, end } of tokensOf(text)) {
+    if (!DESTINATION_STRINGS.has(type)) continue;
     const next = change(text.slice(start, end));
     if (next === undefined) continue;
     out += text.slice(cursor, start) + next;
@@ -386,7 +410,9 @@ export function rewriteDestinations(text, change) {
 
 /** Blank ONLY fenced code blocks (``` / ~~~) from arbitrary text while preserving line numbers and indented code. */
 export function withoutFences(text) {
-  return text.replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, (block) => block.replace(/[^\n]/g, ""));
+  // A byte order mark at the start is not text: a fence on the first line still opens there.
+  const mark = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+  return mark + text.slice(mark.length).replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, (block) => block.replace(/[^\n]/g, ""));
 }
 
 /** Extract markdown link and image targets from a snippet using the same AST rules. */

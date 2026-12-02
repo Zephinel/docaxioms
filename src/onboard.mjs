@@ -2,18 +2,18 @@
 // state: everything is read from the repository each time.
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { check, decisionRows, logFiles, makeMatcher, project, reachableFrom } from "./check.mjs";
+import { agentName, check, decisionRows, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
 import { coreFiles } from "./manage.mjs";
-import { relaxations } from "./relaxations.mjs";
+import { isAddress } from "./markdown.mjs";
+import { invalidSettings } from "./profile.mjs";
+import { notCompared, relaxations } from "./relaxations.mjs";
 
 const AGENTS = "AGENTS.md";
 const BRIDGE = "CLAUDE.md";
 const SPECIFICATION = ["AXIOMS.lock.md", "GUIDE.md"];
 // The files a tool loads on its own, in any case of letters: a file system that ignores case gives either.
 const named = (file, name) => basename(file).toLowerCase() === name.toLowerCase();
-// The name, as written here, of the agent file `file` is in any letters, or undefined.
-const isAgent = (file) => [AGENTS, BRIDGE].find((name) => named(file, name));
-const isAgentFile = (file) => Boolean(isAgent(file));
+const isAgentFile = (file) => Boolean(agentName(file));
 
 const failure = (code, message, file) => ({ code, message, ...(file !== undefined && { file }) });
 
@@ -56,12 +56,12 @@ function fileAt(p, path) {
  */
 function resolveImport(p, from, written) {
   const markdown = /\.md$/i.test(written);
-  // A scheme has two letters or more; one letter and a colon is a drive.
-  if (/^[a-z][a-z0-9+.-]+:|^\/\//i.test(written)) return undefined;
   if (/^~(?:$|[^/\\\s]*[/\\])/.test(written)) return { written, problem: "outside" };
   const target = isAbsolute(written) ? written : join(dirname(from), written);
   const file = fileAt(p, target);
   if (file !== undefined) return { written, path: file };
+  // A file is a file first; then a scheme makes it an address (a drive is a path).
+  if (isAddress(written)) return undefined;
   if (!markdown) return undefined;
   // Where the nearest part of it that is there really is: in the project, the file is missing; else it leads out.
   let probe = resolve(p.root, target);
@@ -108,6 +108,11 @@ function roleFailures(p) {
   ];
   return roles.flatMap(([key, path]) => {
     const real = path === undefined ? undefined : actual(p, path);
+    // An agent file the disk has in other letters is renamed to its name, not written in the profile as the disk has
+    // it: agent-file-name says so. A profile that names it in other letters than a right disk is wrong, as any path is.
+    const wrongOnDisk = real !== undefined && agentName(real) && basename(real) !== agentName(real) && real.toLowerCase() === path.toLowerCase()
+      && p.agentFiles.some((one) => identity(p, one) === real);
+    if (wrongOnDisk) return [];
     return real === undefined || real === path ? [] : [failure("profile-path",
       `docaxioms.json: names ${path} as ${key}, but the disk has ${real}, so the check does not see it in that role: write the path as the disk has it`, "docaxioms.json")];
   });
@@ -169,7 +174,7 @@ const IMPORT_LINE = /^@[^#\s]\S*$/;
  */
 function entryFailures(p, replaced) {
   const failures = [];
-  const unread = "is not a file the check reads (a link, not a file, ignored by git, or under \"ignore\"), so nothing measures it";
+  const unread = "is not a document the check reads (a link, not a file, ignored by git, or under \"ignore\"), so the document checks do not see it";
   if (!there(p.at(AGENTS))) {
     failures.push(failure("entry-missing", `${AGENTS}: does not exist: write the entry, with links to the specification`, AGENTS));
   } else if (!isRead(p, AGENTS)) {
@@ -303,28 +308,67 @@ function coverageFailures(p, replaced) {
     .map((file) => failure("uncovered", `${file}: no check of what is reachable covers it: link it from a document an entry leads to, or list it under "ignore"`, file));
 }
 
+/**
+ * The names an agent file has in its folder on disk: a folder listing, not the path itself, so that a link is not
+ * followed and a disk that ignores case still says how the name is written. More than one when files that differ only
+ * in case stand side by side; undefined when the folder cannot be listed or does not hold it, so that the name is not known.
+ */
+function namesOnDisk(p, file) {
+  try {
+    const found = readdirSync(dirname(p.at(file)), { withFileTypes: true })
+      .filter((one) => (one.isFile() || one.isSymbolicLink()) && one.name.toLowerCase() === basename(file).toLowerCase()).map((one) => one.name);
+    return found.length ? found : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function budgetFailures(p) {
   const budgets = (p.profile.budgets ?? []).map((rule) => ({ files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) }));
-  const measured = new Set(p.currentDocs);
-  // Every file of these names, also one whose name the check does not take for Markdown.
-  return p.all.filter((file) => isAgentFile(file) && !p.inHistory(file) && !p.inCore(file)).flatMap((file) => {
-    const said = (why) => [failure("agent-file-unbudgeted", `${file}: is loaded into every session there, but ${why}`, file)];
-    const name = isAgent(file);
-    const rename = basename(file) === name ? "" : `rename it to ${name}, or `;
-    if (!measured.has(file)) return said(`the check reads only names that end in .md, so nothing measures it: rename it to ${name}`);
-    return budgets.some((one) => one.files(file) && !one.exempt(file)) ? [] : said(`no budget measures it: ${rename}add it to "budgets" in docaxioms.json`);
-  });
+  // Every agent file a tool loads, also one in other letters or a link; the check measures each under the name it stands
+  // for, and a link straight to another of them as that file.
+  const measured = new Set(p.measuredAgentFiles);
+  const project = new Set([...p.all, ...p.agentFiles]);
+  const said = new Map();
+  for (const file of p.agentFiles) {
+    const name = agentName(file);
+    const where = dirname(file) === "." ? "" : `${dirname(file)}/`;
+    // The name a tool finds is the one in the folder on disk, which git may record in other letters.
+    // Two spellings side by side happen only on a disk that tells case apart, where git spells names as the disk does:
+    // of them, only files of the project count, not one that git or "ignore" leaves out.
+    const listed = namesOnDisk(p, file);
+    const own = listed?.filter((one) => project.has(`${where}${one}`));
+    const names = listed && listed.length > 1 && own.length ? own : listed;
+    const disk = names?.length === 1 ? `${where}${names[0]}` : file;
+    const say = (one) => said.set(`${one.code} ${one.file}`, one);
+    if (names === undefined) {
+      say(failure("check-not-run", `budgets: could not run: the folder of ${file} could not be read or does not hold it, so the name it has on disk is not known`, file));
+    } else if (names.length > 1) {
+      // One finding for the pair, whichever of them is listed first.
+      const both = names.sort().map((one) => `${where}${one}`);
+      say(failure("agent-file-ambiguous", `${both.join(" and ")}: agent files whose names differ only in case, of which a disk that ignores case keeps one; keep one`, both[0]));
+    } else if (basename(disk) !== name) {
+      say(failure("agent-file-name", `${disk}: a tool may look only for ${name}; rename it to ${name}`, disk));
+    } else if (basename(file) !== name) {
+      say(failure("agent-file-name", `${disk}: git records it as ${file}; record the name the disk has (git rm --cached ${file}, then git add ${disk})`, disk));
+    }
+    if (measured.has(file) && !budgets.some((one) => measures(one, file))) {
+      say(failure("agent-file-unbudgeted", `${disk}: is loaded into every session there, but no budget measures it; add it to "budgets" in docaxioms.json`, disk));
+    }
+  }
+  return [...said.values()];
 }
 
 /**
  * { replaced, failing, pending, recorded, notes, inferred }: what init renamed and where it is now (undefined when
- * there is no record of init, so that it is not known), everything that does not pass, what is looser than the
+ * there is no record of init; null when it could not be read, so that it is not known; `pending` and `recorded` are
+ * null in the same way), everything that does not pass, what is looser than the
  * template (relaxations.mjs), and what could not be compared. Mechanical acceptance passes when `failing` is empty;
  * the rest does not change that. It does not show that what was moved is still right.
  */
 export async function onboard(root, given) {
   const results = await check(root, given);
-  const errors = results.flatMap(({ name, errors: why = [] }) => why.map((one) => failure("check-not-run", `${name}: could not run: ${one}`)));
+  const errors = results.flatMap(({ name, errors: reasons = [] }) => reasons.map((one) => failure("check-not-run", `${name}: could not run: ${one.replace(/^not run: /, "")}`)));
   const gates = results
     .filter((result) => result.level !== "aid")
     .flatMap(({ name, findings }) => findings.map((one) => failure("check", `${name}: ${one.message}`, one.file)));
@@ -334,26 +378,68 @@ export async function onboard(root, given) {
     p = project(realpathSync(root), given);
   } catch (error) {
     // Every check has said why already; without them, say it here, so that this is never a pass.
-    return { failing: errors.length ? errors : [failure("check-not-run", error.message)], pending: [], recorded: { count: 0, by: [] }, notes };
+    return { failing: [...gates, ...(errors.length ? errors : [failure("check-not-run", `onboard: could not run: ${why(error)}`)])], replaced: null, pending: null, recorded: null, notes };
   }
-  const replaced = transitions(p);
-  const moving = replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to));
-  const allowances = relaxations(p, new Set(moving), (path) => identity(p, path));
+  // A step that cannot run, for instance on a file it cannot read, fails with why, as a check that cannot run does;
+  // the other steps still run (A6).
+  // A step that does not run leaves what it would have found unknown, never "nothing": it returns null, and a step that
+  // needs its result does not run either, since it would report what it cannot know.
+  const stopped = [];
+  const step = (name, run) => {
+    try {
+      return run();
+    } catch (error) {
+      stopped.push(failure("check-not-run", `${name}: could not run: ${why(error)}`));
+      return null;
+    }
+  };
+  const skip = (name, why) => {
+    stopped.push(failure("check-not-run", `${name}: not run: ${why}`));
+    return null;
+  };
+  // A setting the profile holds but the checks could not read is dropped, so what reads it is unknown, not absent. Each
+  // step names the settings it reads (one setting inside another covers it, either way round), and whether it needs
+  // what init replaced; a step whose input is unknown does not run, and says why, rather than misread it.
+  const invalid = invalidSettings(given);
+  const covers = (one, other) => one.every((key, at) => at >= other.length || other[at] === key);
+  const unread = (reads, unless = () => false) => invalid.filter((path) => !unless(path) && reads.some((read) => covers(path, read)))
+    .map((path) => path.map((key) => key || '""').join("."));
+  let replaced;
+  const run = (name, reads, work, { needsInit = false, unless } = {}) => {
+    const bad = unread(reads, unless);
+    if (bad.length) return skip(name, `docaxioms.json has an invalid setting (${bad.join(", ")}), so what this step reads is not known`);
+    if (needsInit && replaced === null) return skip(name, "it needs what init replaced, which is not known");
+    return step(name, work);
+  };
+  // Documents: which files are current, and which of them are records.
+  const docs = [["ignore"], ["core", "dir"], ["history", "dir"]];
+  // A profile with no record of init renamed nothing, whatever else is wrong in it. Any other wrong key of the record,
+  // such as a misspelt `replaced`, leaves what it renamed unknown.
+  const moved = given?.init == null ? { replaced: [], moving: [] } : run("files replaced at init", [["init"], ["ignore"], ["history", "dir"]], () => {
+    const found = transitions(p);
+    return { replaced: found, moving: found.filter((one) => one.state === "here").map((one) => identity(p, one.to)) };
+  }, { unless: (path) => path[0] === "init" && path[1] === "docs" });
+  replaced = moved?.replaced ?? null;
+  const allowances = run("settings looser than the template", [[]],
+    () => relaxations(p, new Set(moved.moving), (path) => identity(p, path)), { needsInit: true, unless: notCompared });
+  const records = [...docs, ["log"], ["decisions", "file"], ["decisions", "id"], ["decisions", "landedSection"]];
+  const failing = [
+    run("the specification", [["core", "dir"], ["core", "version"], ["core", "files"]], () => coreFailures(p)),
+    // A role the checks dropped has no path to compare with the disk, and the profile check fails on it already.
+    run("the roles of the profile", [], () => roleFailures(p)),
+    run("files still to retire", [], () => transitionFailures(replaced), { needsInit: true }),
+    run("the entry", docs, () => entryFailures(p, replaced), { needsInit: true }),
+    run("imports", records, () => importFailures(p, replaced), { needsInit: true }),
+    run("archives", records, () => archiveFailures(p, replaced), { needsInit: true }),
+    run("coverage", [...records, ["entries"], ["reachable"], ["card", "file"], ["research"]], () => coverageFailures(p, replaced), { needsInit: true }),
+    run("budgets", [...docs, ["budgets"]], () => budgetFailures(p)),
+  ].flatMap((one) => one ?? []);
   return {
-    ...allowances,
-    notes: [...notes, ...allowances.notes],
-    replaced: p.profile.init ? replaced : undefined,
-    failing: [
-      ...errors,
-      ...gates,
-      ...coreFailures(p),
-      ...roleFailures(p),
-      ...transitionFailures(replaced),
-      ...entryFailures(p, replaced),
-      ...importFailures(p, replaced),
-      ...archiveFailures(p, replaced),
-      ...coverageFailures(p, replaced),
-      ...budgetFailures(p),
-    ],
+    pending: allowances?.pending ?? null,
+    recorded: allowances?.recorded ?? null,
+    ...(allowances?.inferred !== undefined && { inferred: allowances.inferred }),
+    notes: [...notes, ...(allowances?.notes ?? [])],
+    replaced: replaced === null ? null : given?.init != null ? replaced : undefined,
+    failing: [...errors, ...gates, ...stopped, ...failing],
   };
 }
