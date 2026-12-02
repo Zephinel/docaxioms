@@ -2,7 +2,8 @@
 // state: everything is read from the repository each time.
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { agentName, check, decisionRows, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
+import { agentName, check, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
+import { decisionRows } from "./decisions.mjs";
 import { coreFiles } from "./manage.mjs";
 import { isAddress } from "./markdown.mjs";
 import { invalidSettings } from "./profile.mjs";

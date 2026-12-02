@@ -693,9 +693,10 @@ inProject("a link to a drive is a path, not an address, and it leads outside", a
 });
 
 test("a decision number is bounded by a dash on its own", async () => {
-  const { citing } = await import("../src/check.mjs");
+  const { citing } = await import("../src/decisions.mjs");
   const cites = (text) => [...text.matchAll(new RegExp(citing("D-(\\d{1,4})"), "g"))].map((one) => one[1]);
   assert.deepEqual(cites("See D-1--D-3, D-4. Not foo-D-5, D-6-beta or D-7x."), ["1", "3", "4"]);
+  assert.deepEqual(cites("A dash on either side alone: -D-8 and D-9-."), ["8", "9"]);
 });
 
 inProject("a budget rule holds for the name an agent file has as for the one it stands for", async ({ root, at, profile }) => {
