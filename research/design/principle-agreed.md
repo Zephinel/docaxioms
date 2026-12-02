@@ -50,7 +50,7 @@ owner 的原则（2026-12-02，原话）：“在三个模式中，都应该保�
 - 第 3 阶段改称“三种模式的共同维护规程与模式权限”：garden 阈值 aid 与 `Garden:` 格式、开工与交付规程、两段式状态与待验收标记、新决定见于日志的 aid、6 行单（非 direct）、By 与底线禁令、N 在非 direct 下升 gate、交互式 `init`，对三种模式同批发版。共同规程写进旧入口能到达的 GUIDE 现有二级节（`update` 不重写项目入口）。
 - direct 对照要在同一版工具上重跑；第 1 阶段的旧数据不能完全替代。
 
-## 6. 待 owner 拍板（替换 balanced-agreed 第 0 节的 5 项）
+## 6. owner 拍板（替换 balanced-agreed 第 0 节的 5 项；2026-12-02 六项都同意，AD-20）
 1. 新增 balanced 与三层边界。
 2. balanced 复用全部保护；agent 不得确认放宽。
 3. 非 direct 且有基线时，新增未登记的模板差异让 `check` 失败，包括收紧后仍宽于模板的新值；direct 下只报告。
@@ -58,4 +58,4 @@ owner 的原则（2026-12-02，原话）：“在三个模式中，都应该保�
 5. 钩子安装授权扩到 balanced（委托生效后安装，不覆盖已有）。
 6. 第 2 节的 A 类机制扩到三种模式：direct 下以 aid、note 与规程出现，不改普通 `check` 与 `onboard` 的退出行为。
 
-推荐答案都是同意。
+实现方案见 [modes-impl.md](modes-impl.md)。
