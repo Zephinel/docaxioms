@@ -79,7 +79,7 @@
 - profile：KINDS 加一个只认 `direct`、`delegated` 的类型，SCHEMA 的 `autonomy` 引用它（写成普通字符串会放过拼错）；模板不带这个键，模板将来若带上，autonomy 的特判不再出。`differences()` 补 `autonomy`，只在当前有效值为 `delegated` 时出。
 - 决策表：`decisionRows()` 返回第 6 格，无表头的回退分支同样；6 格表头下的 5 格行 `cells[5]` 不存在，按空读。
 - 基线读取：判路径在不在基线树里用 `git rev-parse --verify --quiet <rev>:./<path>`（退出码 0、1；退出 1 而 stderr 非空仍抛，与 `commitOf` 同），不用 `git show` 或 `cat-file -e` 探存在（它们缺失时退出 128）；读文件用 `git show <base>:./<path>`。基线 profile“可用”＝能解析、是对象、`profileProblems()` 为空，通过后再过 `usableProfile()`。往回找用 `git log --format=%H <base> -- ./docaxioms.json`，逐版本按上法跳过不在树里的。
-- id 字面匹配用 `(?<![\w-])<转义后的 id>(?![\w-])`，不用 `\b`（id 前缀可以是 `#`）；`src/relaxations.mjs` 的 mention 判据同步改。
+- id 字面匹配用 `(?<![\w-])<转义后的 id>(?![\w-])`，不用 `\b`（id 前缀可以是 `#`）；`src/relaxations.mjs` 的 mention 判据同步改。（2026-12-02 实现时沿用已有的 `citing()`，理由见 [modes-impl.md](modes-impl.md) W1。）
 - `recorded()`：“基线行丢下新允许行”的 note 在读到落点节之后、跳过 moving 与不在 currentDocs 的落点之前判；先守住落点是 .md、是文件。
 - 底线 6 的 git 判定：在仓库外的临时目录建临时 GIT_DIR（`git init --object-format=<仓库的格式>`），对象经 alternates 指向 `git rev-parse --git-common-dir` 下的 objects（兼容 worktree 与 submodule）；每个 base 一个新 index，`read-tree <base>`；工作树只放基线树里的 .gitignore 文件，这个临时库只判“基线 .gitignore 下未跟踪且被忽略”的一半；“基线 profile.ignore 已排除”的一半在 JS 里按基线 profile.ignore 用 `ignoredPath()` 的同一逻辑过滤（已跟踪、未跟踪都算，路径按项目根相对）；`core.excludesFile` 指向一个空临时文件（不用 /dev/null）；以临时工作树为 cwd 跑 `check-ignore`（`--stdin -z` 一次判，退出码 0、1），路径用仓库根相对（show-prefix 前缀），目录末尾带 `/`。`src/git.mjs` 的 `LOCAL` 会删掉 `GIT_DIR`、`GIT_INDEX_FILE`、`GIT_ALTERNATE_OBJECT_DIRECTORIES`，这类内部只读调用要显式放行。不碰仓库的 `.git/index`、`.git/worktrees`。这一步失败时按“不排除任何路径”跑并出 note（P 只会变大，只会假红）。
 - P 当前一侧（含入口文件）的枚举用不跳 ignore 的 walk（有无 git 都是），跳 `.git`、`node_modules`、`.DS_Store`、符号链接，不进排除集里的目录；无 git 时收窄到 profile 点名的文件与项目文档目录树，只作报告。

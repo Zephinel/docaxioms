@@ -21,6 +21,7 @@ test("a row of five cells gives each cell's text, and By is empty", () => {
     landingTargets: ["design.md#units"],
     cells: ["D-1", "Units", "metric", "active", "[design](design.md#units)"],
     by: "",
+    columns: 5,
   });
 });
 
@@ -41,7 +42,8 @@ test("a row of a table without a header row reads as the same row under a header
   const row = "| D-1 | Units \\| scale | metric | active | [a](a.md#x) [b](b.md#y) | agent (D-9) |\n";
   const [headerless] = rows(`# Decisions\n\n${row}`);
   const [tabled] = rows(`# Decisions\n\n${HEAD6}${row}`);
-  assert.deepEqual({ ...headerless, line: tabled.line }, tabled);
+  assert.deepEqual({ ...headerless, line: tabled.line, columns: 6 }, tabled);
+  assert.equal(headerless.columns, undefined);
   assert.deepEqual(headerless.cells, ["D-1", "Units \\| scale", "metric", "active", "[a](a.md#x) [b](b.md#y)", "agent (D-9)"]);
   assert.equal(headerless.by, "agent (D-9)");
 });
@@ -75,4 +77,59 @@ test("the package's decisionRows reads the project's decisions file with its pro
   const p = { profile: { decisions: { file: "docs/adr.md", id: "X-" } }, markdown: (file) => (read.push(file), parseMarkdown(text)) };
   assert.deepEqual(decisionRows(p), rows(text, { id: "X-" }));
   assert.deepEqual(read, ["docs/adr.md"]);
+});
+
+test("a headerless row reads its cells as a table row does: without a closing pipe, with a comment, after two backslashes", () => {
+  for (const written of [
+    "| D-1 | Units | metric | active | [x](x.md#u) | agent (D-9)",
+    "| D-1 | yes<!--old-->now | metric | active | [x](x.md#u) | ag<!--x-->ent (D-9) |",
+    "| D-1 | Units\\\\ | metric | active | [x](x.md#u) | agent (D-9) |",
+    "| D-1 | `a|b` | metric | active | [x](x.md#u) |",
+  ]) {
+    const [headerless] = rows(`# Decisions\n\n${written}\n`);
+    const [tabled] = rows(`# Decisions\n\n${HEAD6}${written}\n`);
+    assert.deepEqual({ ...headerless, line: tabled.line, columns: 6 }, tabled, written);
+  }
+  const [open] = rows("# Decisions\n\n| D-1 | Units | metric | active | [x](x.md#u) | agent (D-9)\n");
+  assert.equal(open.by, "agent (D-9)");
+  assert.deepEqual(open.landingTargets, ["x.md#u"]);
+  const [commented] = rows("# Decisions\n\n| D-1 | yes<!--old-->now | metric | active | [x](x.md#u) |\n");
+  assert.equal(commented.cells[1], "yes<!--old-->now");
+  const [doubled] = rows("# Decisions\n\n| D-1 | Units\\\\ | metric | active | [x](x.md#u) |\n");
+  assert.deepEqual(doubled.cells, ["D-1", "Units\\\\", "metric", "active", "[x](x.md#u)"]);
+});
+
+test("a cell whose text the parser turns into a link it gives no place, such as an escaped www address, is read as written", () => {
+  const [row] = rows(`${HEAD5}| D-1 | www&#46;example.com | metric | active | [d](d.md#u) |\n`);
+  assert.equal(row.cells[1], "www&#46;example.com");
+});
+
+test("a headerless row's landing by reference resolves through the document's definitions, as a table row's does", () => {
+  const tail = "\n\n[dest]: rules.md#decision\n";
+  const [headerless] = rows(`# Decisions\n\n| D-1 | q | d | active | [here][dest] |${tail}`);
+  const [tabled] = rows(`# Decisions\n\n${HEAD5}| D-1 | q | d | active | [here][dest] |${tail}`);
+  assert.deepEqual(headerless.landingTargets, ["rules.md#decision"]);
+  assert.deepEqual(tabled.landingTargets, ["rules.md#decision"]);
+});
+
+test("columns is the width of the row's own table header, so a row wider than it can be told", () => {
+  const found = rows(`${HEAD5}| D-1 | q | d | active | [d](d.md#u) | owner |\n\n${HEAD6}| D-2 | q | d | active | [d](d.md#u) | owner |\n`);
+  assert.deepEqual(found.map((row) => [row.columns, row.cells.length]), [[5, 6], [6, 6]]);
+});
+
+test("a missing status or landing stays apart from an empty one, as the checks read them", () => {
+  const [empty, short] = rows(`${HEAD5}| D-1 | q | d | active |  |\n| D-2 | q | d |\n`);
+  assert.equal(empty.landing, "");
+  assert.deepEqual(empty.landingTargets, []);
+  assert.equal(short.status, undefined);
+  assert.equal(short.landing, undefined);
+  assert.deepEqual(short.cells, ["D-2", "q", "d"]);
+});
+
+test("line endings and a byte order mark do not reach the cells", () => {
+  const lf = rows(`${HEAD6}| D-1 | q | d | active | [x](x.md#u) | owner |\n`);
+  const crlf = rows(`\uFEFF${HEAD6}| D-1 | q | d | active | [x](x.md#u) | owner |\n`.replace(/\n/g, "\r\n"));
+  assert.deepEqual(crlf, lf);
+  const [headerless] = rows("\uFEFF| D-1 | q | d | active | [x](x.md#u) | owner |\r\n");
+  assert.deepEqual(headerless.cells, lf[0].cells);
 });
