@@ -177,20 +177,21 @@ try {
     const { replaced, failing, pending, recorded, notes, inferred } = await onboard(root, loadProfile(root));
     // First, what init replaced: a record that was cut short shows here and in the diff, nowhere else.
     const where = ({ from, to, archive, state }) => `${from} (${{ here: `still at ${to}`, retired: `retired to ${archive}`, unread: `at ${archive}, unread`, gone: `${to} is gone` }[state]})`;
-    console.log(`replaced at init: ${replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
+    console.log(`replaced at init: ${replaced === null ? "unknown (see the FAIL lines)" : replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
     for (const { message } of failing) console.log(`FAIL ${message}`);
     if (inferred !== undefined) {
       console.log(`note the documents folder was not recorded and cannot be verified; compared as if it were ${inferred}/, which may list too much or too little`);
     }
     for (const note of notes) console.log(`note ${note}`);
     // Reported, never a failure: whether to allow them is the owner's.
-    if (pending.length) {
+    if (pending === null) console.log("owner to confirm: unknown, and so is what is recorded (see the FAIL lines)");
+    if (pending?.length) {
       console.log(`compared with the template of docaxioms ${packageVersion()}; owner to confirm: ${pending.length}`);
       for (const line of pending) console.log(`  ${line}`);
       console.log("to record what the owner allows: a decision with status active that links to a heading in a current document, by its anchor;");
       console.log("under it, before the next heading, mention the decision and hold these lines in a ```docaxioms-allow block");
     }
-    if (recorded.count) {
+    if (recorded?.count) {
       console.log(`${recorded.count} looser than the template and recorded in ${recorded.by.join(", ")}; only the repository's record was read, not who approved it`);
     }
     console.log(failing.length

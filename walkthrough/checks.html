@@ -28,6 +28,7 @@
 <main>
 
 <h1>17 项检查</h1>
+<p class="lead snapshot"><strong>这是快照</strong>：本导读描述提交 <code>d840742</code> 的代码，之后的改动不在其中（例如入口改为按需读 GUIDE）。现行说明见 <a href="../README.md"><code>README.md</code></a> 和 <a href="../core/GUIDE.md"><code>core/GUIDE.md</code></a>。</p>
 <p class="lead">全部定义在 <code>src/check.mjs</code> 的 <code>CHECKS</code> 数组里（第 318 行起），按数组顺序运行和打印。每项是一个对象 <code>{ name, axioms, level, run(p) }</code>，<code>run</code> 接收 <code>project()</code> 建好的仓库视图 <code>p</code>，返回发现的列表，或 <code>{ problems, notes }</code>。</p>
 
 <h2 id="levels">gate 与 aid（M2）</h2>

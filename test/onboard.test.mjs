@@ -1,13 +1,14 @@
 // onboard: read-only mechanical acceptance of a project's move to docaxioms.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { init, templateProfile } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
+import { check } from "../src/check.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/docaxioms.mjs", import.meta.url));
 
@@ -165,13 +166,13 @@ inProject("every AGENTS.md and CLAUDE.md is under a budget that measures it", as
   init(root, null);
   write("sub/agents.md", "# Sub\n");
   write("sub/CLAUDE.md", "@../AGENTS.md\n");
-  assert.deepEqual(codes(await run()), ["agent-file-unbudgeted sub/agents.md"]);
+  assert.deepEqual(codes(await run()), ["agent-file-name sub/agents.md"]);
   set((p) => { p.budgets = [{ files: "**/AGENTS.md", maxLines: 100, exempt: "AGENTS.md" }]; });
   assert.deepEqual(codes(await run()), [
+    "agent-file-name sub/agents.md",
     "agent-file-unbudgeted AGENTS.md",
     "agent-file-unbudgeted CLAUDE.md",
     "agent-file-unbudgeted sub/CLAUDE.md",
-    "agent-file-unbudgeted sub/agents.md",
   ]);
 });
 
@@ -238,6 +239,115 @@ test("every key of the template profile has a rule for what is looser than it", 
   assert.deepEqual(Object.keys(templateProfile()).sort(), [
     "budgets", "card", "codeExtensions", "decisions", "entries", "garden", "history", "log", "pathPrefixes", "reachable", "research",
   ]);
+});
+
+// A file that cannot be read fails the step that reads it, as a check that cannot run does; the other steps still run,
+// and what a step could not find out is unknown, never "nothing" (A6).
+test("a current document that cannot be read fails onboard's steps that read it, and no others", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-"));
+  const read = () => JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8"));
+  try {
+    init(root, null);
+    writeFileSync(join(root, "docs/notes.md"), "# Notes\n");
+    // A finding of a step that still runs: an agent file in other letters.
+    mkdirSync(join(root, "sub"));
+    writeFileSync(join(root, "sub/agents.md"), "# Sub\n");
+    const names = new Set(["files replaced at init", "settings looser than the template", "the specification", "the roles of the profile",
+      "files still to retire", "the entry", "imports", "archives", "coverage", "budgets"]);
+    const steps = (out) => out.failing.filter((one) => one.code === "check-not-run")
+      .map((one) => one.message.split(/: (?:could not run|not run)/)[0]).filter((one) => names.has(one));
+    for (const [file, stopped] of [
+      ["docs/notes.md", ["imports", "archives"]],
+      ["docaxioms/GUIDE.md", ["the entry", "coverage"]],
+      ["AGENTS.md", ["the entry", "imports", "archives", "coverage"]],
+      // The decisions: the comparison with the template too, so what the owner is to confirm is unknown.
+      ["docs/decisions.md", ["settings looser than the template", "imports", "archives", "coverage"]],
+    ]) {
+      chmodSync(join(root, file), 0o000);
+      const out = await onboard(root, read());
+      chmodSync(join(root, file), 0o644);
+      assert.deepEqual(steps(out), stopped, file);
+      assert.ok(out.failing.some((one) => one.code === "agent-file-name"), file);
+      assert.ok(Array.isArray(out.replaced), file);
+      assert.equal(out.pending === null, stopped.includes("settings looser than the template"), file);
+    }
+    // A profile that cannot be read: what init replaced and what the owner is to confirm are unknown, and what the
+    // checks found about it is kept, said once.
+    writeFileSync(join(root, "docaxioms.json"), "[]");
+    const out = await onboard(root, []);
+    assert.deepEqual([out.replaced, out.pending, out.recorded], [null, null, null]);
+    assert.ok(out.failing.some((one) => one.code === "check" && /the profile must be a JSON object/.test(one.message)));
+    assert.ok(!out.failing.some((one) => /could not run: not run/.test(one.message)));
+    const cli = spawnSync(process.execPath, [CLI, "onboard", "--root", root], { encoding: "utf8" });
+    assert.equal(cli.status, 1);
+    assert.match(cli.stdout, /^replaced at init: unknown \(see the FAIL lines\)\n/);
+    assert.match(cli.stdout, /\nowner to confirm: unknown, and so is what is recorded \(see the FAIL lines\)\n/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A setting the checks drop as invalid leaves what rests on it unknown: init's record, and the comparison with the
+// template; the steps that need what init replaced do not run, and say so (A6).
+inProject("an invalid setting in the profile leaves what reads it unknown, not absent, and no more", async ({ root, read, write }) => {
+  // A file of the project's own that init renames aside, so that a step run without knowing would misread it.
+  write("AGENTS.md", "# Ours\n");
+  init(root, null);
+  const profile = JSON.parse(read("docaxioms.json"));
+  const run = (bad) => {
+    write("docaxioms.json", JSON.stringify(bad));
+    return onboard(root, bad);
+  };
+  for (const bad of [
+    { ...profile, init: { ...profile.init, replaced: "bad" } },
+    { ...profile, init: "bad" },
+    { ...profile, init: { docs: profile.init.docs, replace: { "AGENTS.md": "AGENTS.project.md" } } },
+    { ...profile, history: { ...profile.history, dir: "./docs/history" } },
+    { ...profile, ignore: "bad" },
+  ]) {
+    const out = await run(bad);
+    assert.deepEqual([out.replaced, out.pending, out.recorded], [null, null, null], JSON.stringify(bad));
+    const said = out.failing.filter((one) => one.code === "check-not-run").map((one) => one.message.split(":")[0]);
+    for (const name of ["files replaced at init", "settings looser than the template", "files still to retire", "the entry", "imports", "archives", "coverage"]) {
+      assert.ok(said.includes(name), `${name} ${JSON.stringify(bad)}`);
+    }
+    assert.ok(!out.failing.some((one) => one.code === "uncovered"), JSON.stringify(out.failing));
+  }
+  // What the comparison with the template reads, and nothing more: a command rule only makes a check stricter.
+  let out = await run({ ...profile, decisions: { file: "./docs/decisions.md", id: "D-" } });
+  assert.ok(Array.isArray(out.replaced));
+  assert.equal(out.pending, null);
+  out = await run({ ...profile, commands: [{ prefix: "npm run " }], init: { ...profile.init, docs: "./docs" } });
+  assert.equal(out.pending, null, "init.docs is read by the comparison");
+  out = await run({ ...profile, commands: [{ prefix: "npm run " }] });
+  assert.ok(Array.isArray(out.pending) && Array.isArray(out.replaced));
+  // Each step reads its own settings: one that is invalid stops that step, with why, instead of a wrong way to fix it.
+  for (const [bad, stopped, never] of [
+    [{ budgets: [{ files: "**/AGENTS.md", maxLines: 0 }] }, "budgets", "agent-file-unbudgeted"],
+    [{ core: { ...profile.core, version: 5 } }, "the specification", "core-unpinned"],
+    [{ log: 5 }, "archives", "archive-linked"],
+    [{ decisions: { file: "docs/decisions.md" } }, "imports", "import-history"],
+  ]) {
+    out = await run({ ...profile, ...bad });
+    assert.ok(out.failing.some((one) => one.message.startsWith(`${stopped}: not run: docaxioms.json has an invalid setting`)), JSON.stringify(bad));
+    assert.ok(!out.failing.some((one) => one.code === never), JSON.stringify(out.failing));
+  }
+  // An invalid setting is named as written, an empty key too.
+  out = await run({ ...profile, "": 1 });
+  assert.ok(out.failing.some((one) => one.message.includes('invalid setting ("")')), JSON.stringify(out.failing));
+  // A profile with no record of init renamed nothing, whatever else is wrong in it; a null record is none.
+  const { init: _, ...noInit } = profile;
+  out = await run({ ...noInit, init: null, ignore: "bad" });
+  assert.equal(out.replaced, undefined);
+  out = await run({ ...noInit, ignore: "bad" });
+  assert.equal(out.replaced, undefined);
+  assert.ok(!out.failing.some((one) => one.message.startsWith("files replaced at init")), JSON.stringify(out.failing));
+  // The same on the command line.
+  write("docaxioms.json", JSON.stringify({ ...profile, init: "bad" }));
+  const cli = spawnSync(process.execPath, [CLI, "onboard", "--root", root], { encoding: "utf8" });
+  assert.equal(cli.status, 1);
+  assert.match(cli.stdout, /^replaced at init: unknown \(see the FAIL lines\)\n/);
+  assert.match(cli.stdout, /\nFAIL files replaced at init: not run: docaxioms.json has an invalid setting \(init\)/);
 });
 
 inProject("a new project has nothing for the owner to confirm, whatever its folders", async ({ root, run }) => {
@@ -442,7 +552,7 @@ inProject("what is loaded in every session must be a file the check reads", asyn
   write("docs/history/old.md", "# Old\n\nOut of date.\n");
   write("sub/claude.md", "@../docs/history/old.md\n");
   set((p) => { p.budgets.push({ files: "**/claude.md", maxLines: 100 }); });
-  assert.deepEqual(codes(await run()), ["import-history sub/claude.md"]);
+  assert.deepEqual(codes(await run()), ["agent-file-name sub/claude.md", "import-history sub/claude.md"]);
   if (process.platform === "win32") return;
   rmSync(at("sub/claude.md"));
   write("docs/entry.md", read("AGENTS.md").replace(/\]\(/g, "](../"));
@@ -556,7 +666,7 @@ inProject("what is not a file is not read, and an entry the check skips is said 
   mkdirSync(at("folder.md"));
   write("CLAUDE.md", "@AGENTS.md\n@folder.md\n");
   write("sub/AGENTS.MD", "# Sub\n");
-  assert.deepEqual(codes(await run()), ["agent-file-unbudgeted sub/AGENTS.MD", "import-missing CLAUDE.md"]);
+  assert.deepEqual(codes(await run()), ["agent-file-name sub/AGENTS.MD", "import-missing CLAUDE.md"]);
   rmSync(at("sub"), { recursive: true });
   rmSync(at("CLAUDE.md"));
   mkdirSync(at("CLAUDE.md"));
@@ -567,7 +677,7 @@ inProject("a root CLAUDE.md in other letters is one file", async ({ root, at, wr
   init(root, null);
   rmSync(at("CLAUDE.md"));
   write("claude.md", "@AGENTS.md\n@missing.md\n");
-  assert.deepEqual(codes(await run()), ["agent-file-unbudgeted claude.md", "import-missing claude.md"]);
+  assert.deepEqual(codes(await run()), ["agent-file-name claude.md", "import-missing claude.md"]);
 });
 
 inProject("a decision that no longer holds may still link to what was retired", async ({ root, read, write, run }) => {
@@ -706,7 +816,7 @@ inProject("a record row is passed over without changing what the rows around it 
 inProject("the imports of a CLAUDE.md in other letters are read at once", async ({ root, write, run }) => {
   init(root, null);
   write("sub/CLAUDE.MD", "@missing.md\n");
-  assert.deepEqual(codes(await run()), ["agent-file-unbudgeted sub/CLAUDE.MD", "import-missing sub/CLAUDE.MD"]);
+  assert.deepEqual(codes(await run()), ["agent-file-name sub/CLAUDE.MD", "import-missing sub/CLAUDE.MD"]);
 });
 
 inProject("a record row is passed over by the lines its imports are on, the text read as it is", async ({ root, write, read, run }) => {
@@ -732,7 +842,7 @@ inProject("a root CLAUDE.md in any letters must import the entry, and an agent f
   write("claude.md", "Use tabs.\n");
   write("sub/agents.md", "# Sub\n");
   const out = await run();
-  assert.deepEqual(codes(out), ["agent-file-unbudgeted claude.md", "agent-file-unbudgeted sub/agents.md", "bridge-form claude.md"]);
+  assert.deepEqual(codes(out), ["agent-file-name claude.md", "agent-file-name sub/agents.md", "bridge-form claude.md"]);
   assert.match(out.failing.find((one) => one.file === "sub/agents.md").message, /rename it to AGENTS\.md/);
 });
 
@@ -916,4 +1026,132 @@ inProject("a root CLAUDE.md that git and the disk spell in other letters is chec
   renameSync(at("moving.md"), at("claude.md"));
   const found = codes(await run()).filter((one) => one.startsWith("import"));
   assert.deepEqual(found, ["import-history claude.md"]);
+});
+
+inProject("a file with a colon in its name is a file before it is an address", async ({ root, write, read, run }) => {
+  if (process.platform === "win32") return;
+  init(root, null);
+  write("notes:draft.md", "# Draft\n");
+  write("AGENTS.md", `${read("AGENTS.md")}\n@notes:draft.md\n`);
+  assert.ok(codes(await run()).includes("entry-import AGENTS.md"));
+});
+
+// Defect 28, onboard's side: an agent file that is a link is loaded as one, so it must be under a budget too.
+inProject("an agent file that is a link is under a budget, by its own name", async ({ root, at, write, run, set }) => {
+  if (process.platform === "win32") return;
+  init(root, null);
+  set((p) => { p.budgets = [{ files: ["**/AGENTS.md", "CLAUDE.md"], maxLines: 100 }]; });
+  write("notes/rules.md", "# Rules\n");
+  mkdirSync(at("sub"));
+  symlinkSync("../notes/rules.md", at("sub/CLAUDE.md"));
+  const budgetCodes = async () => codes(await run()).filter((one) => one.startsWith("agent-file"));
+  assert.deepEqual(await budgetCodes(), ["agent-file-unbudgeted sub/CLAUDE.md"]);
+  rmSync(at("sub/CLAUDE.md"));
+  symlinkSync("../notes/rules.md", at("sub/agents.md"));
+  assert.deepEqual(await budgetCodes(), ["agent-file-name sub/agents.md"]);
+});
+
+inProject("an agent file that links to another is named as a tool looks for it, and measured once", async ({ root, at, write, run, set }) => {
+  if (process.platform === "win32") return;
+  init(root, null);
+  set((p) => { p.budgets = [{ files: "**/AGENTS.md", maxLines: 100 }, { files: "**/CLAUDE.md", maxLines: 100 }]; });
+  write("sub/AGENTS.md", "# Sub\n");
+  symlinkSync("AGENTS.md", at("sub/claude.md"));
+  assert.deepEqual(codes(await run()).filter((one) => one.startsWith("agent-file")), ["agent-file-name sub/claude.md"]);
+  // It is measured as the file it leads to, so no rule for its own name is needed.
+  set((p) => { p.budgets = [{ files: "**/AGENTS.md", maxLines: 100 }]; });
+  assert.deepEqual(codes(await run()).filter((one) => one.startsWith("agent-file")), ["agent-file-name sub/claude.md", "agent-file-unbudgeted CLAUDE.md"]);
+});
+
+// On a disk that ignores case, git may record an agent file in other letters than the disk has. The name a tool finds is
+// the disk's: onboard asks for that file to be renamed, not for the profile to follow the wrong letters (A3, M4).
+test("an agent file named in other letters on disk than in git is renamed, whatever git records", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-"));
+  try {
+    writeFileSync(join(root, "probe"), "");
+    if (!existsSync(join(root, "PROBE"))) return t.skip("this disk tells case apart");
+    rmSync(join(root, "probe"));
+    init(root, null);
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    const profile = () => JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8"));
+    const recase = (from, to) => {
+      renameSync(join(root, from), join(root, "moving"));
+      renameSync(join(root, "moving"), join(root, to));
+    };
+    recase("CLAUDE.md", "claude.md");
+    let out = await onboard(root, profile());
+    assert.ok(out.failing.some((one) => one.code === "agent-file-name" && one.message.startsWith("claude.md:")), JSON.stringify(out.failing));
+    recase("claude.md", "CLAUDE.md");
+    recase("AGENTS.md", "agents.md");
+    out = await onboard(root, profile());
+    assert.ok(out.failing.some((one) => one.code === "agent-file-name" && one.message.startsWith("agents.md:")), JSON.stringify(out.failing));
+    assert.ok(!out.failing.some((one) => one.code === "profile-path"), JSON.stringify(out.failing));
+    // A finding names the file as the disk has it.
+    assert.ok(out.failing.filter((one) => one.code === "agent-file-name").every((one) => one.file === "agents.md"), JSON.stringify(out.failing));
+    // A right disk and a profile that names the entry in other letters: the profile is wrong, as for any path.
+    recase("agents.md", "AGENTS.md");
+    const wrong = { ...profile(), entries: profile().entries.map((one) => (one === "AGENTS.md" ? "agents.md" : one)) };
+    writeFileSync(join(root, "docaxioms.json"), JSON.stringify(wrong));
+    out = await onboard(root, wrong);
+    assert.ok(out.failing.some((one) => one.code === "profile-path" && one.message.includes("names agents.md as entries")), JSON.stringify(out.failing));
+    writeFileSync(join(root, "docaxioms.json"), JSON.stringify({ ...wrong, entries: profile().entries.map((one) => (one === "agents.md" ? "AGENTS.md" : one)) }));
+    // The disk right and git in other letters: record the disk's name in git.
+    recase("AGENTS.md", "agents.md");
+    execFileSync("git", ["rm", "-q", "--cached", "AGENTS.md"], { cwd: root });
+    execFileSync("git", ["add", "agents.md"], { cwd: root });
+    recase("agents.md", "AGENTS.md");
+    out = await onboard(root, profile());
+    const recorded = out.failing.find((one) => one.code === "agent-file-name");
+    assert.ok(recorded && recorded.file === "AGENTS.md" && recorded.message.includes("git rm --cached agents.md, then git add AGENTS.md"), JSON.stringify(out.failing));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The name of an agent file is the disk's, and onboard does not guess it: two agent files whose names differ only in case
+// are one too many, not one to rename onto the other (A6).
+test("an agent file with a twin in other letters is not told to take its twin's name", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-"));
+  try {
+    init(root, null);
+    const profile = JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8"));
+    mkdirSync(join(root, "sub"));
+    writeFileSync(join(root, "sub/AGENTS.md"), "# Sub\n");
+    writeFileSync(join(root, "sub/agents.md"), "# Sub too\n");
+    if (readdirSync(join(root, "sub")).length === 2) {
+      const out = await onboard(root, profile);
+      assert.deepEqual(out.failing.filter((one) => one.code === "agent-file-ambiguous").map((one) => one.file), ["sub/AGENTS.md"]);
+      assert.ok(!out.failing.some((one) => one.code === "agent-file-name"), JSON.stringify(out.failing));
+      // One that git leaves out is not a file of the project, so not a twin.
+      writeFileSync(join(root, ".gitignore"), "sub/agents.md\n");
+      execFileSync("git", ["init", "-q"], { cwd: root });
+      execFileSync("git", ["add", "-A"], { cwd: root });
+      const ignored = await onboard(root, profile);
+      assert.ok(!ignored.failing.some((one) => one.code === "agent-file-ambiguous"), JSON.stringify(ignored.failing));
+    }
+    else t.skip("this disk does not tell case apart");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// In a git repository a folder can be entered but not listed: the name of an agent file in it is then not known (A6).
+test("an agent file in a folder that cannot be listed is not given a guessed name", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-"));
+  try {
+    init(root, null);
+    mkdirSync(join(root, "sub"));
+    writeFileSync(join(root, "sub/AGENTS.md"), "# Sub\n");
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    chmodSync(join(root, "sub"), 0o111);
+    const out = await onboard(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")));
+    chmodSync(join(root, "sub"), 0o755);
+    assert.ok(out.failing.some((one) => one.code === "check-not-run" && one.message.startsWith("budgets: could not run: the folder of sub/AGENTS.md")), JSON.stringify(out.failing));
+    assert.ok(!out.failing.some((one) => one.code === "agent-file-name"), JSON.stringify(out.failing));
+  } finally {
+    chmodSync(join(root, "sub"), 0o755);
+    rmSync(root, { recursive: true, force: true });
+  }
 });
