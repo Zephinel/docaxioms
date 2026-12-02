@@ -31,12 +31,12 @@ Set these in the profile before you move text. "The profile" in `GUIDE.md` has e
 | `codeExtensions` | The endings of the project's code files, with the dot, such as `.py`. The checks that look for names inside code read only these files |
 | `commands` | The files or lists that define the project's commands, so that documents name only real ones |
 | `pathPrefixes` | The folders whose paths documents name, each ending in `/`. Keep the ones that are there |
-| `history.base` | The remote's default branch, as `origin/<branch>`. With no remote, keep the value `init` wrote: the checks that compare with a base then only print a note |
-| `history.dir` | The folder for documents that are no longer current |
+| `history.base` | The remote's default branch, as `origin/<branch>`. If there is no remote, or no such branch, keep the value `init` wrote: the checks then compare with HEAD and print a note |
+| `history.dir` | The folder for documents that are no longer current. Keep `history.banner` and `history.erratum` as `init` wrote them |
 | `research` | The folder for notes on open items, and the document that lists the items |
-| `log` | The dated log of finished steps. Keep the log `init` made. A change list for users, such as `CHANGELOG.md` or release notes, is a record too: outside the documents folder it needs no setting; in it, list it with the log, as an array |
+| `log` | The dated log of finished steps. Keep the log `init` made. A change list for users, such as `CHANGELOG.md` or release notes, is a record too: list it beside that log, as an array |
 | `entries` | The documents where readers start |
-| `ignore` | What never was the project's documentation: generated files, vendored code, test samples, outside material |
+| `ignore` | What was never the project's documentation: generated files, vendored code, test samples, outside material |
 
 `ignore` takes names and paths, not patterns, with no `/` at the start or end. (A6)
 
@@ -44,7 +44,9 @@ Set these in the profile before you move text. "The profile" in `GUIDE.md` has e
 - A path, such as `spec/samples`, leaves out that one place.
 - So do not write `docs` to leave out a root `docs/` used for something else, such as a website: it leaves out every `docs/` folder. Name each thing in it by its path from the repository root.
 
-A document that was once current goes into the history folder, not under `ignore`, even when it is out of date: old design notes, an old plan, an old README, old reports of fixes and reviews. Step 4 says how. Only what never was the project's documentation goes under `ignore`: generated API documents, the output of runs, vendored code, test fixtures, evidence bundles. Notes in a subfolder for an item that is still open go into the research folder, linked from that item; the profile names one history folder and one research folder. (A3, A5)
+A document that was once current goes into the history folder, not under `ignore`, even when it is out of date: old design notes, an old plan, an old README, old fix and review reports. Step 4 says where it goes. For `ignore`, examples are generated API documents and the output of runs. Notes in a subfolder for an item that is still open go into the research folder, linked from that item; the profile names one history folder and one research folder. (A3, A5)
+
+A change list in the documents folder must also be linked from a document that an entry leads to. (A3)
 
 `onboard` lists for the owner what you add to `ignore` and `log`, and changes to `entries`, `history.base` and the other settings that can loosen the check. (A3)
 
@@ -52,7 +54,7 @@ A document that was once current goes into the history folder, not under `ignore
 
 Take each file that the first line of `onboard` names. Put every fact in the one document that owns it. The table "Which document owns what" in `GUIDE.md` says which. (M3, A4)
 
-- **Rules that bind every task** (build and test commands, things never to do) go into `AGENTS.md` first. Keep it short: put detail in a document and link to it. A budget caps it; only the owner can raise a cap. Take only rules the project already has; do not make new ones. Put a rule you are not sure of into the plan as an open item. (A0, M4)
+- **Rules that bind every task** (build and test commands, things never to do) go into `AGENTS.md` first. Keep it short: put detail in a document and link to it. A budget caps it; only the owner can raise a cap. Take only rules the project already has; do not make new ones. A rule that you are not sure the project has goes into the plan as an open item. (A0, M4)
 - **How the software behaves now** goes into a description. Check it against the code first. (A0, A2)
 - **What is active, next or not verified** goes into the stage card, `CURRENT.md`. Keep it short. (A3)
 - **Open work** goes into the plan. A finished step goes into the log, under its date, with what was run and what was not. (A1, M1)
@@ -73,7 +75,7 @@ When all it holds has an owner:
 3. Under its title, or at its start if it has none, add a banner with the words of `history.banner`, and say where the present is described. The check reads the first 10 lines. (A3)
 4. Change what led elsewhere from the old place: relative links, and pins that start with `./` or `../`. Relative links between the files `init` renamed can stay. A link or pin that starts at the repository root can stay, unless it names a file that moved. (A2)
 
-Retire an older document that is no longer current in the same way, steps 2 to 4, at the path it had in the history folder: `<history folder>/<path it had>`.
+Retire each other document that is no longer current with steps 2 to 4 too. It goes to `onboarding/` in the history folder at the path it had, such as `<history folder>/onboarding/docs/fixes/2024-03.md`. Keep its name, but name a `README.md` `README.project.md`: the check does not look for a banner in a file named `README.md`. Files that were in the history folder before are not part of this: see the end of step 3.
 
 Do 2 to 4 in one commit: after that, a history file changes only in link targets, or gets a dated erratum, with who made it, at its end. (A5)
 
