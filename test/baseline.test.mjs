@@ -39,6 +39,7 @@ inRepo("without the base ref (no remote, an empty remote, or not fetched) there 
   const empty = readBaseline(root, PROFILE);
   assert.equal(empty.base, null);
   assert.match(empty.degraded, /origin\/main" was not found/);
+  assert.doesNotMatch(empty.degraded, /HEAD was used/);
   git("remote", "remove", "origin");
   assert.equal(readBaseline(root, PROFILE).base, null);
 });
@@ -57,9 +58,14 @@ inRepo("a shallow clone whose base cannot be reached has no baseline", ({ dir, r
   const shallow = join(dir, "shallow");
   execFileSync("git", ["clone", "-q", "--depth", "1", "--no-single-branch", `file://${join(dir, "origin.git")}`, shallow]);
   execFileSync("git", ["-C", shallow, "switch", "-q", "topic"]);
+  // The base ref is there; only the history that joins it to HEAD is not.
+  execFileSync("git", ["-C", shallow, "rev-parse", "--verify", "-q", "origin/main"], { stdio: "ignore" });
   const baseline = readBaseline(shallow, PROFILE);
+  assert.equal(baseline.state, "none");
   assert.equal(baseline.base, null);
-  assert.ok(baseline.degraded);
+  assert.equal(baseline.ref, "origin/main");
+  assert.match(baseline.degraded, /shares no history with HEAD .*so there is no baseline/);
+  assert.throws(() => baseline.read("docaxioms.json"), /there is no baseline/);
 });
 
 inRepo("a base without a profile is a first onboarding: no baseline profile, not degraded", ({ root, write, commit, push }) => {
@@ -85,10 +91,12 @@ inRepo("the baseline profile is the base's own, with only the keys it sets", ({ 
   const baseline = readBaseline(root, PROFILE);
   assert.equal(baseline.state, "profile");
   assert.deepEqual(baseline.profile, { decisions: PROFILE.decisions });
+  assert.deepEqual(baseline.notes, []);
 });
 
 inRepo("a profile that is not usable at the base is skipped back to the last usable version, with a note; a version that deleted it is skipped too", ({ root, write, commit, push, git }) => {
   write("docaxioms.json", JSON.stringify({ decisions: PROFILE.decisions, card: { file: "NOW.md", maxLines: 5 } }));
+  write(PROFILE.decisions.file, TABLE);
   const good = commit("good");
   git("rm", "-q", "docaxioms.json");
   commit("deleted");
@@ -158,4 +166,72 @@ inRepo("a project in a folder of its repository reads its base files and profile
   const baseline = readBaseline(join(root, "app"), PROFILE);
   assert.equal(baseline.state, "profile");
   assert.deepEqual(baseline.decisionRows().map((row) => row.name), ["D-1"]);
+});
+
+test("a folder outside any repository has no baseline", () => {
+  const dir = mkdtempSync(join(tmpdir(), "docaxioms-baseline-"));
+  try {
+    const baseline = readBaseline(dir, PROFILE);
+    assert.equal(baseline.state, "none");
+    assert.match(baseline.degraded, /not a git repository/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+inRepo("a base ref the remote has but that was never fetched gives no baseline", ({ dir, root, write, commit, push }) => {
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  commit();
+  push();
+  const clone = join(dir, "clone");
+  execFileSync("git", ["clone", "-q", "--single-branch", "--branch", "main", `file://${join(dir, "origin.git")}`, clone]);
+  const other = { ...PROFILE, history: { ...PROFILE.history, base: "origin/release" } };
+  execFileSync("git", ["-C", root, "push", "-q", "origin", "main:release"]);
+  const baseline = readBaseline(clone, other);
+  assert.equal(baseline.state, "none");
+  assert.match(baseline.degraded, /origin\/release" was not found/);
+});
+
+inRepo("the baseline's own decisions settings name its decisions file and ids, not the current ones", ({ root, write, commit, push }) => {
+  write("docaxioms.json", JSON.stringify({ decisions: { file: "old/adr.md", id: "AD-" } }));
+  write("old/adr.md", "| AD-1 | q | d | active | [x](x.md#a) |\n");
+  write(PROFILE.decisions.file, TABLE.replace("D-1", "D-9"));
+  commit();
+  push();
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  commit();
+  assert.deepEqual(readBaseline(root, PROFILE).decisionRows().map((row) => row.name), ["AD-1"]);
+});
+
+inRepo("a baseline profile from an earlier commit whose decisions file is not in the base tree says so", ({ root, write, commit, push, git }) => {
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  write(PROFILE.decisions.file, TABLE);
+  commit();
+  git("mv", PROFILE.decisions.file, "docs/adr.md");
+  write("docaxioms.json", "{ broken");
+  commit();
+  push();
+  const baseline = readBaseline(root, PROFILE);
+  assert.equal(baseline.state, "profile");
+  assert.deepEqual(baseline.decisionRows(), []);
+  assert.match(baseline.notes.join("\n"), /names docs\/decisions\.md as the decisions file, which is not in the base tree/);
+});
+
+inRepo("only files are in the base tree: a folder is not, and an empty file reads as empty", ({ root, write, commit, push }) => {
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  write("docs/empty.md", "");
+  commit();
+  push();
+  const baseline = readBaseline(root, PROFILE);
+  assert.equal(baseline.has("docs"), false);
+  assert.equal(baseline.read("docs"), undefined);
+  assert.equal(baseline.read("docs/empty.md"), "");
+  assert.equal(baseline.has("-x"), false);
+});
+
+inRepo("a base profile with a byte order mark or CRLF line endings is usable", ({ root, write, commit, push }) => {
+  write("docaxioms.json", `\uFEFF${JSON.stringify(PROFILE, null, 2).replace(/\n/g, "\r\n")}`);
+  commit();
+  push();
+  const baseline = readBaseline(root, PROFILE);
+  assert.equal(baseline.state, "profile");
+  assert.deepEqual(baseline.notes, []);
 });
