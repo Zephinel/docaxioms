@@ -197,6 +197,15 @@ function entryFailures(p, replaced) {
     if (unnamed.length) {
       failures.push(failure("entry-guide-parts", `${AGENTS}: links to parts of ${guide} but not to ${unnamed.join(", ")}: link each part by the task that reaches it, or link only the whole guide`, AGENTS));
     }
+    // A target written with `//` is an address, so no check reads it as a link. In the entry, one whose rest is a file of
+    // the repository is a slip for a path: say so, or a link to a part of the guide drops out in silence.
+    for (const { url } of p.markdown(AGENTS).linkSites()) {
+      if (!url.startsWith("//")) continue;
+      const meant = p.targetOf(AGENTS, url.slice(1));
+      if (meant && !meant.outside && p.isFile(meant.path)) {
+        failures.push(failure("entry-address", `${AGENTS}: ${url} is an address, not a link to ${meant.path}: write it ${url.slice(1)}`, AGENTS));
+      }
+    }
   }
   const entry = actual(p, AGENTS);
   const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));

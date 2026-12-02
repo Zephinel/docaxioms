@@ -113,6 +113,12 @@ inProject("the entry leads to the specification, and CLAUDE.md loads the entry a
   const imaged = (await run()).failing;
   assert.deepEqual(imaged.map((one) => one.code), ["entry-guide-parts"]);
   assert.match(imaged[0].message, /not to #retire-a-document: /);
+  // A link written with `//` is an address, so it names no part and links no file; when what follows the first `/` is a
+  // file of the repository, it is a slip for a path, and the entry says so instead of passing in silence.
+  write("AGENTS.md", `${head}\n[Before work](//docaxioms/GUIDE.md#before-work) [far](//example.com/x.md)\n`);
+  const slipped = (await run()).failing;
+  assert.deepEqual(slipped.map((one) => one.code), ["entry-address"]);
+  assert.match(slipped[0].message, /\/\/docaxioms\/GUIDE\.md#before-work is an address, not a link to docaxioms\/GUIDE\.md: write it \/docaxioms\/GUIDE\.md#before-work/);
   // A guide that is not a file of the repository is not read for its parts; the other checks say what is wrong with it.
   const guide = read("docaxioms/GUIDE.md");
   write("AGENTS.md", `${head}\n[Before work](docaxioms/GUIDE.md#before-work)\n`);

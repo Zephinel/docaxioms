@@ -254,6 +254,7 @@ export function project(root, given) {
     place,
     links,
     targetOf,
+    targetOf,
     inside,
     locate,
     match: makeMatcher,
