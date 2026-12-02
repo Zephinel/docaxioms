@@ -1,6 +1,6 @@
 # 复审第 2 轮：补定义（3a），分支 onboarding-definitions，提交 f058e84
 
-仓库 /Users/rexxin/Development/docaxioms，只读。第 1 轮简报：research/design/definitions-review1.md（背景与核对项照旧）。第 1 轮报告：research/design/codex-def1.md、research/design/pi-def1.md。本轮改动（相对 0b87886）：/private/tmp/claude-501/-Users-rexxin-Development-docaxioms/f6d0b946-694b-4eab-853b-fd9cde8870a6/scratchpad/def2.diff。
+仓库 /Users/rexxin/Development/docaxioms，只读。第 1 轮简报：research/design/definitions-review1.md（背景与核对项照旧）。第 1 轮报告：research/design/codex-def1.md、research/design/pi-def1.md。本轮改动（相对 0b87886）：（diff 未存档，见分支提交）。
 
 第 1 轮的处理：
 - 变更清单（CHANGELOG、release notes）：不论在哪都列进 `log`，与 init 建的日志并列写成数组；在文档目录里的还要从入口能到达的文档链接。删掉“目录外不需要设置”。

@@ -1,3 +1,4 @@
+## 复审：补定义（3a）@ `df1cb4d`（相对 `f058e84`）
 
 方法：只读。读了 diff、`src/onboarding.md`、`src/onboard.mjs`、`src/check.mjs`、`src/relaxations.mjs`、`core/GUIDE.md`、`docs/decisions.md`、`research/退役与写入协议.md`、相关测试。**本环境没有 shell 工具，未跑 `npm run check`、未跑探针**；下面结论来自读代码与文字，标「推断」处未实跑。
 
