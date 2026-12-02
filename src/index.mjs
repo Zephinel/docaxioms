@@ -1,4 +1,5 @@
-export { check, decisionRows, descriptionDocs, project, withoutFences } from "./check.mjs";
+export { check, descriptionDocs, project, withoutFences } from "./check.mjs";
+export { decisionRows } from "./decisions.mjs";
 export { gardenManifest } from "./garden.mjs";
 export { init, packageVersion, source, update } from "./manage.mjs";
 export { onboard } from "./onboard.mjs";
