@@ -1,102 +1,129 @@
 # 三种模式的实现方案（以 balanced 为主线）
 
-owner 2026-12-02 批准了 [principle-agreed.md](principle-agreed.md) 第 6 节的 6 项（AD-20），并要求把 balanced 整理成完整的实现方案，排进总次序，等后续实现。本文是实现方案；设计依据按优先级是 [principle-agreed.md](principle-agreed.md)、[balanced-agreed.md](balanced-agreed.md)、[mode-agreed.md](mode-agreed.md)，冲突时前者为准。本文不再重述设计理由，只写做什么、改哪里、怎样算做完、按什么顺序合入。
+owner 2026-12-02 批准了 [principle-agreed.md](principle-agreed.md) 第 6 节的 6 项（AD-20），并要求把 balanced 整理成完整的实现方案，排进总次序，等后续实现。
 
-balanced 不能单独落地：它和 delegated 共用 By 列、委托授权、底线与基线比较，又要求三种模式共有的维护机制先在。所以本文按总次序第 2、3 阶段写出 balanced 端到端能用所需的全部工作包，标明哪些是三种模式共有的、哪些只属于非 direct。
+**规格就是三份设计稿**：[principle-agreed.md](principle-agreed.md)、[balanced-agreed.md](balanced-agreed.md)、[mode-agreed.md](mode-agreed.md)，冲突时前者为准（例如 mode-agreed 第 4 节 garden 阈值 aid“只在 delegated”，按 principle-agreed 改为三种模式都有）。本文不重述规则：每个工作包写明它**完整实现**哪几节，只另写设计稿里没有的东西（改哪些文件、测试、次序、风险）。第 6 节是覆盖表：设计稿的每一节都对应到工作包，复审时按表逐条核对。
 
-## 0. 做完的标准（端到端可观察）
-1. 在终端里运行 `docaxioms init <dir>`：先出模式菜单，direct、balanced、delegated 三项，光标所在项下方显示解释与适用情况；选 balanced 后再问文档目录；结束语说明模式已写入、等 owner 的决定记下才生效。
-2. 接入时 agent 记下一条 `By: owner` 的决定行，落点节收下 `{"set":"autonomy","now":"balanced"}`；此前 `check` 因底线 1 失败，此后通过。
-3. balanced 下，agent 写一条 `By: agent (D-x)` 的行并在其落点收下一条放宽：`check` 失败。改由 `By: owner` 的行收下：通过。
-4. 有可用基线 profile 时，balanced 下改宽一个预算而不登记：`check` 失败；direct 下同样的改动只出 aid。
-5. 三种模式下，描述文档既没有代码 pin 也不在 codeToDocs 里，出连线 aid；代码提交满阈值，出 garden aid。
-6. 从 balanced 切到 delegated、或退回 direct：本批没有新增 `By: owner` 行并取代旧委托行时失败。
-7. 第 3 阶段末在 Dex 新副本上跑完 direct、balanced、delegated 三组对照并记数据。
+balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、底线与基线比较，又要求三种模式共有的维护机制先在。所以本文写出 balanced 端到端能用所需的全部工作包，分在总次序第 2、3 阶段。
+
+## 0. 做完的标准（每条都能直接看到）
+1. 终端里 `docaxioms init <dir>`：先出模式菜单（三项，光标项下方显示解释与适用情况），选定后折叠成一行，再问文档目录；结束语说明模式已写入、等 owner 的决定记下才生效。Ctrl-C 退出 130、输入流结束退出非零，两种情况都不写任何文件。非终端不提问、取 direct 并说明怎样指定；`--mode`、`--docs`、`-d` 的组合按 balanced-agreed 第 5 节。
+2. 选了 balanced、授权行未记：`check` 因底线 1 失败；接入时记下 `By: owner` 的决定行并在落点收下 `{"set":"autonomy","now":"balanced"}` 后通过；工具在这一批打印一次 balanced 的必问清单（含架构级停下问人、放宽归人），direct 不打印。
+3. balanced 下，当前 balanced 委托下的 agent 行在落点收下一条（底线允许范围内的）放宽：失败；改由 `By: owner` 的行收下：通过。
+4. N 单独起作用：模板 45、基线 60、当前收紧到 50 且不登记——balanced、delegated 下 `check` 失败，direct 下只出 aid；登记后通过（这个输入不触发底线 2，失败只能来自 N）。
+5. 三种模式下：描述文档既没有代码 pin 也不在 codeToDocs 里，出连线 aid；代码提交满阈值，出 garden aid；`ignore` 吃掉基线时被覆盖的源码、覆盖集缩小、受保护文档被藏，direct 出 aid，balanced、delegated 失败。
+6. 两侧都是 direct 的项目写了 `By: agent (D-404)`：报 D-404 不存在（读时 gate 三种模式都跑）。
+7. 切换：balanced → delegated、balanced → direct，本批没有新增 `By: owner` 行并取代旧委托行时失败；拿不到基线时普通 `check` 出 note，`--require-base` 失败。
+8. 委托生效那一步，agent 装上受 git 跟踪的钩子；项目已有钩子时不动，验收单第 3 行写明。
+9. balanced 下交付一个需求：日志当天条目与对话里有 6 行验收单（第 5 行是工具输出），计划条目标为待验收、研究未退役；人说“行了”之后才关单。
+10. 第 3 阶段末，Dex 新副本上 direct（同一版工具重跑）、balanced、delegated 三组对照的数据记进迭代方案。
 
 ## 1. 开工前提
-- 合并顺序：#24（leftovers）→ guide-links → modes-plan；第 3 阶段的 core 改动依赖 AD-18（#24 里）。
+- 合并顺序：#24（leftovers）→ guide-links → modes-plan。第 3 阶段的 core 改动依赖 AD-18（在 #24 里）。
 - 总次序第 1 阶段做完：新副本能解析比较基线（本地裸仓库作 origin），direct 基线数据在手。
-- 开工前要定的（第三节待决定）：第 8 项里“决策状态允许的转移”（第 2 阶段 3b 之前）；第 6 项待验收标记的写法、第 10 项 core 与模板的措辞、第 11 项模板升级与确认行（第 3 阶段开头）。
+- 开工前要定的（迭代方案第三节待决定）：第 8 项“决策状态允许的转移”在 W3 之前定；第 6 项待验收标记、第 10 项 core 与模板的措辞、第 11 项模板升级与确认行，在第 3 阶段开头定。
+- 每个工作包：独立分支；先写在旧代码上失败的测试；codex 与 agy（agy 不可用时 Pi）复审到没有 P1；owner 说了才推送、开 PR、合并。本仓库按 AD-7：新检查在自检里只作报告。
 
 ## 2. 第 2 阶段：三种模式共有，不改 `core/`
-每个工作包一条分支，先写在旧代码上失败的测试；本仓库按 AD-7，新检查在自检里只作报告。
+这些包都改 `src/check.mjs` 或 `src/relaxations.mjs`，按编号串行合入。
 
-**W1 决策表解析模块。** 把 `src/check.mjs` 的 `decisionRows()` 抽到 src 下一个新的决策表模块（命名实现时定），`check`、`onboard`、`relaxations` 都从它取。返回每一格的文本，含可选的第 6 格（By）；无表头的回退分支同样；缺格与空格归一为同一个空值。测试：5 格表、6 格表、6 格表头下的 5 格行、格式化工具补出的空第 6 格、无表头旧表。
+**W1 决策表解析模块。** 把 `decisionRows()` 从 `src/check.mjs` 抽到 src 下一个新模块（名字实现时定），`check`、`onboard`、`relaxations` 都从它取；`src/index.mjs` 的公开导出同步。保留现有字段（number、name、line、status、landing、landingTargets），另加每一格的文本，含可选的第 6 格（By）；无表头的回退分支同样；缺格与空格归一为同一个空值。id 字面匹配改用 `(?<![\w-])<转义后的 id>(?![\w-])`，`src/relaxations.mjs` 的 mention 判据同步（mode-agreed 第 8 节）。测试：5 格表、6 格表、6 格表头下的 5 格行、格式化工具补出的空第 6 格、无表头旧表、落点含多个链接、id 前缀为 `#`。
 
-**W2 基线读取。** 一处读基线树：判路径在不在用 `git rev-parse --verify --quiet <rev>:./<path>`（退出码 0、1；1 而 stderr 非空仍抛）；读文件用 `git show`。基线 profile“可用”＝能解析、是对象、`profileProblems()` 为空；不可用时沿 `git log --format=%H <base> -- ./docaxioms.json` 往回找。基线分类照 mode-agreed 第 3 节：拿不到基线、首次接入、基线 profile 不可用、没有决策文件。测试：零提交、无远端、空远端、未 fetch、浅克隆、坏 JSON 进了 main、某版本删过 profile。
+**W2 基线读取。** 完整实现 mode-agreed 第 3 节“有没有基线”与第 8 节“基线读取”。测试：零提交、无远端、空远端、未 fetch、浅克隆、坏 JSON 进了 main 后往回找、某版本删过 profile、基线 profile 缺键、基线决策文件解析不出行。
 
-**W3 `check --require-base`。** 需要基线的检查逐项回报 degraded（base、原因，按 base 去重），任一非空即退出 1；没有一项时 PASS 并出 note。
+**W3 决策表与日志防改写（依赖图 3b）。** 完整实现迭代方案第六节“决策表防改写”与依赖图 3b 一行：按 id 配对；有状态列的行只比“问什么”“决定什么”两格；状态按第 8 项定下的转移演进；落点可改；`landedSection` 之前没有状态列的旧行除链接目标外整行不改；基线有、当前没有的行失败；比较前去掉首尾空白和链接目标；缺格与空格归一。决策表 gate，日志 aid。
 
-**W4 决策表防改写（依赖图 3b）。** 按 id 配对比较基线与当前：问什么、决定什么两格不改（第 3 阶段起 By 格同样不改）；状态按第 8 项定下的转移演进；落点可改；基线有、当前没有的行失败。决策表 gate，日志 aid。
+**W4 治理报告与同批交集。** 完整实现 mode-agreed 第 5 节“治理报告”一条与迭代方案第七节“治理文件变更的报告”；加 principle-agreed 第 2 节第 11 条：三种模式都列出同批交集（放宽影响的路径 × 本批改、删的基线文件）。
 
-**W5 治理报告。** 只读的一段：放宽的规则、扩大的豁免（含新增 gonePaths、有基线时被删的 codeExtensions）、换掉的规范副本、改动的旧决策行；每行用 `from` 记基线值；`core.*` 只列出。
+**W5 不变量 A 与版本。** 完整实现 mode-agreed 第 3 节“不变量 A”（aid；`retire` 落地后升 gate，在依赖图第 4 步），以及“基线已有 `core.version` 时不删、不降”（aid，SemVer 含预发布段）。
 
-**W6 分界原则的共有检查**（principle-agreed 第 2 节第 3、8、9、10 条）：
-- 连线 aid：有源码而 `codeExtensions` 为空；描述文档既没有代码 pin 也不在 codeToDocs（锚点 pin 随依赖图第 1 步并入）；排除集写死；没有候选源码时后半句出 note。
-- N 的检出：`differences(T, 当前)` 减 `differences(T, 基线)`（canonical，同一个模板对象 T），三种模式都报，此阶段一律 aid。
-- 未改动的基线旧行（含只改状态或落点的行）不认领本批新塞进落点的允许行：改 `recorded()`，出 note。
-- 底线的“削弱看得见” aid：底线 2 相对基线（预算提高或删除、`budgets.exempt` 新增）；底线 4（覆盖集缩小、基线 log 文件移出、`init.docs` 变动）；底线 5（`history.base` 为 HEAD 或 @ 起点的表达式，git 且有提交时显式值解析不了）；底线 6（受保护集合 P、没有检查读取的 .md，照 mode-agreed 第 8 节实现注）；底线 7（core 相对基线异动、公理哈希变）；底线 8（`codeExtensions` 缩小、`ignore` 吞掉基线时覆盖的源码）。
-- 测试每条至少一个真阳性、一个合法调整（迁移目录、源码退役）照报不失败、一个首次接入不把初值算变动。
+**W6 连线、N 与旧行归属。** 完整实现 principle-agreed 第 2 节第 3、8、9 条与 balanced-agreed 第 3 节 N 的定义（此阶段 N 三种模式一律 aid）；`recorded()` 改为未改动的基线旧行（含只改状态或落点的行）不认领本批新塞进落点的允许行，出 note。
 
-**W7 在 Dex 副本上各报出一次。** 合入前每个新检查在真实项目上真的报出一次（总次序已定的要求）。
+**W7 底线的“削弱看得见”。** 完整实现 principle-agreed 第 2 节第 10 条（底线 2 相对基线、底线 3 由 N 覆盖、底线 4、5、6、7、8 各条及其例外），底线 6 的枚举与临时 GIT_DIR 判定照 mode-agreed 第 3 节第 6 条与第 8 节实现注。三种模式都作 aid。每条测试至少一个真阳性、一个合法调整（迁移目录、源码退役、`update` 前进版本）照报不失败、一个首次接入不把初值算变动。
 
-## 3. 第 3 阶段：三种模式的共同规程与模式权限、交互式 `init`
+**W8 `check --require-base`。** 完整实现 mode-agreed 第 4 节 `--require-base` 一条：汇总 W2–W7 所有需要基线的检查的 degraded。放在消费者之后，测试才能在旧代码上失败。
+
+**W9 在 Dex 副本上各报出一次。** 合入前每个新检查在真实项目上报出一次；自然出现不了的（如公理哈希变），在副本上临时改动造出来，并记下是造的。
+
+## 3. 第 3 阶段：共同规程、模式权限与交互式 `init`
 同一次发版；改 `core/` 的部分前进包版本，项目 `update` 一次后看到。
 
-**W8 profile 的 `autonomy`。** `src/profile.mjs` 的 KINDS 加一个只认 `direct`、`balanced`、`delegated` 的类型，SCHEMA 加 `autonomy` 引用它（普通字符串会放过拼错）。模板不带这个键。`differences()` 在当前值为 balanced 或 delegated 时出 `{"set":"autonomy","now":<值>}`。
+**W10 profile 的 `autonomy`。** 完整实现 mode-agreed 第 8 节“profile”与 balanced-agreed 第 1 节第一条：`src/profile.mjs` 的 KINDS 加只认 `direct`、`balanced`、`delegated` 的类型，SCHEMA 加 `autonomy`；`differences()` 在当前值为 balanced 或 delegated 时出 autonomy 行。
 
-**W9 By 列与授权。**
-- 解析 By：空或 `owner`（去首尾空白、不分大小写）是人；`agent (D-x)` 按 `decisions.id` 前缀解析；格式不对单独报；行比表头多格时报“表头没有 By 列”。
-- 作用域：By 规则看基线或当前任一 ∈ {balanced, delegated}。
-- 读时 gate：agent 行的 D-x 存在、不自指、By 为 owner；写时 gate：本批新增或改动的 agent 行引用当前模式的有效委托行；多于一条有效委托行报错。
-- 允许行归属：agent 行只在 D-x 此刻 active 且是当前模式的有效委托行时参与；被 superseded 的行收下的允许行不计 recorded。
-- 只改状态或落点的基线行按未改动行算；取代链门禁（`<id>` 是本批新增行；原行为 owner 或空 By 时 `<id>` 显式 `By: owner`）；以 `withdrawn` 开头的状态的门禁（agent 行要 D-x 仍有效；owner 或空 By 行要在括号里写明 owner 撤回）。
-- `onboard` 另返回 `recordedLines`（每行带收下它的决定 id 与 By）。
+**W11 By 列与授权。** 完整实现 mode-agreed 第 2 节（By 列、直管项目、委托项目有无基线 profile 的两支、gate、撤回委托、By 是声明）与 balanced-agreed 第 2 节（允许行归属、只改状态或落点的行、取代链与 `withdrawn` 的门禁、balanced 下的放宽权）。作用域按 balanced-agreed 开头一句拆开：By 的解析与读时 gate 三种模式都跑；写时 gate、允许行归属、必须写 By 看基线或当前任一 ∈ {balanced, delegated}。`onboard` 另返回 `recordedLines`。
 
-**W10 底线 1–8 的禁令与同批规则（当前值 ∈ {balanced, delegated} 时 gate）。** 在 W6 的比较之上加模式判断：
-- 底线 1：恰有一条 active、显式 `By: owner` 的行收下当前值的 autonomy 行，且全表没有别的 active 行收下别的 autonomy 行；首次接入也照判。
-- 切换：基线值 ∈ {balanced, delegated} 且当前值不同时，本批新增 `By: owner` 行并取代基线的委托行。
-- 底线 2–8 照 mode-agreed 第 3 节与 balanced-agreed 第 4 节；底线 5 按 Git 语法禁 HEAD 与 @ 起点的表达式，不误伤 `@topic`、`head`；缺省 `origin/main` 解析不了时普通 `check` 出 degraded note。
-- balanced：active、By 为当前 balanced 委托下的 agent 行，落点收下任何允许行即失败（不依赖基线）。
-- 同批规则：只对 agent 名下的放宽。
+**W12 底线禁令、切换与同批规则。** 完整实现 mode-agreed 第 3 节底线 1–8 与同批规则、balanced-agreed 第 2 节（底线 1 与切换）、第 3 节（`init.docs` 锁）、第 4 节（底线 5 与新仓库）。作用域：底线禁令看当前值 ∈ {balanced, delegated}；**切换检查单独判，看基线值 ∈ {balanced, delegated} 且当前值不同**，含退回 direct 的那一批。在 W7 的比较之上加模式判断，不另写一套比较。
 
-**W11 N 在非 direct 下升 gate。** 有可用基线 profile、当前值 ∈ {balanced, delegated} 时，N 中每行须被当前有效的确认收下（balanced 只认 `By: owner`；delegated 认 owner 或有效委托下的 agent）；含收紧后仍宽于模板的新值。存量 pending 照旧只报告。
+**W13 N 在非 direct 下升 gate。** 完整实现 balanced-agreed 第 3 节。随 W17 的 core 改动把 AD-16 标为 `partly superseded`（by AD-20），并把迭代方案 `#confirmed` 那句写准为“收紧到不宽于模板时不用”。
 
-**W12 交互式 `init`。**
-- 依赖：`@inquirer/select` 4.x，锁大版本，选在 Node 22.0.0 上实测过的发行版。
-- 流程（`bin/docaxioms.mjs` 的 init 分支）：先做写前拒绝（`initRefusal`、`--mode` 枚举、`--core`、已给的 `--docs`），再问模式、再问目录，收齐后进现有写入流程。
-- 菜单：英文；direct、balanced、delegated，默认 direct；光标项的解释与适用情况显示在下方；选定后折叠成 `Mode: <m>`。`TERM=dumb` 改用编号列表加行输入；`theme` 固定可见的 `>`。
-- 取消：两问的 Ctrl-C 都退出 130、EOF 非零，不写任何文件（现有目录问答 Ctrl-C 退出 13，一并改）。第一问清理完再建第二问。
-- 旗标：`--mode`；给了哪个旗标跳过哪一问；`-d` 与 `--mode`、`--docs` 冲突报错（`-d --core` 照旧）；非终端无旗标取 direct 并打印怎样指定；`update --mode` 拒绝。
-- 落盘：只写 `autonomy`（direct 不写）；结束语见 balanced-agreed 第 5 节。
-- 测试：注入流为主（select 的第 2 个 context 参数）；矩阵见 balanced-agreed 第 5 节；另在 Node 22.0.0 与真实 Windows 终端上实测一次，结果记进实现提交。
+**W14 交互式 `init`。** 完整实现 balanced-agreed 第 5 节（顺序、两问、选择器、取消、旗标、落盘、接入指南、测试），另：
+- 菜单的解释文案逐条覆盖该节要求（谁定技术方向、agent 做什么、什么总回到人、适合谁；非 direct 两项的 Git 基线与“底线不能由 agent 放宽”；balanced 的“其余放宽也须 owner 确认”）；第二问说明这是新结构的位置、不是搬旧文档；`NO_COLOR` 与 `TERM=dumb`。
+- 非终端给了 `--mode` 没给 `--docs`：目录取缺省并照现有方式说明。
+- `bin/docaxioms.mjs` 的 USAGE、README 的 init 说明、现有 init 测试同步；AD-8 的 `-d` 措辞改为“取 direct 与缺省目录”。
+- 现有目录问答在注入的伪终端（Node 24）上 Ctrl-C 退出 13：实现前在真实终端上实测，两问统一按 130 处理。
+- 依赖：`@inquirer/select` 4.x 在 Node 22.0.0 上实测；不合用时停下，带替代方案回 owner，不自行换路线。
 
-**W13 共同维护规程与工具输出（三种模式）。**
-- garden 阈值 aid 与 `Garden:` 行格式；没有 log、不在 git 或零提交时“提交数”一支降为 note。
-- 新决定见于日志的 aid（没有 log 跳过，首次接入的存量决定不算）。
-- 验收单第 5 行的工具输出（pending ∪ N）。
+**W15 必问清单的单次打印与共同工具输出。**
+- 模式生效时打印一次必问清单（mode-agreed 第 1 节；balanced 另含 balanced-agreed 第 1 节那条）：由 `onboard` 在“当前值为非 direct、且收下它的授权行是本批新增”的那一批打印，不建状态文件；direct 不打印。
+- garden 阈值 aid 与 `Garden:` 行：完整实现 principle-agreed 第 2 节第 4 条与 mode-agreed 第 4 节 garden 一条，三种模式都有（阈值 ≥10、≥3；没有 log、不在 git 或零提交时“提交数”一支降为 note；`Garden:` 行对应一次实际审计）。由谁跑按 principle-agreed 第 3 节。
+- 新决定见于日志的 aid：principle-agreed 第 2 节第 7 条。
+- 验收单第 5 行的工具输出：完整实现 mode-agreed 第 5 节第 3 条的两支（有基线 profile：pending ∪ N；没有：pending ∪ 当前 agent 名下生效的 recordedLines，注明没有比较基线），canonical 去重。
+- 次序：排在 W17 之后合入（日志格式由 W17 写进 GUIDE）。
 
-**W14 `core/`、模板与接入指南（第三节待决定第 10 项的一批）。**
-- `core/GUIDE.md`：决策表说明的措辞、By 列、`autonomy` 三个值与底线、balanced 的三层边界（通用措辞，不提具体平台）、开工核对与交付清单、两段式状态、`Garden:` 行、AD-16 的新规则（非 direct 有基线时未登记的新差异失败；收紧到不宽于模板时不用重新确认）。写进现有二级节，不新增二级节（AD-18），禁词测试照过。
+**W16 `onboard` 的建议段。** 接入链收尾第 4 项（迭代方案第一节），总次序要求与第 3 阶段同批；不影响退出码。
+
+**W17 `core/`、模板与接入指南（待决定第 10 项的一批，作为一条 owner 决定先定措辞）。**
+- 5 处措辞：`templates/docs/decisions.md:3`、`templates/docs/README.md:3`、`core/GUIDE.md:29`、本仓库 `docs/decisions.md:3` 与表头；两张决策表的表头与分隔行补第 6 格。
+- `core/GUIDE.md` 写进现有二级节（AD-18，禁词测试照过），至少含：By 列与 `autonomy` 三个值、进入与离开委托（含 GUIDE 里的 autonomy 允许行示例）、底线与它们在委托下的出路（底线 2、3 同批切回 direct）、委托要求项目在 git 里、没有远端时 gate 挡不住、撤回委托后放宽回到 pending 是预期、balanced 的三层边界（通用措辞，不提具体平台）、开工核对与交付清单、两段式状态、`Garden:` 行、AD-16 的新规则与保证范围（有基线时新增差异不能不登记通过、不追溯存量 pending、`By: owner` 是声明）。
 - `core/GARDEN.md`：阈值、只读会话与披露、`Garden:` 行。
 - `templates/AGENTS.md`：首段后的条件句（非 direct 的必问清单；balanced 另写架构级停下问人与放宽归人）；可选的 owner 背景行写在委托决定的落点节。
-- `templates/docs/decisions.md`：表头补第 6 格 By。
-- `src/onboarding.md`：人已明确选了模式就照记 `By: owner` 的决定行与 autonomy 允许行，不重问；agent 自己传的 `--mode` 不算；授权补齐前 `check` 失败是预期；`init` 之后直接通过只对 direct 成立。
-- 本仓库 `docs/decisions.md` 表头同步补第 6 格；`package.json` 前进版本。
+- `src/onboarding.md`：照 balanced-agreed 第 5 节“接入指南”一条；保留第一个 `docaxioms-allow` 例子块的位置与单行。
+- 本仓库 `docaxioms.json` 不动；`package.json` 前进版本。
 
-**W15 钩子（balanced 与 delegated）。** 委托生效那一步由 agent 写受 git 跟踪的 pre-commit、pre-push 钩子并设 `core.hooksPath`；已有钩子或 hooksPath 指向别处时不动，验收单第 3 行写明。direct 只给示例。
+**W18 钩子。** 完整实现 mode-agreed 第 4 节钩子一条，适用 balanced 与 delegated（AD-20）。
 
-**W16 6 行验收单与两段式交付（规程）。** 只在 balanced、delegated 用 6 行白话单；交付与验收两段的规程三种模式共有，direct 下人当场实跑可一步验收。收尾命令（deliver / accept）仍在依赖图第 5 步。
+**W19 6 行验收单与两段式交付。** 完整实现 mode-agreed 第 5 节第 1 条（何时出、6 行各写什么、≤10 行不计第 5 行条目、无术语、写进日志当天并在对话给出）与第 6 节（交付不等于关闭、人说“不对”的三路、Not verified 积到 2–3 项问一句、沉默不算验收）；principle-agreed 第 3 节：6 行单只在非 direct，direct 下人当场实跑可一步验收，日常小维护不新增人的验收。收尾命令（deliver / accept）仍在依赖图第 5 步。
 
-**W17 对照。** Dex 新副本上 direct（同一版工具重跑）、balanced、delegated 三组；记循环轮次、提问是否重复、架构是否被事后追认、是否滥记局部决定、交付是否被当成验收、有没有未授权的治理改动。
+**W20 对照。** 完整实现 balanced-agreed 第 6 节对照一条与 principle-agreed 第 5 节“direct 重跑”。
 
-## 4. 合入顺序与复审
-- 第 2 阶段：W1 → W2 → W3 → W4、W5、W6 → W7。W1、W2 是其余各包的基础。
-- 第 3 阶段：W8 → W9 → W10、W11 → W12 → W13、W14、W15、W16 → W17。W14 作为一条 owner 决定（第 10 项）先定措辞再改。
-- 每个工作包：独立分支，先写失败测试，codex 与 agy 复审到没有 P1，owner 说了才推送、开 PR、合并。
+## 4. 合入顺序
+- 第 2 阶段：W1 → W2 → W3 → W4 → W5 → W6 → W7 → W8 → W9（串行：都改同一批文件）。
+- 第 3 阶段：W10 → W11 → W12 → W13 → W14 → W16 → W17 → W15 → W18 → W19 → W20。W17 的措辞先作为一条 owner 决定定下；W15 在 W17 之后（依赖日志格式）。
 
-## 5. 风险与未定
-- `@inquirer/select` 4.x 的依赖树与 Node 22.0.0：实现前实测；不合用时改用自写选择器，测试矩阵不变。
-- Windows 终端的取消与重绘只能实测，注入测试代替不了。
-- 底线 6 的临时 GIT_DIR 判定在只读沙盒或 partial clone 下失败时不排除任何路径（只会假红）。
+## 5. 风险
+- `@inquirer/select` 4.x 的依赖树与 Node 22.0.0：实测不合用时回 owner（W14）。
+- Windows 终端的取消与重绘只能实测。
+- 底线 6 的临时 GIT_DIR 判定在只读沙盒或 partial clone 下失败时，不排除任何路径（只会假红）。
 - 本地无法证明作者（A6）：`By: owner` 与“owner 撤回”都是声明；控制点是远端的 `check --require-base` 与审阅。
+
+## 6. 覆盖表
+| 设计稿的节 | 工作包 |
+|---|---|
+| mode-agreed 第 0 节（钩子、发版） | W17、W18 |
+| mode-agreed 第 1 节（角色、必问清单、单次打印） | W15、W17 |
+| mode-agreed 第 2 节（模式、By 列、gate、撤回） | W10、W11、W12 |
+| mode-agreed 第 3 节（有没有基线） | W2 |
+| mode-agreed 第 3 节（底线 1–8、同批规则） | W7（效果 aid）、W12（禁令） |
+| mode-agreed 第 3 节（不变量 A）与第 7 节的版本不降 | W5 |
+| mode-agreed 第 4 节（钩子、`--require-base`、开工降级、garden） | W18、W8、W17、W15 |
+| mode-agreed 第 5 节（验收单、onboard、第 5 行、治理报告） | W19、W11、W15、W4 |
+| mode-agreed 第 6 节（两段式） | W19 |
+| mode-agreed 第 7 节（排期） | 第 4 节 |
+| mode-agreed 第 8 节（实现注） | W1、W2、W7、W10、W11 |
+| balanced-agreed 第 1 节（语义、三层、家务、owner 背景、验收单） | W10、W17、W19 |
+| balanced-agreed 第 2 节（作用域、切换、归属、放宽权） | W11、W12 |
+| balanced-agreed 第 3 节（N） | W6（检出）、W13（gate） |
+| balanced-agreed 第 4 节（底线 5 与新仓库） | W7、W12 |
+| balanced-agreed 第 5 节（交互式 init） | W14、W17 |
+| balanced-agreed 第 6 节（排期与对照） | 第 4 节、W20 |
+| principle-agreed 第 2 节第 1、2、5、6 条（规程） | W17、W19 |
+| principle-agreed 第 2 节第 3、8、9 条 | W6 |
+| principle-agreed 第 2 节第 4、7 条 | W15 |
+| principle-agreed 第 2 节第 10 条 | W7 |
+| principle-agreed 第 2 节第 11 条 | W4 |
+| principle-agreed 第 2 节第 12 条 | W17、W18 |
+| principle-agreed 第 3 节（B 类） | W11、W12、W13、W18、W19 |
+| principle-agreed 第 4 节（表头） | W1、W3、W17 |
+| principle-agreed 第 5 节（排期） | 第 2、3、4 节、W20 |
+| 迭代方案第一节接入链收尾第 4 项 | W16 |
+| 迭代方案第六节 3b、第七节治理报告 | W3、W4 |
