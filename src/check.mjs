@@ -7,11 +7,11 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { toString } from "mdast-util-to-string";
 import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
+import { citing, decisionRows } from "./decisions.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
-import { clash, extractLinkTargets, isAddress, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
+import { clash, isAddress, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { pinFindings } from "./pins.mjs";
 import { profileProblems, usableProfile } from "./profile.mjs";
 
@@ -34,11 +34,6 @@ export const measures = (rule, file) => {
   const names = [file, asNamed(file)];
   return names.some(rule.files) && !names.some(rule.exempt);
 };
-/**
- * A pattern for a decision number as a word of its own: not part of a longer name such as foo-D-1 or D-1-beta. A dash
- * on its own still bounds it, as in D-1--D-3.
- */
-export const citing = (number) => `(?<!\\w|\\w-)${number}(?!\\w|-\\w)`;
 const asArray = (value) => (Array.isArray(value) ? value : value ? [value] : []);
 const safeDecode = (text) => {
   try { return decodeURIComponent(text); } catch { return text; }
@@ -259,74 +254,6 @@ export function project(root, given) {
     match: makeMatcher,
     at,
   };
-}
-
-/**
- * Decision rows: AST GFM table rows first, with non-fenced, non-comment pipe-row fallback for headerless rows.
- * Status is the fourth cell and landing the fifth, from `landedSection` onward (or all rows if unset).
- */
-export function decisionRows(p) {
-  const { file, id, landedSection } = p.profile.decisions;
-  const md = p.markdown(file);
-  const idRegex = new RegExp(`^${escape(id)}(\\d+)$`);
-  const lineIdRegex = new RegExp(`^\\| ${escape(id)}(\\d+) \\|`);
-  const landedAtLine = landedSection
-    ? (md.sections.find((sec) => sec.line.startsWith(landedSection))?.start ?? Infinity)
-    : -1;
-  const isLanded = (lineIndex) => lineIndex >= landedAtLine;
-
-  const rowsByLine = new Map();
-
-  // Primary: real GFM table rows from the AST.
-  for (const node of md.tree.children) {
-    if (node.type !== "table") continue;
-    for (let i = 1; i < node.children.length; i += 1) {
-      const rowNode = node.children[i];
-      const lineIndex = rowNode.position.start.line - 1;
-      const cells = rowNode.children;
-      const first = cells[0] ? toString(cells[0]).trim() : "";
-      const match = idRegex.exec(first);
-      if (!match) continue;
-      const landed = isLanded(lineIndex);
-      const status = landed && cells[3] ? toString(cells[3]).trim() : undefined;
-      const landing = landed && cells[4]
-        ? md.text.slice(cells[4].position.start.offset, cells[4].position.end.offset).trim()
-        : undefined;
-      rowsByLine.set(lineIndex, {
-        number: Number(match[1]),
-        name: `${id}${match[1]}`,
-        line: lineIndex + 1,
-        status,
-        landing,
-        landingTargets: landed && cells[4] ? md.linksIn(cells[4]) : undefined,
-      });
-    }
-  }
-
-  // Fallback: headerless pipe rows outside fenced code blocks and HTML comments.
-  // The text keeps a leading byte order mark so that its offsets hold; as lines, the first one is read without it.
-  const lines = md.withoutFencesAndComments.replace(/^\uFEFF/, "").split("\n");
-  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-    if (rowsByLine.has(lineIndex)) continue;
-    const line = lines[lineIndex];
-    const match = lineIdRegex.exec(line);
-    if (!match) continue;
-    const cells = line.split(/(?<!\\)\|/).slice(1, -1).map((cell) => cell.trim());
-    const landed = isLanded(lineIndex);
-    const landing = landed ? cells[4] : undefined;
-    rowsByLine.set(lineIndex, {
-      number: Number(match[1]),
-      name: `${id}${match[1]}`,
-      line: lineIndex + 1,
-      status: landed ? cells[3] : undefined,
-      landing,
-      landingTargets: landing !== undefined ? extractLinkTargets(landing, md.definitions) : undefined,
-    });
-  }
-
-  return [...rowsByLine.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([, row]) => row);
 }
 
 /** Resolve allowed command names for a `profile.commands` entry. */
