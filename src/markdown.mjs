@@ -13,7 +13,7 @@ import { visit } from "unist-util-visit";
 const parser = unified().use(remarkParse).use(remarkGfm);
 
 /**
- * Whether a link or import target is an address of another site rather than a path: a scheme of two letters or more,
+ * Whether a link or import target is an address of another site rather than a path: a scheme of two characters or more, the first a letter,
  * or `//`. One letter and a colon is a drive.
  */
 export const isAddress = (target) => /^(?:[a-z][a-z0-9+.-]+:|\/\/)/i.test(target);
