@@ -11,8 +11,8 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 2. 选了 balanced、授权行未记：`check` 因底线 1 失败；接入时记下 `By: owner` 的决定行并在落点收下 `{"set":"autonomy","now":"balanced"}` 后通过；工具在这一批打印一次 balanced 的必问清单（含架构级停下问人、放宽归人），direct 不打印。
 3. balanced 下，当前 balanced 委托下的 agent 行在落点收下一条（底线允许范围内的）放宽：失败；改由 `By: owner` 的行收下：通过。
 4. N 单独起作用：模板 45、基线 60、当前收紧到 50 且不登记——balanced、delegated 下 `check` 失败，direct 下只出 aid；登记后通过（这个输入不触发底线 2，失败只能来自 N）。
-5. 三种模式下：描述文档既没有代码 pin 也不在 codeToDocs 里，出连线 aid；代码提交满阈值，出 garden aid；`ignore` 吃掉基线时被覆盖的源码、覆盖集缩小、受保护文档被藏，direct 出 aid，balanced、delegated 失败。
-6. 第 2 阶段的检查（第 2 阶段末在 Dex 副本上看一次；分模式的结果在第 3 阶段末按三种模式各看一次）：改了基线决策行的“问什么”“决定什么”或 By，`check` 失败（3b 的 gate，三种模式都是，见下面第 2 节 W3）；日志的旧记录被改，出 aid；删掉一份现行文档而没退役，出 aid 并点名路径；基线有 `core.version` 而当前删了或降了，出 aid；预算相对基线提高，direct 出 aid、balanced 与 delegated 失败；治理报告列出放宽与同批交集的路径。存量 direct 项目升级后，principle-agreed 第 2 节的机制只多出 aid 与 note，普通 `check` 与 `onboard` 的退出码不因它们改变。
+5. 三种模式下：描述文档既没有代码 pin 也不在 codeToDocs 里，出连线 aid；代码提交满阈值，出 garden aid；`ignore` 吃掉基线时被覆盖的源码、覆盖集缩小、受保护文档被藏，direct 出 aid，balanced、delegated 失败（失败项随 W12，在第 3 阶段末看）。
+6. 第 2 阶段的检查（第 2 阶段末在 Dex 副本上看一次；分模式的结果在第 3 阶段末按三种模式各看一次）：改了基线决策行的“问什么”或“决定什么”，`check` 失败（3b 的 gate，三种模式都是，见下面第 2 节 W3；改 By 失败在第 3 阶段 W11 之后验收）；日志的旧记录被改，出 aid；删掉一份现行文档而没退役，出 aid 并点名路径；基线有 `core.version` 而当前删了或降了，出 aid；预算相对基线提高，direct 出 aid、balanced 与 delegated 失败；治理报告列出放宽与同批交集的路径。存量 direct 项目升级后，principle-agreed 第 2 节的机制只多出 aid 与 note，普通 `check` 与 `onboard` 的退出码不因它们改变。
 7. 两侧都是 direct 的项目写了 `By: agent (D-404)`：报 D-404 不存在（读时 gate 三种模式都跑）。
 8. 切换：balanced → delegated、balanced → direct，本批没有新增 `By: owner` 行并取代旧委托行时失败；拿不到基线时普通 `check` 出 note，`--require-base` 失败。
 9. 委托生效那一步，agent 装上受 git 跟踪的钩子；项目已有钩子时不动，验收单第 3 行写明。
@@ -32,7 +32,7 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 
 **W2 基线读取。** 完整实现 mode-agreed 第 3 节“有没有基线”与第 8 节“基线读取”。测试：零提交、无远端、空远端、未 fetch、浅克隆、坏 JSON 进了 main 后往回找、某版本删过 profile、基线 profile 缺键、基线决策文件解析不出行。
 
-**W3 决策表与日志防改写（依赖图 3b）。** 完整实现迭代方案第六节“决策表防改写”“日志防改写”两条与依赖图 3b 一行：按 id 配对；有状态列的行只比“问什么”“决定什么”两格；状态按第 8 项定下的转移演进；落点可改；`landedSection` 之前没有状态列的旧行除链接目标外整行不改；基线有、当前没有的行失败；比较前去掉首尾空白和链接目标；缺格与空格归一。决策表 gate，日志 aid。决策表的 gate 三种模式都是：它是 owner 早先批准的保护层（AD-12 与 A5：旧决定只改状态），不属于 principle-agreed 第 2 节扩到 direct 的那批机制，principle 第 1 节“direct 不改退出行为”说的是那批。
+**W3 决策表与日志防改写（依赖图 3b）。** 完整实现迭代方案第六节“决策表防改写”“日志防改写”两条与依赖图 3b 一行：按 id 配对；有状态列的行只比“问什么”“决定什么”两格；状态按第 8 项定下的转移演进；落点可改；`landedSection` 之前没有状态列的旧行除链接目标外整行不改；基线有、当前没有的行失败；比较前去掉首尾空白和链接目标；缺格与空格归一。决策表 gate，日志 aid。决策表的 gate 三种模式都是：它是早先定下、不依赖 `autonomy` 的保护层（mode-agreed 第 7 节第 2 项、迭代方案依赖图 3b 一行；A5 要求记录不被静默改写），不属于 principle-agreed 第 2 节扩到 direct 的那批机制，principle 第 1 节“direct 不改退出行为”说的是那批。
 
 **W4 治理报告与同批交集。** 完整实现 mode-agreed 第 5 节“治理报告”一条与迭代方案第二节“其他小项”里的“治理文件变更的报告”；加 principle-agreed 第 2 节第 11 条：三种模式都列出同批交集（放宽影响的路径 × 本批改、删的基线文件）。
 
@@ -65,7 +65,7 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 - 依赖：`@inquirer/select` 4.x 在 Node 22.0.0 上实测；不合用时停下，带替代方案回 owner，不自行换路线。
 
 **W15 必问清单的单次打印与共同工具输出。**
-- 模式生效时打印一次必问清单（mode-agreed 第 1 节；balanced 另含 balanced-agreed 第 1 节那条）：由 `onboard` 在模式生效的那一批打印，不建状态文件：当前值为非 direct 且授权有效，而基线下这个值没有生效（基线值不同；基线没有 profile，即首次接入，算没有生效；或基线没有收下这个值的有效授权行）。拿不到基线时判断不了，降级为每一批都打印并注明原因（没有远端的项目因此每次都会看到；GUIDE 与输出文案照写）。direct 不打印。测试：本批新增授权行、授权行早已在而本批才切值、首次接入且授权先于 profile 存在、拿不到基线连续两批、已生效后的下一批不再打印。
+- 模式生效时打印一次必问清单（mode-agreed 第 1 节；balanced 另含 balanced-agreed 第 1 节那条）：由 `onboard` 在模式生效的那一批打印，不建状态文件：当前值为非 direct 且授权有效，而基线下这个值没有生效（基线值不同；基线没有 profile，即首次接入，算没有生效；或基线没有收下这个值的有效授权行）。拿不到基线时判断不了，只出一行 note 指向必问清单（不每批打印整张清单），GUIDE 与输出文案照写。direct 不打印。测试：本批新增授权行、授权行早已在而本批才切值、基线值相同但基线缺有效授权行而本批补上、首次接入（基线没有 profile）、基线 profile 没有 `autonomy` 键而授权行已在基线、拿不到基线连续两批都只出 note、已生效后的下一批不再打印。
 - garden 阈值 aid 与 `Garden:` 行：完整实现 principle-agreed 第 2 节第 4 条与 mode-agreed 第 4 节 garden 一条，三种模式都有（阈值 ≥10、≥3；没有 log、不在 git 或零提交时“提交数”一支降为 note；`Garden:` 行对应一次实际审计）。由谁跑按 principle-agreed 第 3 节。
 - 新决定见于日志的 aid：principle-agreed 第 2 节第 7 条。
 - 验收单第 5 行的工具输出：完整实现 mode-agreed 第 5 节第 3 条的两支（有基线 profile：pending ∪ N；没有：pending ∪ 当前 agent 名下生效的 recordedLines，注明没有比较基线），canonical 去重。

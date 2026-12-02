@@ -13,7 +13,7 @@
 ## 1. 角色
 - core 条文里 `owner` 只指人；agent 写作 the agent acting under the owner's delegation。agent 的决定是委托决定 D-x 的一个应用，权威仍是那条 owner 决定（M1，公理不改）。
 - 无论委托多宽都回到人（白话、带默认建议）：产品意图与 UI/UX；数据存哪、会不会丢、能否导出删除；联网、隐私、账号、付费、对外发布、不可逆操作；许可证与外部责任；治理本身（公理、core、模式与委托、底线）。判据是“会不会让 owner 对用户说过的话不再成立”，是散文判据，不做 gate；兜底是验收单第 4 行。
-- 必问清单写进 `templates/AGENTS.md` 首段之后，写成条件句（只在委托下生效），只列问什么；委托生效时工具打印一次。
+- 必问清单写进 `templates/AGENTS.md` 首段之后，写成条件句（只在委托下生效），只列问什么；委托生效时工具打印一次（拿不到基线时判断不了是否生效于本批，只出一行 note 指向清单；见 modes-impl W15）。
 
 ## 2. 模式与 `By` 列
 - **进入委托**：profile 设 `"autonomy": "delegated"`，owner 用一条确认决定收下允许行 `{"set":"autonomy","now":"delegated"}`（模板没有这个键，行里不带 `template`；值为 `delegated` 时 `onboard` 把它列为 pending；GUIDE 写出这一行）。比对一律按 `canonical()`。
