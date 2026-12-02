@@ -1,0 +1,20 @@
+# Review brief: W1, the decision-table parsing module (docaxioms, branch w1-decision-rows, round 2)
+
+You are a read-only reviewer. Your tools cannot write: do not build, run tests or create temporary folders; read the code and compute in your head. Say what you checked and what you could not check.
+
+Repo: /Users/rexxin/Development/docaxioms, branch w1-decision-rows. Round 1 reviewed commit 528e478; this round reviews the branch head (the fix commit on top of it). The diff of the fix alone is commit ba36dc7 (not kept as a file); the whole change against main is `main..w1-decision-rows`. Spec: research/design/modes-impl.md section 2, paragraph "W1", with its implementation note (updated in this fix).
+
+## Round 1 findings and what was done
+Records: research/design/codex-w1-1.md and research/design/pi-w1-1.md.
+- codex P1 (a GFM cell like `www&#46;example.com` gets a link node with no position, and slicing child offsets threw), codex P1 / Pi P3 (a headerless row with no closing pipe lost its last cell), codex P2 / Pi P2 (headerless rows lost HTML comments, because they were split from the comment-blanked text), codex P2 (two backslashes before a pipe shifted headerless cells): one cause, two different ways of taking cell text. Now both branches take each cell from the row's source line with one splitter, `splitRow` in src/decisions.mjs, which follows the table rules: a pipe after an even run of backslashes parts cells, one pipe at the start or end is no cell. The AST is used only to find rows, status (mdast toString, unchanged) and landing links; the comment-blanked text only to find headerless rows. Headerless status and landing now come from the source line too (so a comment in them is kept, as it already was for table rows).
+- codex P1 (a headerless landing written as a reference link resolved to nothing: an isolated snippet does not parse `[here][dest]` as a reference without its definition): `extractLinkTargets` in src/markdown.mjs now writes the extra definitions after the snippet, as `[id]: <url>` with `\`, `<`, `>`, `&` escaped, before parsing; the snippet's own definitions come first and win.
+- codex P2 / Pi P2 (W11 cannot tell a row wider than its header): rows gain `columns`, the header width of the row's own table, undefined for headerless rows. `cells` keeps dropping trailing empty cells.
+- codex P2 / Pi P3 (kept `citing()` differs from the agreed pattern): kept; the test now also pins that a lone dash on either side (`-D-8`, `D-9-`) cites; mode-agreed section 8 points to the reason in the W1 note.
+- Pi P2 (`by` is raw Markdown while `status` is rendered text): left to W11, stated in the W1 note. Pi P3s: tests added for an empty fifth cell, a four-cell row, CRLF and a byte order mark; the AST node array is renamed `nodes`; the note says the `landing` value was corrected and that missing and empty status or landing still differ on purpose.
+- codex P3 (comment said "that no table holds"): the doc comment now states the selection rule as it is.
+
+## What to do
+First verify each fix above against its round-1 input. Then look for new P0/P1 and any finding the fix introduces, sweeping in one pass: the new splitter on every input form (escaped pipes, backslash runs, leading or trailing spaces, rows without leading pipe in a GFM table, inline code with pipes, a cell that is only a pipe escape, a line with one cell), whether the AST row and the split source line can ever disagree in cell count or order, `extractLinkTargets` with definitions whose labels or URLs contain brackets, spaces, backslashes, entities, angle brackets, or a snippet that leaves a block open (fence, HTML block, list), every caller of `extractLinkTargets` (it is also a package export), and every caller of the rows. Do not report again what round 1 found unless the fix is wrong.
+
+## Severity and output
+P0 data loss or security; P1 wrong behaviour in ordinary use; P2 rare or minor; P3 wording. For each finding: severity, file:line, the concrete input and the wrong result, and a fix. End with one line: "P1 or worse: N".
