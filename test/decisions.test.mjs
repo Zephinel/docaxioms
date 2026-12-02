@@ -176,3 +176,18 @@ test("a line whose start is inside a comment is no row, whatever follows the com
   const text = "# Decisions\n\n<!-- hidden\n| D-1 | q | d | active | [wrong](wrong.md) | -->| D-2 | q | d | active | [right](right.md) |\n";
   assert.deepEqual(rows(text), []);
 });
+
+test("a headerless row reads footnotes and reference labels by the document's definitions as written", () => {
+  const tail = "\n\n[^why]: Confirmed at review.\n\n[tag\\ ]: rules.md#x\n";
+  const row = "| D-1 | q | d | active[^why] | [here][tag\\ ] |";
+  const [headerless] = rows(`# Decisions\n\n${row}${tail}`);
+  const [tabled] = rows(`# Decisions\n\n${HEAD5}${row}${tail}`);
+  assert.equal(headerless.status, "active");
+  assert.deepEqual(headerless.landingTargets, ["rules.md#x"]);
+  assert.deepEqual({ ...headerless, line: tabled.line, columns: 5 }, tabled);
+});
+
+test("a headerless line that holds a carriage return of its own is no row, and the rows after it keep their own cells", () => {
+  const found = rows("# Decisions\n\n| D-1 | q | d | active | [x](x.md#u) |\r| D-9 | q | d | withdrawn | [x](x.md#u) |\n| D-2 | q | d | active | [y](y.md#v) |\n");
+  assert.deepEqual(found.map((row) => [row.name, row.status, row.landingTargets]), [["D-2", "active", ["y.md#v"]]]);
+});
