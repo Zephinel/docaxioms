@@ -197,14 +197,20 @@ function entryFailures(p, replaced) {
     if (unnamed.length) {
       failures.push(failure("entry-guide-parts", `${AGENTS}: links to parts of ${guide} but not to ${unnamed.join(", ")}: link each part by the task that reaches it, or link only the whole guide`, AGENTS));
     }
-    // A target written with `//` is an address, so no check reads it as a link. In the entry, one whose rest is a file of
-    // the repository is a slip for a path: say so, or a link to a part of the guide drops out in silence.
+    // A target written with `//` is an address, so no check reads it as a link. In the entry, one that would name the
+    // axioms or the guide once the extra slashes are dropped is a slip for a path: say so, or a link to a part of the
+    // guide drops out in silence. Only these two files: a repository file named like a host is no proof of a slip.
+    const specification = new Set(SPECIFICATION.map((name) => identity(p, core ? `${core}/${name}` : name)));
+    const said = new Set();
     for (const { url } of p.markdown(AGENTS).linkSites()) {
-      if (!url.startsWith("//")) continue;
-      const meant = p.targetOf(AGENTS, url.slice(1));
-      if (meant && !meant.outside && p.isFile(meant.path)) {
-        failures.push(failure("entry-address", `${AGENTS}: ${url} is an address, not a link to ${meant.path}: write it ${url.slice(1)}`, AGENTS));
-      }
+      if (!url.startsWith("//") || said.has(url)) continue;
+      const fixed = `/${url.replace(/^\/+/, "")}`;
+      const path = fixed.split("#")[0].split("?")[0];
+      if (path === "/") continue;
+      const meant = p.locate(AGENTS, path);
+      if (meant.outside || !p.isFile(meant.path) || !specification.has(identity(p, meant.path))) continue;
+      said.add(url);
+      failures.push(failure("entry-address", `${AGENTS}: ${url} is an address, not a path to ${meant.path}: drop the extra slashes, ${fixed}`, AGENTS));
     }
   }
   const entry = actual(p, AGENTS);

@@ -115,10 +115,27 @@ inProject("the entry leads to the specification, and CLAUDE.md loads the entry a
   assert.match(imaged[0].message, /not to #retire-a-document: /);
   // A link written with `//` is an address, so it names no part and links no file; when what follows the first `/` is a
   // file of the repository, it is a slip for a path, and the entry says so instead of passing in silence.
-  write("AGENTS.md", `${head}\n[Before work](//docaxioms/GUIDE.md#before-work) [far](//example.com/x.md)\n`);
-  const slipped = (await run()).failing;
-  assert.deepEqual(slipped.map((one) => one.code), ["entry-address"]);
-  assert.match(slipped[0].message, /\/\/docaxioms\/GUIDE\.md#before-work is an address, not a link to docaxioms\/GUIDE\.md: write it \/docaxioms\/GUIDE\.md#before-work/);
+  // Only the axioms and the guide count: a repository file named like a host is no proof of a slip. One target is
+  // reported once, however often it is written.
+  write("docs/extra.md", "# Extra\n");
+  write("cdn.example.com/guide.md", "# Guide\n");
+  write("AGENTS.md", `${head}
+[Before work](//docaxioms/GUIDE.md#before-work) [again][w] [w2][w] [three](///docaxioms/AXIOMS.lock.md)
+[enc](//docaxioms/GUIDE%2Emd?x=1#accept-a-change) [far](//example.com/x.md) [cdn](//cdn.example.com/guide.md)
+[extra](//docs/extra.md) [none](//) [here](//#top) ![pic](//docaxioms/GUIDE.md#before-work)
+
+[w]: //docaxioms/GUIDE.md#the-profile
+`);
+  // The two extra files are linked from nowhere else, so other steps report them; that is not this rule.
+  const slipped = (await run()).failing.filter((one) => one.code.startsWith("entry-"));
+  assert.deepEqual(slipped.map((one) => one.code), ["entry-address", "entry-address", "entry-address", "entry-address"], JSON.stringify(slipped));
+  const said = slipped.map((one) => one.message).join("\n");
+  assert.match(said, /\/\/docaxioms\/GUIDE\.md#before-work is an address, not a path to docaxioms\/GUIDE\.md: drop the extra slashes, \/docaxioms\/GUIDE\.md#before-work/);
+  assert.match(said, /\/\/\/docaxioms\/AXIOMS\.lock\.md is an address, not a path to docaxioms\/AXIOMS\.lock\.md: drop the extra slashes, \/docaxioms\/AXIOMS\.lock\.md/);
+  assert.match(said, /GUIDE%2Emd\?x=1#accept-a-change is an address/);
+  assert.match(said, /\/\/docaxioms\/GUIDE\.md#the-profile is an address/);
+  rmSync(join(root, "cdn.example.com"), { recursive: true });
+  rmSync(join(root, "docs/extra.md"));
   // A guide that is not a file of the repository is not read for its parts; the other checks say what is wrong with it.
   const guide = read("docaxioms/GUIDE.md");
   write("AGENTS.md", `${head}\n[Before work](docaxioms/GUIDE.md#before-work)\n`);
