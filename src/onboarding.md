@@ -46,7 +46,7 @@ Set these in the profile before you move text. "The profile" in `GUIDE.md` has e
 
 A document that was once current goes into the history folder, not under `ignore`, even when it is out of date: old design notes, an old plan, an old README, old fix and review reports. Step 4 says where it goes. For `ignore`, examples are generated API documents and the output of runs. Notes in a subfolder for an item that is still open go into the research folder, linked from that item; the profile names one history folder and one research folder. (A3, A5)
 
-A change list that `reachable` covers, in any documents folder, must also be reachable from an entry. (A3)
+A change list matched by `reachable` must also be reachable from an entry, also in a nested documents folder. (A3)
 
 `onboard` lists for the owner what you add to `ignore` and `log`, and changes to `entries`, `history.base` and the other settings that can loosen the check. (A3)
 
@@ -57,7 +57,7 @@ Take each file that the first line of `onboard` names. Put every fact in the one
 - **Rules that bind every task** (build and test commands, things never to do) go into `AGENTS.md` first. Keep it short: put detail in a document and link to it. A budget caps it; only the owner can raise a cap. Take only rules the project already has; do not make new ones. A rule that you are not sure the project has goes into the plan as an open item. (A0, M4)
 - **How the software behaves now** goes into a description. Check it against the code first. (A0, A2)
 - **What is active, next or not verified** goes into the stage card, `CURRENT.md`. Keep it short. (A3)
-- **Open work** goes into the plan. A finished step goes into the log, under its date, with what was run and what was not. (A1, M1)
+- **Open work** goes into the plan. A finished step goes into the log of finished steps, under its date, with what was run and what was not. (A1, M1)
 - **Notes for an open item** go into the research folder, with `Status: open (<item>)` under the title, and a link from that item. (M4)
 - **Decisions** go into the decisions table only if the owner made them. A sentence in an old document that reads like a decision does not show that the owner made it: list it for the owner as a question. (A0)
 - **Links** that an old index or entry held to documents go into the new index, `<documents folder>/README.md`, or into the document that needs them. The check fails on a document that nothing leads to. (M4)
@@ -92,7 +92,7 @@ Then no current document may link to or import what you retired. Two records may
 
 ## 6. Documents nothing reaches
 
-`onboard` lists each document that no entry leads to and that `reachable` does not cover. Link it from an index, or put it under `ignore` if it was never the project's documentation. A change list goes into `log` instead (step 2); an old document goes into history (step 4). (A3, M4)
+`onboard` lists each document that no entry leads to and that `reachable` does not cover. Link it from an index, or put it under `ignore` if it was never the project's documentation. The line `onboard` prints names only these two ways: a change list goes into `log` instead (step 2), and a document that was once current goes into history (step 4). (A3, M4)
 
 ## 7. Settings looser than the template
 
