@@ -177,7 +177,7 @@ test("a line whose start is inside a comment is no row, whatever follows the com
   assert.deepEqual(rows(text), []);
 });
 
-test("a headerless row reads footnotes and reference labels by the document's definitions as written", () => {
+test("a headerless row reads footnotes and reference labels by the document's definitions", () => {
   const tail = "\n\n[^why]: Confirmed at review.\n\n[tag\\ ]: rules.md#x\n";
   const row = "| D-1 | q | d | active[^why] | [here][tag\\ ] |";
   const [headerless] = rows(`# Decisions\n\n${row}${tail}`);
@@ -190,4 +190,18 @@ test("a headerless row reads footnotes and reference labels by the document's de
 test("a headerless line that holds a carriage return of its own is no row, and the rows after it keep their own cells", () => {
   const found = rows("# Decisions\n\n| D-1 | q | d | active | [x](x.md#u) |\r| D-9 | q | d | withdrawn | [x](x.md#u) |\n| D-2 | q | d | active | [y](y.md#v) |\n");
   assert.deepEqual(found.map((row) => [row.name, row.status, row.landingTargets]), [["D-2", "active", ["y.md#v"]]]);
+});
+
+test("a headerless row tells definitions apart as the parser does, escapes and character references included", () => {
+  const tail = "\n\n[a&amp;b]: approved.md#x\n[a&b]: missing.md#x\n\n[a\\]b]: escaped.md#x\n\n[\\^c]: caret.md#x\n\n[^a&amp;b]: checked\n";
+  const row = "| D-1 | q | d | active[^a&amp;b] | [one][a&b] [two][A&AMP;B] [three][a\\]b] [four][\\^c] |";
+  const [headerless] = rows(`# Decisions\n\n${row}${tail}`);
+  const [tabled] = rows(`# Decisions\n\n${HEAD5}${row}${tail}`);
+  assert.equal(headerless.status, "active");
+  assert.deepEqual(headerless.landingTargets, ["missing.md#x", "approved.md#x", "escaped.md#x", "caret.md#x"]);
+  assert.deepEqual({ ...headerless, line: tabled.line, columns: 5 }, tabled);
+});
+
+test("a table row is read once, even when an earlier lone carriage return makes the parser count lines otherwise", () => {
+  assert.deepEqual(rows("intro\rmore\n\n| Id |\n|---|\n| D-1 |\n").map((row) => row.name), ["D-1"]);
 });

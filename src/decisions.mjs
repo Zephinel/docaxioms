@@ -34,17 +34,17 @@ const trimmed = (cells) => {
 
 /**
  * Headerless rows read as the body of one table, in a document of their own: a one-cell header (a body row keeps the
- * cells past it), the lines, a blank line, then every link and footnote definition of `tree` by its label as written,
- * which a table cell cannot hold open. Returns the parsed document and the table's row nodes by the line they start on,
- * which is the index in `lines` while no line holds a line ending.
+ * cells past it), the lines, a blank line, then the document's link and footnote definitions, which a table cell cannot
+ * hold open. A definition is written by its identifier, which is how the parser matches a reference to it, so writing it
+ * back gives the same identifier; one that ends in an odd run of backslashes gets a space, which the parser drops, so
+ * that the backslash escapes no bracket. Returns the parsed document and the table's row nodes by the line they start
+ * on, which is the index in `lines` while no line holds a line ending.
  */
-function asTable(lines, tree) {
+function asTable(lines, md) {
+  const label = (id) => (/(?:^|[^\\])(?:\\\\)*\\$/.test(id) ? `${id} ` : id);
   const destination = (url) => url.replace(/[\\<>&]/g, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
-  const defined = [];
-  visit(tree, (node) => {
-    if (node.type === "definition") defined.push(`[${node.label}]: <${destination(node.url)}>`);
-    else if (node.type === "footnoteDefinition") defined.push(`[^${node.label}]: -`);
-  });
+  const defined = [...md.definitions].map(([id, url]) => `[${label(id)}]: <${destination(url)}>`);
+  visit(md.tree, "footnoteDefinition", (node) => { defined.push(`[^${label(node.identifier)}]: -`); });
   const text = ["| |", "|-|", ...lines, "", ...defined.flatMap((one) => [one, ""])].join("\n");
   const parsed = parseMarkdown(text);
   const table = parsed.tree.children[0];
@@ -88,8 +88,11 @@ export function parseDecisionRows(md, { id, landedSection }) {
   };
 
   // Primary: real GFM table rows from the AST; their cells are read from the row's source.
+  // Where each table row starts in the source, so that no line is read twice when the parser counts lines otherwise.
+  const tableRows = new Set();
   for (const node of md.tree.children) {
     if (node.type !== "table") continue;
+    for (const rowNode of node.children) tableRows.add(rowNode.position.start.offset);
     const columns = node.children[0].children.length;
     for (const rowNode of node.children.slice(1)) {
       const nodes = rowNode.children;
@@ -115,13 +118,13 @@ export function parseDecisionRows(md, { id, landedSection }) {
     start = end + 1;
     const match = lineIdRegex.exec(line);
     // The tool splits lines on line feeds only, so a line that still holds a carriage return is not read as one row.
-    if (!match || line.includes("\r") || rowsByLine.has(lineIndex) || !lineIdRegex.test(visible[lineIndex].slice(from))) continue;
+    if (!match || line.includes("\r") || rowsByLine.has(lineIndex) || tableRows.has(at) || !lineIdRegex.test(visible[lineIndex].slice(from))) continue;
     while (next < comments.length && comments[next].end <= at) next += 1;
     if (next < comments.length && comments[next].start <= at) continue;
     candidates.push({ lineIndex, line, number: match[1] });
   }
   if (candidates.length) {
-    const { parsed, rows } = asTable(candidates.map((one) => one.line), md.tree);
+    const { parsed, rows } = asTable(candidates.map((one) => one.line), md);
     candidates.forEach(({ lineIndex, line, number }, index) => add(number, lineIndex, line, rows[index]?.children ?? [], parsed.linksIn, undefined));
   }
 
