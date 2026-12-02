@@ -55,7 +55,7 @@
 - 钩子：`init` 不写；委托生效那一步由 agent 写受 git 跟踪的 `.githooks/pre-commit`、`pre-push` 并设 `core.hooksPath`；已指向别处、`.git/hooks` 下已有同名钩子、或 `.githooks/pre-commit`、`pre-push` 已存在时不动，验收单第 3 行写“钩子没装：这个项目有自己的钩子”。
 - `check --require-base` 只看能不能核对，不看检查是 gate 还是 aid：需要基线的检查（含离开委托的 gate、底线 4、6 自己解析的基线，与 aid 的 codeToDocs）即使没有对象也解析一次，逐项回报 `degraded`（哪个 base、原因；按 base 去重、顺序稳定，`codeToDocs[].base` 自成一项）；任一非空即 FAIL，一项都没有就 PASS 并出 note；退化同时进 notes，该行打 note。
 - 开工核对与交付清单在 impact 落地前写降级路径（先用 codeToDocs 的 aid）。
-- garden：只在有效 delegated 且到阈值时出 aid——日志最新一条 `Garden:` 行（没有则从第一个提交起）之后触及代码路径的提交数 ≥ 10，或当次 codeToDocs 报出的映射数 ≥ 3；不建状态文件。由一个新开的只读会话做，报告里写明是 agent 自己跑的。
+- garden：（按 principle-agreed 第 2 节第 4 条，阈值 aid 三种模式都有；下面“只在有效 delegated”一语已被取代）只在有效 delegated 且到阈值时出 aid——日志最新一条 `Garden:` 行（没有则从第一个提交起）之后触及代码路径的提交数 ≥ 10，或当次 codeToDocs 报出的映射数 ≥ 3；不建状态文件。由一个新开的只读会话做，报告里写明是 agent 自己跑的。
 
 ## 5. 验收单与治理报告
 - 验收单只在接入完成、一个需求做完请人验收、遇到必问边界、garden 发现代码违背人的决定时出；≤10 行（第 5 行里的条目不计）、无术语；写进日志当天条目，同时在对话里给出。6 行编号：1 做好了哪些需求；2 请你去试哪一处；3 哪些还没实跑确认（含钩子没装）；4 我替你定的、你能感觉到的事（≤3）；5 我放宽或改动了哪些检查（没有写“没有”）；6 需要你定的（≤3，带默认答案，没有写“没有”）。
