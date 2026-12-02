@@ -204,13 +204,14 @@ function entryFailures(p, replaced) {
     const said = new Set();
     for (const { url } of p.markdown(AGENTS).linkSites()) {
       if (!url.startsWith("//") || said.has(url)) continue;
-      const fixed = `/${url.replace(/^\/+/, "")}`;
-      const path = fixed.split("#")[0].split("?")[0];
-      if (path === "/") continue;
-      const meant = p.locate(AGENTS, path);
+      const rest = url.replace(/^\/+/, "");
+      const path = rest.split("#")[0].split("?")[0];
+      if (!path) continue;
+      const meant = p.locate(AGENTS, `/${path}`);
       if (meant.outside || !p.isFile(meant.path) || !specification.has(identity(p, meant.path))) continue;
       said.add(url);
-      failures.push(failure("entry-address", `${AGENTS}: ${url} is an address, not a path to ${meant.path}: drop the extra slashes, ${fixed}`, AGENTS));
+      // The fix is the path as the link check reads it, with the query and anchor as written.
+      failures.push(failure("entry-address", `${AGENTS}: ${url} is an address, not a path to ${meant.path}: drop the extra slashes, /${meant.path}${rest.slice(path.length)}`, AGENTS));
     }
   }
   const entry = actual(p, AGENTS);
