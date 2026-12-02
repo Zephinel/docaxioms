@@ -1,5 +1,6 @@
 // The decision table, as every check reads it: its rows, their ids, places, status, landing and the text of each cell.
 import { toString } from "mdast-util-to-string";
+import { visit } from "unist-util-visit";
 import { parseMarkdown } from "./markdown.mjs";
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -32,15 +33,19 @@ const trimmed = (cells) => {
 };
 
 /**
- * Headerless rows read as the body of one table, in a document of their own: the header is as wide as the widest of
- * them, and the definitions of the document they are written in follow after a blank line, which a table cell cannot
- * hold open. Returns the parsed document and the table's row nodes, in the order of `lines`.
+ * Headerless rows read as the body of one table, in a document of their own: a one-cell header (a body row keeps the
+ * cells past it), the lines, a blank line, then every link and footnote definition of `tree` by its label as written,
+ * which a table cell cannot hold open. Returns the parsed document and the table's row nodes by the line they start on,
+ * which is the index in `lines` while no line holds a line ending.
  */
-function asTable(lines, definitions) {
-  const width = Math.max(...lines.map((line) => splitRow(line).length));
+function asTable(lines, tree) {
   const destination = (url) => url.replace(/[\\<>&]/g, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
-  const defined = [...definitions].map(([label, url]) => `[${label}]: <${destination(url)}>`);
-  const text = [`|${" |".repeat(width)}`, `|${"-|".repeat(width)}`, ...lines, "", ...defined, ""].join("\n");
+  const defined = [];
+  visit(tree, (node) => {
+    if (node.type === "definition") defined.push(`[${node.label}]: <${destination(node.url)}>`);
+    else if (node.type === "footnoteDefinition") defined.push(`[^${node.label}]: -`);
+  });
+  const text = ["| |", "|-|", ...lines, "", ...defined.flatMap((one) => [one, ""])].join("\n");
   const parsed = parseMarkdown(text);
   const table = parsed.tree.children[0];
   const rows = new Array(lines.length);
@@ -98,22 +103,25 @@ export function parseDecisionRows(md, { id, landedSection }) {
   // Fallback: lines written as rows outside any table. A line counts where it starts `| <id> |` as written, and that
   // start is neither blanked as part of a fenced code block nor inside an HTML comment.
   const visible = md.withoutFencesAndComments.split("\n");
+  const comments = [...md.htmlComments].sort((a, b) => a.start - b.start);
   const candidates = [];
-  for (let lineIndex = 0, start = 0; lineIndex < visible.length; lineIndex += 1) {
-    const next = md.text.indexOf("\n", start);
-    const end = next === -1 ? md.text.length : next;
+  for (let lineIndex = 0, start = 0, next = 0; lineIndex < visible.length; lineIndex += 1) {
+    const newline = md.text.indexOf("\n", start);
+    const end = newline === -1 ? md.text.length : newline;
     // A byte order mark is not text: the first line is read without it.
     const from = lineIndex === 0 && md.text.startsWith("\uFEFF") ? 1 : 0;
-    const line = md.text.slice(start + from, end).replace(/\r$/, "");
-    const match = lineIdRegex.exec(line);
-    const hidden = md.htmlComments.some((comment) => comment.start <= start + from && start + from < comment.end);
-    if (match && !rowsByLine.has(lineIndex) && !hidden && lineIdRegex.test(visible[lineIndex].slice(from))) {
-      candidates.push({ lineIndex, line, number: match[1] });
-    }
+    const at = start + from;
+    const line = md.text.slice(at, end).replace(/\r$/, "");
     start = end + 1;
+    const match = lineIdRegex.exec(line);
+    // The tool splits lines on line feeds only, so a line that still holds a carriage return is not read as one row.
+    if (!match || line.includes("\r") || rowsByLine.has(lineIndex) || !lineIdRegex.test(visible[lineIndex].slice(from))) continue;
+    while (next < comments.length && comments[next].end <= at) next += 1;
+    if (next < comments.length && comments[next].start <= at) continue;
+    candidates.push({ lineIndex, line, number: match[1] });
   }
   if (candidates.length) {
-    const { parsed, rows } = asTable(candidates.map((one) => one.line), md.definitions);
+    const { parsed, rows } = asTable(candidates.map((one) => one.line), md.tree);
     candidates.forEach(({ lineIndex, line, number }, index) => add(number, lineIndex, line, rows[index]?.children ?? [], parsed.linksIn, undefined));
   }
 

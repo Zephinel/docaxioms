@@ -1,0 +1,19 @@
+# Review brief: W1, the decision-table parsing module (docaxioms, branch w1-decision-rows, round 4)
+
+You are a read-only reviewer. Your tools cannot write: do not build, run tests or create temporary folders; read the code and compute in your head. Say what you checked and what you could not check.
+
+Repo: /Users/rexxin/Development/docaxioms, branch w1-decision-rows (head is the round-4 fix commit; round 3 reviewed aa5e819). Whole change: `main..w1-decision-rows`. Spec: research/design/modes-impl.md section 2, paragraph "W1", with its implementation note (rewritten again). Earlier records: research/design/codex-w1-{1,2,3}.md and pi-w1-{1,2,3}.md.
+
+## Round 3 findings and what was done (all reproduced first)
+One cause behind codex P1 (a URL before the closing pipe: GFM's autolink takes the pipe in paragraph context, so the link was dropped), codex P2 (one tree walk per row, quadratic), Pi P2 (a row inside a raw HTML block found no links) and Pi P3 (positionless www link; a code span or comment opened in an earlier cell): headerless rows were read in paragraph context, headed rows in table-cell context. Now all headerless candidate lines are read once as the body of one synthetic table (function `asTable` in src/decisions.mjs): a header as wide as the widest of them, a delimiter row, the lines, a blank line, then the document's definitions written as `[label]: <url>` (`\`, `<`, `>`, `&` escaped, CR and LF as character references). A table cell holds only inline content, so nothing it opens can swallow the definitions. Row nodes are mapped back by their line in the synthetic text. Status, landing links and the definedness of both are taken exactly as for headed rows (status is `toString` of the fourth cell for both now; before, headerless status was the raw text). `within`, `unist-util-visit` and the offsets in `splitRow` are gone.
+- codex P2 (the raw and visible lines could name different rows when a comment ends mid-line): a line is a candidate when it starts `| <id> |` as written, its start is in no HTML comment (`md.htmlComments` ranges, offsets into md.text), and the visible (fence- and comment-blanked) line also starts `| <id> |`. The id comes from the raw line.
+- codex P2 / Pi P2 (bare-CR line endings: headerless rows not read): not changed. The rest of the tool (sections, `landedSection`, the blanked texts, line numbers) splits lines on LF only; supporting CR-only files is a separate change across the tool. Stated in the note.
+- Pi P3 (pipe inside a comment unpinned): fixture added to the parity loop, with the round-3 inputs.
+
+My own checks (verify them, do not trust): 2,700 headed-row spellings give the parser's own cell spans; 588 headerless spellings (status varied too) give the same cells, status, landing, landingTargets and width as under a header; old and new agree on every old field for this repository's decisions file.
+
+## What to do
+First verify each fix against its round-3 input. Then look for new P0/P1 and anything the fix introduces, in one pass: `asTable` (header and delimiter for width 1 and for rows wider or narrower than others, row mapping when a line does not become a table row, definitions with any label or URL the document parser can produce, a document with many definitions, a candidate line that GFM would not continue as a table row), the candidate rule (comments that start or end on the line, fences, a byte order mark, CRLF), the change of headerless status from raw text to toString, and every caller. Do not report again what earlier rounds found unless the fix is wrong.
+
+## Severity and output
+P0 data loss or security; P1 wrong behaviour in ordinary use; P2 rare or minor; P3 wording. For each finding: severity, file:line, the concrete input and the wrong result, and a fix. End with one line: "P1 or worse: N".
