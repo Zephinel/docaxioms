@@ -2,9 +2,11 @@
 
 前提：owner 的新需求（2026-12-02）——在直管（direct）与委托（delegated）之间再加一种 balanced：人有工程老本（基本概念、架构知识），但进入不熟的技术栈（跨平台、全栈），很多技术决定要 agent 辅助；`init` 改为交互式，先选模式（列出三种，光标所在项显示详细解释与适用情况），再问文档目录，其余按需再加。
 
-来源：[bal-brief1.md](bal-brief1.md) 到 [bal-brief4.md](bal-brief4.md)，两方各轮答复（codex-bal*、agy-bal*）。第 1 轮各自出方案，第 2 轮合并并列出 5 处分歧，第 3 轮两方有条件一致，第 4 轮核对 agy 的两处条件（codex 补了合法分支名不误伤）。本文只写对 [mode-agreed.md](mode-agreed.md) 的增改；没提到的条文照旧，其中写 delegated（或“委托项目”）的地方，除下文另说的，按该条的作用域读：底线与时机看当前值 ∈ {balanced, delegated}；By 与决策表的规则看基线或当前任一 ∈ {balanced, delegated}（含退回 direct 的那一批）。mode-agreed §7 排期的第 3 阶段以本文第 6 节为准。
+来源：[bal-brief1.md](bal-brief1.md) 到 [bal-brief4.md](bal-brief4.md)，两方各轮答复（codex-bal*、agy-bal*）。第 1 轮各自出方案，第 2 轮合并并列出 5 处分歧，第 3 轮两方有条件一致，第 4 轮核对 agy 的两处条件（codex 补了合法分支名不误伤）。本文只写对 [mode-agreed.md](mode-agreed.md) 的增改；没提到的条文照旧，其中写 delegated（或“委托项目”）的地方，除下文另说的，按该条的作用域读：By 与决策表的规则看基线或当前任一 ∈ {balanced, delegated}（含退回 direct 的那一批）；其余条文（底线、时机、`differences()` 等）看当前值 ∈ {balanced, delegated}。mode-agreed §7 排期的第 3 阶段以本文第 6 节为准。
 
 ## 0. 待 owner 拍板
+已被 [principle-agreed.md](principle-agreed.md) 第 6 节的 6 项取代（前 5 项不变，加第 6 项）；下面保留原文。
+
 1. 新增 balanced 及下面第 1 节的三层边界（架构级按替换成本判）。推荐：同意。
 2. balanced 复用 delegated 的全部保护（By 列与 gate、底线 1–8、同批规则、garden 与连线 aid、两段式交付验收、治理报告）；By 为 agent 的行不得确认任何放宽。推荐：同意。
 3. 两种非 direct 模式下、有可用基线 profile 时，新增而未登记的模板差异让 check 失败，包括收紧后仍宽于模板的新值（第 3 节）。这改变 AD-16 “待确认不失败”的退出行为，需要一条新决定，接入指南同步；迭代方案 AD-16 落点那句“收紧设置……都不用”同时写准为“收紧到不宽于模板时不用”。推荐：同意。
@@ -26,7 +28,7 @@
 ## 2. 作用域、切换与允许行归属
 - 底线的作用域＝当前值 ∈ {balanced, delegated}；By 规则的作用域＝基线或当前任一 ∈ {balanced, delegated}。
 - 底线 1：当前恰有一条 active、显式 `By: owner` 的行收下 `{"set":"autonomy","now":<当前值>}`（canonical 精确匹配：owner 只批了 balanced，agent 把值改成 delegated 当场 FAIL），且全表不得另有 active 行收下别的 autonomy 允许行（首次接入时同样判）。底线 1 全程照判，首次接入也不降为报告（降了，缺授权的首个 PR 能合入 main，下一个 PR 才 FAIL）。
-- 切换：基线值 ∈ {balanced, delegated} 且当前值不同（含 balanced 与 delegated 互换、退回 direct）时，本批新增 `By: owner` 行，并把基线的委托行标 superseded。写时 gate：本批新增或改动的 agent 行引用的 D-x 必须是当前模式的有效委托行。只改状态（按合法转移）或落点的行不算这里的“改动”：它保留原来的 By 与引用，不要求重新取得当前委托，也不要求补 By；约束落在取代它的那条新增行上（旧委托期的 agent 行、空 By 的旧行因此都能被合法取代）。
+- 切换：基线值 ∈ {balanced, delegated} 且当前值不同（含 balanced 与 delegated 互换、退回 direct）时，本批新增 `By: owner` 行，并把基线的委托行标 superseded。写时 gate：本批新增或改动的 agent 行引用的 D-x 必须是当前模式的有效委托行。只改状态（按合法转移）或落点的基线行，在 By 校验与允许行归属里都按“未改动的旧行”算：保留原来的 By 与引用，不要求重新取得当前委托，也不要求补 By；只认领它的基线 Landing 在基线树里原有的允许行，本批新出现的允许行（含第 3 节的 N）只能由本批新增的 active 行收下（治理报告照列这些状态与落点变化）。约束落在配对的新增行上，有基线决策表时写成门禁：基线行新标为 `superseded by <id>` 或 `partly superseded (… by <id>)` 时，`<id>` 须是本批新增的行（不要求它此刻仍 active：本批内 D-1 由 D-2 取代、D-2 再由 D-3 取代是合法的取代链）；原行是显式 `By: owner` 或空 By 时，`<id>` 须显式 `By: owner`。基线行新标为以 `withdrawn` 开头的状态（含不带括号的 `withdrawn`，没有取代行）时：原行是 `By: agent (D-x)` 的，D-x 须此刻仍是当前模式的有效委托行，否则只能由新增行取代；原行是 owner 或空 By 的，须带括号并写明是 owner 撤回（如 `withdrawn (2026-12-02, by owner: …)`，同样是声明不是证明）。旧委托期的 agent 行、空 By 的旧行因此都能被合法取代。
 - 允许行归属：一条 `By: agent (D-x)` 行只在 D-x 此刻 active 且是当前模式的有效委托行时，才参与允许行的归属（recorded 与“agent 名下”）。D-x 被 superseded 后，它的历史 agent 行只是证据：不计有效 recorded，不触发下一条的 FAIL，owner 在同一节新增 `By: owner` 行重新确认时也不再让它算 agent 名下。不改写旧 By，不要求删旧允许块。delegated 切到 balanced 后，旧 agent 名下的放宽回到 pending。
 - balanced 下的放宽权：存在 active、By 为 `agent (D-x)` 且 D-x 是当前 balanced 有效委托行的行，其落点节收下了允许行，即 FAIL。这条不依赖基线，首次接入与本地无基线时也判；放宽只能由 `By: owner` 的行收下。底线 2、3 的放宽出路同 delegated（owner 同批切回 direct 后按 AD-16）。
 
@@ -34,7 +36,7 @@
 - N＝`differences(T, 当前)` 减去 `differences(T, 基线)`，按 canonical 比较，两侧用同一个模板对象 T。有可用基线 profile、当前值 ∈ {balanced, delegated} 时，N 中每行都须被当前有效的确认收下：balanced 只认 `By: owner`；delegated 认 owner，或当前有效委托下的 agent。按第 2 节的有效归属判：未改动的旧行不认领本批新塞进它落点的允许行。收下后仍过底线与同批规则。
 - 收紧后仍宽于模板的新值也在 N 里，要重新确认（AD-16：值变了就重新确认）；收紧到模板值的不在 N 里。
 - 不把存量 pending 升成 FAIL：原有的 pending、撤回授权后回到 pending 的行照旧只报告。首次接入、基线没有可用旧版本时只报告；拿不到基线时明说算不出 N，计一项 degraded（`--require-base` FAIL）。验收单第 5 行仍是 pending ∪ N。
-- 底线 4 加锁：`init.docs` 须与基线一致，不得增、删、改（它决定模板参照系）。
+- 底线 4 加锁：有可用基线 profile 时，`init.docs` 须与基线 profile 一致，不得增、删、改（它决定模板参照系）；首次接入时 `init` 写下的 `init.docs` 不算新增。
 - 保证范围照实写：有基线时，新增的模板差异不能不登记就通过；不追溯存量 pending；`By: owner` 是声明不是证明（A6）。
 
 ## 4. 底线 5 与新仓库
