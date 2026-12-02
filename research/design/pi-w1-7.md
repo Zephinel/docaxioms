@@ -1,0 +1,39 @@
+# W1 round 7 (Pi)
+
+## What I checked
+
+Read-only, hand-traced: no build, no tests, no parser probes, no temporary folders. I read the round-7 `src/decisions.mjs` against a round-6 copy that matches the round-6 review's line references (a separate checkout of the round-6 commit: `label` with the backslash rule only, footnote through `label(node.identifier)`, `tableRows`, `rowsByLine`, `landedAtLine = …?.start ?? Infinity`, `isLanded(lineIndex)`), plus `src/markdown.mjs`, the four call sites, `test/decisions.test.mjs`, and the installed `micromark-util-normalize-identifier`, `micromark-factory-label`, `micromark-extension-gfm-table`, `mdast-util-gfm-table` sources. I did **not** run `npm run check`, the test suite, or any parse; the author's 168/2,700/588 sweeps are unverified.
+
+## Round-6 findings, re-checked
+
+1. **`^`-leading link label (codex P2 #1) — fixed.** `md.definitions` key for `[ ^why]: rules.md#x` is `^why` (normalizeIdentifier trims the leading space, lower-cases). `label` (`decisions.mjs:45`) writes `" ^why"`, so the synthetic definition is `[ ^why]: <rules.md#x>`: the space before `^` stops GFM's footnote-definition construct, the label normalizes back to `^why`, and `[here][ ^why]` (`^WHY`) matches. Test `a link label that starts with a caret after a space …` asserts both branches.
+2. **Header rows back in the fallback (codex P2 #3) — fixed.** The `tableRows` set is gone; only `add()` fills `rowsAt`, and the skip is `rowsAt.has(at)` (`:118`). Trace of the round-6 input `| D-1 | q | d | active | [x](missing.md) |` + `|---|…|`: the AST loop emits no body row, `rowsAt` stays empty, the line is a fallback candidate, and `asTable` reads it as one body row of the `| |`/`|-|` table → `landingTargets: ["missing.md"]`, as on `main`. The skip can only fire at an offset a row was really added at: `lineIdRegex` pins the raw first cell to exactly `<id><digits>` (single spaces, closing pipe), and `toString` of that cell cannot differ, so no decision body row loses its AST copy either. No double read: a header row is never also a body row.
+3. **Offset keys and offset landing (codex P2 #4, Pi P2) — fixed.** Rows are keyed/deduped/sorted by `md.text` offset; `landedAt` is the found heading node's `position.start.offset` (`:69-71`), compared per row. Round 6's mixed comparison is gone: `line` stays branch-local only. Traced the round-6 collision input (`a\rb\rc` + two tables) → `D-1` and `D-2` both survive, distinct offsets; and the lone-CR landing case now agrees between branches because both sides compare offsets. Round-6's AST-branch landing was already right; the fallback half is the improvement.
+4. **999-char multiline label — unchanged, still stated** in the note.
+5. **Pi P3 wording — fixed.** The comment (`:45-47`) says the written label matches the same way and the space rules are link-only; footnote definitions are written `[^${node.identifier}]: -` without `label()`, so the dead branch is gone.
+
+## New-risk walkthrough
+
+- **BOM:** AST offsets are +1 (`treeOf`), the fallback's `from` gives `at = start + 1` on line 0 (`:114-115`); equality for dedupe and ordering for landing both use the moved coordinates. Traced `\uFEFF` + headerless row and `\uFEFF| Id |` table.
+- **CRLF:** one `\n` per line, so AST line indices and LF indices agree; row slices end before `\r` (table-row token exits at the line ending), and the fallback strips a trailing `\r`. Cell/slice parity holds.
+- **Heading in a container:** container headings never match an unprefixed `landedSection` (the raw line carries `>`/indent) — unchanged from round 6; when the value includes the prefix, the offset comparison is *more* correct than the old line comparison. No new behaviour.
+- **`landedSection` matching no heading:** `?? Infinity` → no row is landed. **Pre-existing** (the round-6 copy has the same sentinel); not caused by this fix. Details below as a P2.
+- **Rows before/after:** per-row `offset >= landedAt`, independent of the fallback batch position → correct; the existing test covers it.
+- **Caret + backslash together:** id `^a\` → written `[ ^a\ ]: <url>` (leading space for the caret, trailing space because the trailing backslash run is odd). Normalization collapses/trims exactly one leading and one trailing space leaving `^a\`, and the escaped space keeps the `]` closing, so the key round-trips; the same holds for even runs and for 3/5 backslashes. No P1. There is **no fixture** for this combination (see P3).
+- **Callers:** `check.mjs:461-474` (names, lines, duplicates), `check.mjs:696-720` (`landing !== undefined`, status regex, targets), `relaxations.mjs:134-155` (`status`, `landingTargets`, mention via the shared `citing`), `onboard.mjs:295-297` (`status`, `line`), `index.mjs:2`. All fields they read are preserved; `cells`/`by`/`width`/`columns` have no consumer yet. `written[4]` and `nodes[4]` cannot point at different cells (mdast neither pads nor truncates a row; `splitRow` and the table tokenizer split on the same unescaped pipes, and both drop the trailing empty cell of a row ending in `|`). Order change (fallback rows now interleaved by offset instead of appended) is source order; duplicates, findings and `recorded` are order-insensitive or improve.
+
+## Findings
+
+**P2 — `src/decisions.mjs:69-71` (pre-existing, unchanged by this round): a `decisions.landedSection` that names no heading silently switches the landing gate off and marks every row a record.**
+Input: `# Decisions` + a five-cell table with `| D-1 | q | d | active | [x](missing.md) |`, profile `landedSection: "## Landed"` (typo, or heading renamed, or the heading is inside a block quote). `find(…)` fails → `landedAt = Infinity` → every row gets `status`/`landing` undefined → `check` ("a decision links to where it landed") filters all rows out at `check.mjs:696` and reports `checked: 0`, and `onboard.oldRows` (`onboard.mjs:295-297`) returns true for every row in the decisions file, so its findings there count as records instead of work. Nothing reports the bad value. The round-6 copy has the identical `?? Infinity`, so this is not introduced here.
+Fix: make it visible — when `landedSection` is set and `md.sections` has no match, emit a finding (e.g. `decisions-landed-section`, "names no heading, so no row's status or landing is checked") from the decisions gate that already has the parsed file; keep `Infinity` so old rows are not checked.
+
+**P3 — `research/design/modes-impl.md:31` and `src/decisions.mjs:45`: the note's 999-character gap names only case folding and newline→space, but the caret rule now adds a character too.**
+Input: a link definition whose label is at the parser's cap and begins `^` (a `^`-leading label is a link definition only when it also holds a space or tab, `[^ …]`). Round 6 wrote the key unchanged; round 7 writes one extra leading space, so a label that was exactly at the limit (`micromark-factory-label/index.js:79,121` exits inside `size++ > 999`) is dropped in the synthetic parse and the headerless row loses that target, while the headed row keeps it. Extremely rare, and the note already declares a near-limit gap, but its list of causes is now incomplete.
+Fix: reword to “只有写完变长之后超过解析器 999 字符上限的标签对不上（大小写折叠、换行算作空格、为开头的 `^` 加的空格）”.
+
+**P3 — `test/decisions.test.mjs:216-221`: no fixture for an identifier that both starts with `^` and ends in an odd backslash run.**
+The two rules are tested separately (`[tag\ ]` in the footnote/reference test, `[ ^why]` in the caret test), although their interaction is the one combination where a wrong order (suffix before prefix, or trimming both spaces) would show. I traced it as correct (`[ ^a\ ]: rules.md#x` reproduces its own key), so this is coverage only.
+Fix: add `[ ^tag\ ]: rules.md#x` beside the caret fixture with `[here][ ^tag\ ]` in a headerless landing and assert `["rules.md#x"]`.
+
+P1 or worse: 0
