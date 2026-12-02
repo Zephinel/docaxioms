@@ -35,16 +35,17 @@ const trimmed = (cells) => {
 /**
  * Headerless rows read as the body of one table, in a document of their own: a one-cell header (a body row keeps the
  * cells past it), the lines, a blank line, then the document's link and footnote definitions, which a table cell cannot
- * hold open. A definition is written by its identifier, which is how the parser matches a reference to it, so writing it
- * back gives the same identifier; one that ends in an odd run of backslashes gets a space, which the parser drops, so
- * that the backslash escapes no bracket. Returns the parsed document and the table's row nodes by the line they start
+ * hold open. A definition is written by the identifier a reference to it is matched under, so the written label matches
+ * the same way. A link label gets a space, which the parser trims before matching, where it ends in an odd run of
+ * backslashes, so that the backslash escapes no bracket, and where it starts with a caret, so that it stays a link
+ * definition and not a footnote one. Returns the parsed document and the table's row nodes by the line they start
  * on, which is the index in `lines` while no line holds a line ending.
  */
 function asTable(lines, md) {
-  const label = (id) => (/(?:^|[^\\])(?:\\\\)*\\$/.test(id) ? `${id} ` : id);
+  const label = (id) => `${id.startsWith("^") ? " " : ""}${id}${/(?:^|[^\\])(?:\\\\)*\\$/.test(id) ? " " : ""}`;
   const destination = (url) => url.replace(/[\\<>&]/g, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
   const defined = [...md.definitions].map(([id, url]) => `[${label(id)}]: <${destination(url)}>`);
-  visit(md.tree, "footnoteDefinition", (node) => { defined.push(`[^${label(node.identifier)}]: -`); });
+  visit(md.tree, "footnoteDefinition", (node) => { defined.push(`[^${node.identifier}]: -`); });
   const text = ["| |", "|-|", ...lines, "", ...defined.flatMap((one) => [one, ""])].join("\n");
   const parsed = parseMarkdown(text);
   const table = parsed.tree.children[0];
@@ -64,16 +65,16 @@ function asTable(lines, md) {
 export function parseDecisionRows(md, { id, landedSection }) {
   const idRegex = new RegExp(`^${escape(id)}(\\d+)$`);
   const lineIdRegex = new RegExp(`^\\| ${escape(id)}(\\d+) \\|`);
-  const landedAtLine = landedSection
-    ? (md.sections.find((sec) => sec.line.startsWith(landedSection))?.start ?? Infinity)
+  // Rows are placed by where they start in the source, which both readings agree on whatever counts as a line ending.
+  const landedAt = landedSection
+    ? (md.sections.find((sec) => sec.line.startsWith(landedSection))?.node.position.start.offset ?? Infinity)
     : -1;
-  const isLanded = (lineIndex) => lineIndex >= landedAtLine;
-  const rowsByLine = new Map();
-  const add = (number, lineIndex, line, nodes, links, columns) => {
+  const rowsAt = new Map();
+  const add = (offset, number, lineIndex, line, nodes, links, columns) => {
     const written = splitRow(line);
     const cells = trimmed(written);
-    const landed = isLanded(lineIndex);
-    rowsByLine.set(lineIndex, {
+    const landed = offset >= landedAt;
+    rowsAt.set(offset, {
       number: Number(number),
       name: `${id}${number}`,
       line: lineIndex + 1,
@@ -88,18 +89,15 @@ export function parseDecisionRows(md, { id, landedSection }) {
   };
 
   // Primary: real GFM table rows from the AST; their cells are read from the row's source.
-  // Where each table row starts in the source, so that no line is read twice when the parser counts lines otherwise.
-  const tableRows = new Set();
   for (const node of md.tree.children) {
     if (node.type !== "table") continue;
-    for (const rowNode of node.children) tableRows.add(rowNode.position.start.offset);
     const columns = node.children[0].children.length;
     for (const rowNode of node.children.slice(1)) {
       const nodes = rowNode.children;
       const match = idRegex.exec(nodes[0] ? toString(nodes[0]).trim() : "");
       if (!match) continue;
       const line = md.text.slice(rowNode.position.start.offset, rowNode.position.end.offset);
-      add(match[1], rowNode.position.start.line - 1, line, nodes, md.linksIn, columns);
+      add(rowNode.position.start.offset, match[1], rowNode.position.start.line - 1, line, nodes, md.linksIn, columns);
     }
   }
 
@@ -118,17 +116,17 @@ export function parseDecisionRows(md, { id, landedSection }) {
     start = end + 1;
     const match = lineIdRegex.exec(line);
     // The tool splits lines on line feeds only, so a line that still holds a carriage return is not read as one row.
-    if (!match || line.includes("\r") || rowsByLine.has(lineIndex) || tableRows.has(at) || !lineIdRegex.test(visible[lineIndex].slice(from))) continue;
+    if (!match || line.includes("\r") || rowsAt.has(at) || !lineIdRegex.test(visible[lineIndex].slice(from))) continue;
     while (next < comments.length && comments[next].end <= at) next += 1;
     if (next < comments.length && comments[next].start <= at) continue;
-    candidates.push({ lineIndex, line, number: match[1] });
+    candidates.push({ at, lineIndex, line, number: match[1] });
   }
   if (candidates.length) {
     const { parsed, rows } = asTable(candidates.map((one) => one.line), md);
-    candidates.forEach(({ lineIndex, line, number }, index) => add(number, lineIndex, line, rows[index]?.children ?? [], parsed.linksIn, undefined));
+    candidates.forEach(({ at, lineIndex, line, number }, index) => add(at, number, lineIndex, line, rows[index]?.children ?? [], parsed.linksIn, undefined));
   }
 
-  return [...rowsByLine.entries()]
+  return [...rowsAt.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([, one]) => one);
 }

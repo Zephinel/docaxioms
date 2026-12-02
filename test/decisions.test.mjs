@@ -205,3 +205,19 @@ test("a headerless row tells definitions apart as the parser does, escapes and c
 test("a table row is read once, even when an earlier lone carriage return makes the parser count lines otherwise", () => {
   assert.deepEqual(rows("intro\rmore\n\n| Id |\n|---|\n| D-1 |\n").map((row) => row.name), ["D-1"]);
 });
+
+test("a link label that starts with a caret after a space stays a link definition in a headerless row", () => {
+  const tail = "\n\n[ ^why]: rules.md#x\n";
+  const row = "| D-1 | q | d | active | [here][ ^why] |";
+  assert.deepEqual(rows(`# Decisions\n\n${row}${tail}`)[0].landingTargets, ["rules.md#x"]);
+  assert.deepEqual(rows(`# Decisions\n\n${HEAD5}${row}${tail}`)[0].landingTargets, ["rules.md#x"]);
+});
+
+test("a decision row that the parser reads as a table's header is still read, as before", () => {
+  assert.deepEqual(rows("| D-1 | q | d | active | [x](missing.md) |\n|---|---|---|---|---|\n").map((row) => row.landingTargets), [["missing.md"]]);
+});
+
+test("rows are told apart by where they start, so a table row and a later headerless row both stay when lone carriage returns shift the line count", () => {
+  const text = "a\rb\rc\n\n| Id |\n|---|\n| D-1 |\n\n| D-2 | q | d | active | [x](missing.md) |\n";
+  assert.deepEqual(rows(text).map((row) => row.name), ["D-1", "D-2"]);
+});
