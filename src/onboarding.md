@@ -34,7 +34,7 @@ Set these in the profile before you move text. "The profile" in `GUIDE.md` has e
 | `history.base` | The remote's default branch, as `origin/<branch>`. If there is no remote, or no such branch, keep the value `init` wrote: the checks then compare with HEAD and print a note |
 | `history.dir` | The folder for documents that are no longer current. Keep `history.banner` and `history.erratum` as `init` wrote them |
 | `research` | The folder for notes on open items, and the document that lists the items |
-| `log` | The dated log of finished steps. Keep the log `init` made. A change list for users, such as `CHANGELOG.md` or release notes, is a record too: list it beside that log, as an array |
+| `log` | The dated log of finished steps. Keep the log `init` made. A change list for users, such as `CHANGELOG.md` or release notes, records what changed, so it is a record too: list it beside that log, as an array. If `reachable` covers it, also link it (see below) |
 | `entries` | The documents where readers start |
 | `ignore` | What was never the project's documentation: generated files, vendored code, test samples, outside material |
 
@@ -46,7 +46,7 @@ Set these in the profile before you move text. "The profile" in `GUIDE.md` has e
 
 A document that was once current goes into the history folder, not under `ignore`, even when it is out of date: old design notes, an old plan, an old README, old fix and review reports. Step 4 says where it goes. For `ignore`, examples are generated API documents and the output of runs. Notes in a subfolder for an item that is still open go into the research folder, linked from that item; the profile names one history folder and one research folder. (A3, A5)
 
-A change list in the documents folder must also be linked from a document that an entry leads to. (A3)
+A change list that `reachable` covers, in any documents folder, must also be reachable from an entry. (A3)
 
 `onboard` lists for the owner what you add to `ignore` and `log`, and changes to `entries`, `history.base` and the other settings that can loosen the check. (A3)
 
@@ -75,7 +75,7 @@ When all it holds has an owner:
 3. Under its title, or at its start if it has none, add a banner with the words of `history.banner`, and say where the present is described. The check reads the first 10 lines. (A3)
 4. Change what led elsewhere from the old place: relative links, and pins that start with `./` or `../`. Relative links between the files `init` renamed can stay. A link or pin that starts at the repository root can stay, unless it names a file that moved. (A2)
 
-Retire each other document that is no longer current with steps 2 to 4 too. It goes to `onboarding/` in the history folder at the path it had, such as `<history folder>/onboarding/docs/fixes/2024-03.md`. Keep its name, but name a `README.md` `README.project.md`: the check does not look for a banner in a file named `README.md`. Files that were in the history folder before are not part of this: see the end of step 3.
+Retire every other document that is no longer current the same way. First move what is still true in it to the document that owns it, as for a renamed file. Then do steps 2 to 4: it goes to `onboarding/` in the history folder at the path it had, such as `<history folder>/onboarding/docs/fixes/2024-03.md`. This is the place for what you retire while you move a project. It keeps its name, except that a `README.md` becomes `README.project.md`, because the check looks for no banner in a file named `README.md`. Files that were in the history folder before are not part of this: see the end of step 3.
 
 Do 2 to 4 in one commit: after that, a history file changes only in link targets, or gets a dated erratum, with who made it, at its end. (A5)
 
@@ -92,7 +92,7 @@ Then no current document may link to or import what you retired. Two records may
 
 ## 6. Documents nothing reaches
 
-`onboard` lists each document that no entry leads to and that `reachable` does not cover. Link it from an index, or put it under `ignore` if it is not the project's documentation. (A3, M4)
+`onboard` lists each document that no entry leads to and that `reachable` does not cover. Link it from an index, or put it under `ignore` if it was never the project's documentation. A change list goes into `log` instead (step 2); an old document goes into history (step 4). (A3, M4)
 
 ## 7. Settings looser than the template
 
