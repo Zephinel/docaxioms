@@ -207,10 +207,10 @@ test("a table row is read once, even when an earlier lone carriage return makes 
 });
 
 test("a link label that starts with a caret after a space stays a link definition in a headerless row", () => {
-  const tail = "\n\n[ ^why]: rules.md#x\n";
-  const row = "| D-1 | q | d | active | [here][ ^why] |";
-  assert.deepEqual(rows(`# Decisions\n\n${row}${tail}`)[0].landingTargets, ["rules.md#x"]);
-  assert.deepEqual(rows(`# Decisions\n\n${HEAD5}${row}${tail}`)[0].landingTargets, ["rules.md#x"]);
+  const tail = "\n\n[ ^why]: rules.md#x\n\n[ ^tag\\ ]: tag.md#x\n";
+  const row = "| D-1 | q | d | active | [here][ ^why] [there][ ^tag\\ ] |";
+  assert.deepEqual(rows(`# Decisions\n\n${row}${tail}`)[0].landingTargets, ["rules.md#x", "tag.md#x"]);
+  assert.deepEqual(rows(`# Decisions\n\n${HEAD5}${row}${tail}`)[0].landingTargets, ["rules.md#x", "tag.md#x"]);
 });
 
 test("a decision row that the parser reads as a table's header is still read, as before", () => {
