@@ -8,7 +8,7 @@
 - `research/design/pi-mode1.md` 开头的表（Dex 首轮 6 组问题里有 4 组是定义缺口）和第 7 节“第 0 级”；
 - `research/design/mode-brief4.md` 的 H 条（旧文档过渡规则、第 2 步键表补 log/research/history、CHANGELOG 与 log 并列、接入前就在 history 里没有横幅的旧文件仍停下问 owner）。
 
-改动只在 `src/onboarding.md`（`onboard --guide` 打印的接入指南）和 `research/迭代方案.md`（缺陷 27 与第 1 阶段的说明）。diff 在 /private/tmp/claude-501/-Users-rexxin-Development-docaxioms/f6d0b946-694b-4eab-853b-fd9cde8870a6/scratchpad/def1.diff。
+改动只在 `src/onboarding.md`（`onboard --guide` 打印的接入指南）和 `research/迭代方案.md`（缺陷 27 与第 1 阶段的说明）。diff 在 （diff 未存档，见分支提交）。
 
 ## 请核对
 
