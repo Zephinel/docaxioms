@@ -5,7 +5,7 @@
 来源：[bal-brief1.md](bal-brief1.md) 到 [bal-brief4.md](bal-brief4.md)，两方各轮答复（codex-bal*、agy-bal*）。第 1 轮各自出方案，第 2 轮合并并列出 5 处分歧，第 3 轮两方有条件一致，第 4 轮核对 agy 的两处条件（codex 补了合法分支名不误伤）。本文只写对 [mode-agreed.md](mode-agreed.md) 的增改；没提到的条文照旧，其中写 delegated（或“委托项目”）的地方，除下文另说的，按该条的作用域读：By 与决策表的规则看基线或当前任一 ∈ {balanced, delegated}（含退回 direct 的那一批）；其余条文（底线、时机、`differences()` 等）看当前值 ∈ {balanced, delegated}。mode-agreed §7 排期的第 3 阶段以本文第 6 节为准。
 
 ## 0. 待 owner 拍板
-已被 [principle-agreed.md](principle-agreed.md) 第 6 节的 6 项取代（前 5 项不变，加第 6 项）；下面保留原文。
+已被 [principle-agreed.md](principle-agreed.md) 第 6 节的 6 项取代（前 5 项不变，加第 6 项），owner 2026-12-02 六项都同意（AD-20）；下面保留原文。
 
 1. 新增 balanced 及下面第 1 节的三层边界（架构级按替换成本判）。推荐：同意。
 2. balanced 复用 delegated 的全部保护（By 列与 gate、底线 1–8、同批规则、garden 与连线 aid、两段式交付验收、治理报告）；By 为 agent 的行不得确认任何放宽。推荐：同意。
