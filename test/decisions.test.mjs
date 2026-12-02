@@ -87,6 +87,10 @@ test("a headerless row reads its cells as a table row does: without a closing pi
     "| D-1 | yes<!--old-->now | metric | active | [x](x.md#u) | ag<!--x-->ent (D-9) |",
     "| D-1 | Units\\\\| metric | active | [x](x.md#u) | agent (D-9) |",
     "| D-1 | q | d | active <!-- kept --> | <!-- moved --> [x](x.md#u) | owner |",
+    "| D-1 | q <!-- a | b --> d | metric | active | [x](x.md#u) |",
+    "| D-1 | q | d | **active** | [local](rules.md#x) https://example.com/a|",
+    "| D-1 | q | d | code` | [x](rules.md#x)` |",
+    "| D-1 | q | d | active | www&#46;example.com |",
     "| D-1 | `a|b` | metric | active | [x](x.md#u) |",
   ]) {
     const [headerless] = rows(`# Decisions\n\n${written}\n`);
@@ -158,4 +162,17 @@ test("a no-break space is part of a cell, not padding, so the cell it fills is t
 test("width counts the cells as written, an empty one past the header included", () => {
   const [row] = rows(`${HEAD5}| D-1 | q | d | active | [d](d.md#u) |  |\n`);
   assert.deepEqual([row.columns, row.width, row.cells.length], [5, 6, 5]);
+});
+
+test("a headerless row reads its landing in a table cell, so a link the closing pipe ends, or one after a code span or comment opened in an earlier cell, is found", () => {
+  const read = (row) => rows(`# Decisions\n\n${row}\n`)[0].landingTargets;
+  assert.deepEqual(read("| D-1 | q | d | active | [local](rules.md#x) https://example.com/a|"), ["rules.md#x", "https://example.com/a"]);
+  assert.deepEqual(read("| D-1 | q | d | code` | [x](rules.md#x)` |"), ["rules.md#x"]);
+  assert.deepEqual(read("| D-1 | q | d | active | www&#46;example.com |"), ["http://www.example.com"]);
+  assert.deepEqual(rows("# Decisions\n\n<div>\n| D-1 | q | d | active | [x](x.md#u) |\n</div>\n")[0].landingTargets, ["x.md#u"]);
+});
+
+test("a line whose start is inside a comment is no row, whatever follows the comment's end", () => {
+  const text = "# Decisions\n\n<!-- hidden\n| D-1 | q | d | active | [wrong](wrong.md) | -->| D-2 | q | d | active | [right](right.md) |\n";
+  assert.deepEqual(rows(text), []);
 });
