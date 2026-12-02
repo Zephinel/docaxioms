@@ -415,20 +415,16 @@ export function withoutFences(text) {
   return mark + text.slice(mark.length).replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, (block) => block.replace(/[^\n]/g, ""));
 }
 
-/**
- * Extract markdown link and image targets from a snippet using the same AST rules. A reference is a link only where its
- * definition is known, so `extraDefinitions` (identifier -> URL, as `parseMarkdown` gives them) are written after the
- * snippet before it is read; its own definitions come first and win.
- */
+/** Extract markdown link and image targets from a snippet using the same AST rules. */
 export function extractLinkTargets(snippet, extraDefinitions = new Map()) {
-  const written = [...extraDefinitions].map(([id, url]) => `[${id}]: <${url.replace(/[\\<>&]/g, "\\$&")}>`);
-  const parsed = parseMarkdown(written.length ? `${snippet}\n\n${written.join("\n")}\n` : snippet);
+  const parsed = parseMarkdown(snippet);
   const targets = [];
   visit(parsed.tree, (node) => {
     if ((node.type === "link" || node.type === "image") && node.url) {
       targets.push(node.url);
     } else if (node.type === "linkReference" || node.type === "imageReference") {
-      const url = parsed.definitions.get(node.identifier.toLowerCase());
+      const id = node.identifier.toLowerCase();
+      const url = parsed.definitions.get(id) ?? extraDefinitions.get(id);
       if (url) targets.push(url);
     }
   });

@@ -21,6 +21,7 @@ test("a row of five cells gives each cell's text, and By is empty", () => {
     landingTargets: ["design.md#units"],
     cells: ["D-1", "Units", "metric", "active", "[design](design.md#units)"],
     by: "",
+    width: 5,
     columns: 5,
   });
 });
@@ -33,7 +34,8 @@ test("a row of six cells gives By as written", () => {
 
 test("under a six-cell header, a row of five cells and one with an empty sixth read the same", () => {
   const [short, padded] = rows(`${HEAD6}| D-1 | Units | metric | active | [d](d.md#u) |\n| D-1 | Units | metric | active | [d](d.md#u) |  |\n`);
-  assert.deepEqual({ ...padded, line: short.line }, short);
+  assert.deepEqual({ ...padded, line: short.line, width: 5 }, short);
+  assert.deepEqual([short.width, padded.width], [5, 6]);
   assert.equal(short.by, "");
   assert.equal(short.cells.length, 5);
 });
@@ -83,7 +85,8 @@ test("a headerless row reads its cells as a table row does: without a closing pi
   for (const written of [
     "| D-1 | Units | metric | active | [x](x.md#u) | agent (D-9)",
     "| D-1 | yes<!--old-->now | metric | active | [x](x.md#u) | ag<!--x-->ent (D-9) |",
-    "| D-1 | Units\\\\ | metric | active | [x](x.md#u) | agent (D-9) |",
+    "| D-1 | Units\\\\| metric | active | [x](x.md#u) | agent (D-9) |",
+    "| D-1 | q | d | active <!-- kept --> | <!-- moved --> [x](x.md#u) | owner |",
     "| D-1 | `a|b` | metric | active | [x](x.md#u) |",
   ]) {
     const [headerless] = rows(`# Decisions\n\n${written}\n`);
@@ -95,7 +98,7 @@ test("a headerless row reads its cells as a table row does: without a closing pi
   assert.deepEqual(open.landingTargets, ["x.md#u"]);
   const [commented] = rows("# Decisions\n\n| D-1 | yes<!--old-->now | metric | active | [x](x.md#u) |\n");
   assert.equal(commented.cells[1], "yes<!--old-->now");
-  const [doubled] = rows("# Decisions\n\n| D-1 | Units\\\\ | metric | active | [x](x.md#u) |\n");
+  const [doubled] = rows("# Decisions\n\n| D-1 | Units\\\\| metric | active | [x](x.md#u) |\n");
   assert.deepEqual(doubled.cells, ["D-1", "Units\\\\", "metric", "active", "[x](x.md#u)"]);
 });
 
@@ -132,4 +135,27 @@ test("line endings and a byte order mark do not reach the cells", () => {
   assert.deepEqual(crlf, lf);
   const [headerless] = rows("\uFEFF| D-1 | q | d | active | [x](x.md#u) | owner |\r\n");
   assert.deepEqual(headerless.cells, lf[0].cells);
+});
+
+test("a headerless landing that starts with a comment still gives its link, and a comment before the row makes it no row", () => {
+  const [row] = rows("# Decisions\n\n| D-1 | q | d | active | <!-- moved --> [here](rules.md#x) |\n");
+  assert.deepEqual(row.landingTargets, ["rules.md#x"]);
+  assert.equal(row.landing, "<!-- moved --> [here](rules.md#x)");
+  assert.deepEqual(rows("# Decisions\n\n<!--old-->| D-1 | q | d | active | [x](x.md) |\n"), []);
+});
+
+test("lines ended by a carriage return alone are read without an error", () => {
+  const found = rows("| Id | Q | D | S | L |\r|---|---|---|---|---|\rD-1 | q | d | active | [x](x.md#u)\r");
+  assert.deepEqual(found.map((row) => row.cells), [["D-1", "q", "d", "active", "[x](x.md#u)"]]);
+});
+
+test("a no-break space is part of a cell, not padding, so the cell it fills is there", () => {
+  const [row] = rows(`${HEAD5}D-1|q|d|active|\u00A0\n`);
+  assert.equal(row.landing, "\u00A0");
+  assert.equal(row.width, 5);
+});
+
+test("width counts the cells as written, an empty one past the header included", () => {
+  const [row] = rows(`${HEAD5}| D-1 | q | d | active | [d](d.md#u) |  |\n`);
+  assert.deepEqual([row.columns, row.width, row.cells.length], [5, 6, 5]);
 });
