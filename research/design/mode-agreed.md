@@ -1,6 +1,6 @@
 # 直管与委托两种模式：三方定稿（Claude、agy、Pi）
 
-第三种模式 balanced 与交互式 init 的增改见 [balanced-agreed.md](balanced-agreed.md)；§7 排期的第 3 阶段以它的第 6 节为准。
+第三种模式 balanced 与交互式 init 的增改见 [balanced-agreed.md](balanced-agreed.md)；三种模式的分界原则见 [principle-agreed.md](principle-agreed.md)，与本文冲突时以它为准（例如第 4 节 garden 阈值 aid 改为三种模式都有）；§7 排期以 principle-agreed 第 5 节为准；实现方案见 [modes-impl.md](modes-impl.md)。
 
 前提：owner 的新需求（2026-12-01）——除现在的直管模式（direct），再有一种委托模式（delegated）：人只提需求、验收成果，agent 承担技术与文档 owner 的职责；工具仍要保证文档不过时、不腐化、在合适的时候更新。
 
