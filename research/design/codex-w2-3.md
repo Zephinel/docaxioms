@@ -1,0 +1,13 @@
+The round-2 fix handles the depth-one case where recovery finds no usable profile. One P1 remains when a shallow merge exposes an older usable profile while hiding a newer one.
+
+| Severity | Location | Concrete input and wrong result | Fix |
+|---|---|---|---|
+| **P1** | [src/baseline.mjs:95](/Users/rexxin/Development/docaxioms/src/baseline.mjs:95) | A merge and its first parent have broken profiles. The first parent’s parent set the card limit to 20. The merge’s second parent is older and set it to 40. With depth two, recovery sees 40, breaks, and returns `degraded: null`. A full clone sees 20 first. For a current limit of 30, W7 would miss the increase and W8 would have no degradation to report. | During recovery, check whether a shallow boundary on another ancestry path could change which version wins. When the latest usable version cannot be established, keep the readable base tree and report the profile comparison as degraded. Add a shallow/full pair for this merge. |
+| **P2** | [src/baseline.mjs:98](/Users/rexxin/Development/docaxioms/src/baseline.mjs:98) | `main` has complete history back to its root and has only ever contained a broken profile. An unrelated branch was fetched shallowly. The repository-wide shallow flag is true, so W2 claims earlier versions could not be searched. W8 would fail `--require-base` even though the search from `main` was complete. | Check whether a shallow boundary is reachable from the resolved base. When only an unrelated ref is shallow, return the ordinary `unusable` note with `degraded: null`. |
+| **P3** | [test/baseline.test.mjs:292](/Users/rexxin/Development/docaxioms/test/baseline.test.mjs:292) | The test names both a link and a folder at `docaxioms.json`, but creates only a `120000` link. A regression that classifies a directory as `first` would leave this test green. | Add a case that replaces the usable profile with a tracked `docaxioms.json/child` and asserts recovery of the earlier commit. |
+
+I checked both supplied patches against the W2 spec and confirmed the branch and commit from the ref files. By inspection, the base profile is read before history traversal, the full-history walk covers both parents of the round-2 merge fixture, and the exact-name and mode checks preserve project-relative lookup. The NUL check rejects the historical decisions path before lookup. I also traced the decision-settings fallback, the ten returned keys, and both existing `resolveBase` callers.
+
+I ran no Git commands, builds, or tests and created no files. The shallow-merge outcomes above are code traces. I did not independently reproduce the five reported pre-fix test failures or observe W8 end to end.
+
+P1 or worse: 1
