@@ -362,3 +362,27 @@ test("an empty object or an empty set of names reads as none", () => {
   const out = report(() => ({ ...PROFILE, garden: { exempt: ["docs/b.md"] } }), { files: { "docaxioms.json": JSON.stringify(was) } });
   assert.deepEqual(out.lines, [{ set: "garden.exempt", from: null, now: "docs/b.md", looser: true }]);
 });
+
+test("a core folder set where the base had none counts for the same batch", () => {
+  const { core, ...bare } = PROFILE;
+  const out = report(({ put }) => { put("docaxioms/GUIDE.md", "# B\n"); return PROFILE; }, { files: { "docaxioms.json": JSON.stringify(bare), "docaxioms/GUIDE.md": "# A\n" } });
+  assert.deepEqual(out.sameBatch, { sets: ["core.dir"], paths: ["docaxioms/GUIDE.md"] });
+});
+
+test("a budget cap raised beside another rule that may cover the same files is a change, not a looser line", () => {
+  const out = report(() => ({ ...PROFILE, budgets: [{ files: "docs/*.md", maxLines: 200 }, { files: "**/*.md", maxLines: 80 }] }));
+  assert.ok(out.lines.some((one) => one.set === "budgets.maxLines"), JSON.stringify(out.lines));
+  assert.ok(out.lines.every((one) => !one.set.startsWith("budgets") || !one.looser), JSON.stringify(out.lines));
+});
+
+test("an unknown key inside decisions leaves the old rows compared", () => {
+  const given = { ...PROFILE, decisions: { ...PROFILE.decisions, typo: true } };
+  const out = report(({ swap }) => { swap("docs/decisions.md", "on disk", "in memory"); return given; }, { invalid: invalidSettings(given) });
+  assert.deepEqual(out.decisions.map((one) => one.row), ["D-1"], JSON.stringify(out));
+});
+
+test("a project setting inside a role is compared whole; an empty list, an absent one and a gone folder with or without / read the same", () => {
+  const was = { ...PROFILE, garden: {}, commands: [], gonePaths: ["src/legacy/"] };
+  const out = report(() => ({ ...PROFILE, garden: { "x-policy": {} }, gonePaths: ["src/legacy"] }), { files: { "docaxioms.json": JSON.stringify(was) } });
+  assert.deepEqual(out.lines, [{ set: "garden.x-policy", now: {}, looser: false }]);
+});
