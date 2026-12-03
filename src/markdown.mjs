@@ -368,13 +368,12 @@ const DESTINATIONS = new Set(["resourceDestination", "definitionDestination", "r
 const AUTOLINKS = new Set(["autolinkProtocol", "autolinkEmail"]);
 
 /**
- * `text` with the target of every link, image and link definition removed, and the label that ties a full reference
- * link to its definition. Everything else stays: link text,
- * titles, code and prose. Comparing two such texts therefore shows whether anything other than link targets changed.
- * The positions come from the parser's own tokens. An autolink inside an image's text is part of its alternative
- * text, so it stays too.
+ * Where the link targets of `text` are, as [start, end] offsets in order: the destination of every link, image and
+ * link definition, the label that ties a full reference link to its definition, and the address of an autolink (one
+ * inside an image's text is part of its alternative text, so it is not). The positions come from the parser's own
+ * tokens.
  */
-export function withoutLinkTargets(text) {
+export function linkTargetRanges(text) {
   const entered = tokensOf(text);
   const imageLabels = entered
     .filter((token, index) => token.type === "label" && entered[index - 1]?.type === "image")
@@ -384,14 +383,25 @@ export function withoutLinkTargets(text) {
     .filter((token) => DESTINATIONS.has(token.type) || (AUTOLINKS.has(token.type) && !inImageLabel(token)))
     .map((token) => [token.start, token.end])
     .sort((a, b) => a[0] - b[0]);
+  const kept = [];
+  for (const range of ranges) if (!kept.length || range[0] >= kept.at(-1)[1]) kept.push(range);
+  return kept;
+}
+
+/**
+ * `text` from `from` to `to` (all of it by default) with the link targets in `ranges` (`linkTargetRanges` of the whole
+ * text) taken out. A removed target leaves a mark that no text has, so a link whose target is gone never reads the
+ * same as text written to look like it: `[a][p]` is not `[a][]` written as prose.
+ */
+export function withoutLinkTargets(text, ranges = linkTargetRanges(text), from = 0, to = text.length) {
   let out = "";
-  let cursor = 0;
+  let cursor = from;
   for (const [start, end] of ranges) {
-    if (start < cursor) continue;
-    out += text.slice(cursor, start);
-    cursor = end;
+    if (end <= from || start >= to) continue;
+    out += text.slice(cursor, Math.max(start, from)) + "\u0001";
+    cursor = Math.min(end, to);
   }
-  return out + text.slice(cursor);
+  return out + text.slice(cursor, to);
 }
 
 const DESTINATION_STRINGS = new Set(["resourceDestinationString", "definitionDestinationString"]);

@@ -2,11 +2,13 @@
 // AD-21 and AD-22 decided.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { check } from "../src/check.mjs";
+import { parseDecisionRows } from "../src/decisions.mjs";
+import { parseMarkdown } from "../src/markdown.mjs";
 
 const DECISIONS = "a decision row of the base keeps what was asked and decided, and its status only moves forward";
 const LOG = "a log keeps its head and its earlier records, adding new ones after or before them";
@@ -52,12 +54,13 @@ async function guard(change, { files = {}, profile = PROFILE, notes = false } = 
       put(file, text.replace(from, to));
     };
     const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
-    for (const [file, text] of Object.entries({ "README.md": "# p\n", "docaxioms.json": JSON.stringify(PROFILE), "docs/decisions.md": TABLE, "docs/log.md": LOGTEXT, ...files })) put(file, text);
+    // A file given as undefined is not in the base.
+    for (const [file, text] of Object.entries({ "README.md": "# p\n", "docaxioms.json": JSON.stringify(PROFILE), "docs/decisions.md": TABLE, "docs/log.md": LOGTEXT, ...files })) if (text !== undefined) put(file, text);
     git("init", "-q", "-b", "main");
     git("add", "-A");
     git("commit", "-qm", "base");
     git("switch", "-qc", "work");
-    change({ put, swap, root, git });
+    change({ put, swap, root, git, link: (file, target) => symlinkSync(target, join(root, file)) });
     const results = await check(root, profile);
     const pick = (name, level) => {
       const one = results.find((result) => result.name === name);
@@ -104,10 +107,14 @@ for (const [name, from, to] of [
 }
 
 test("a missing cell and an empty one are the same", async () => {
-  // A row from before the landed section is compared whole: its third cell missing, then written empty.
-  const files = { "docs/decisions.md": TABLE.replace("| D-1 | Units | metric, see [the note](a.md) |", "| D-1 | Units |") };
-  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "| D-1 | Units |", "| D-1 | Units | |"), { files });
-  assert.deepEqual(decisions.codes, []);
+  // Rows compared whole: a cell missing on one side and written empty on the other, inside the row and at its end.
+  const written = (row) => parseDecisionRows(parseMarkdown(`| Id | A | B | C |\n|---|---|---|---|\n${row}\n`), { id: "D-" })[0];
+  assert.deepEqual([written("| D-1 | Units |").width, written("| D-1 | Units | |").width], [2, 3]);
+  for (const [base, now] of [["| D-1 | Units |", "| D-1 | Units | |"], ["| D-1 | Units | metric |", "| D-1 | Units | metric | |"]]) {
+    const files = { "docs/decisions.md": TABLE.replace("| D-1 | Units | metric, see [the note](a.md) |", base) };
+    const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", base, now), { files });
+    assert.deepEqual(decisions.codes, []);
+  }
 });
 
 test("a deleted row fails, and a new one passes", async () => {
@@ -205,7 +212,7 @@ test("a row now above the landed section with the same status cell is no status 
 test("in a first onboarding or with an unusable base profile, the base's rows are read with the current settings", async () => {
   for (const profileText of [undefined, "{ broken"]) {
     const { decisions } = await guard(({ swap, put }) => { swap("docs/decisions.md", "| Cache |", "| Storage |"); put("docaxioms.json", JSON.stringify(PROFILE)); }, {
-      files: { "docaxioms.json": profileText ?? "" }, notes: true,
+      files: { "docaxioms.json": profileText }, notes: true,
     });
     assert.deepEqual(decisions.codes, ["decision-rewritten"]);
   }
@@ -325,4 +332,67 @@ test("a log of the base that is deleted or moved is reported; each log a glob ma
   const several = await guard(({ swap }) => swap("docs/log-2025.md", "- old", "- older"), { files, profile: { ...PROFILE, log: "docs/log*.md" } });
   assert.deepEqual(several.log.codes, ["log-rewritten"]);
   assert.equal(several.log.checked, 2);
+});
+
+test("a working reference link made into text is a change, in a decision cell", async () => {
+  const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [Map][p] |")}\n[p]: design.md#port\n` };
+  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "[Map][p]", "[Map][]"), { files });
+  assert.deepEqual(decisions.codes, ["decision-rewritten"]);
+});
+
+test("a decisions file or a log made into a link is reported, while the base still has the file", async () => {
+  const decisions = await guard(({ git, link }) => { git("mv", "docs/decisions.md", "docs/adr.md"); link("docs/decisions.md", "adr.md"); });
+  assert.deepEqual(decisions.decisions.codes, ["decision-file-linked"]);
+  const log = await guard(({ git, link }) => { git("mv", "docs/log.md", "docs/old-log.md"); link("docs/log.md", "old-log.md"); });
+  assert.deepEqual(log.log.codes, ["log-deleted"]);
+});
+
+test("a decisions path that leads outside the repository is not read as rows deleted; a profile that no longer names one is one finding", async () => {
+  const profile = { ...PROFILE, decisions: { ...PROFILE.decisions, file: "docs/out/decisions.md" } };
+  const outside = await guard(({ link }) => link("docs/out", tmpdir()), { profile });
+  assert.deepEqual(outside.decisions.codes, []);
+  const { decisions: _, ...unset } = PROFILE;
+  const gone = await guard(() => {}, { profile: unset });
+  assert.deepEqual(gone.decisions.codes, ["decisions-unset"]);
+});
+
+test("a log in an ignored folder is not compared; one deleted outside it is", async () => {
+  const profile = { ...PROFILE, ignore: ["vendor"], log: "**/CHANGELOG.md" };
+  const files = { "vendor/pkg/CHANGELOG.md": "# C\n\n## 2026-12-01\n\n- a\n", "CHANGELOG.md": "# C\n\n## 2026-12-01\n\n- b\n" };
+  const { log } = await guard(({ swap, git }) => { swap("vendor/pkg/CHANGELOG.md", "- a", "- z"); git("rm", "-q", "CHANGELOG.md"); }, { files, profile });
+  assert.deepEqual(log.codes, ["log-deleted"]);
+  assert.equal(log.checked, 1);
+});
+
+test("a log named by a file of the base stays that file when it is deleted, not a pattern", async () => {
+  const profile = { ...PROFILE, log: "docs/log[1].md" };
+  const files = { "docs/log[1].md": "# L\n\n## 2026-12-01\n\n- a\n", "docs/log1.md": "# L1\n\n## 2026-12-01\n\n- b\n" };
+  const { log } = await guard(({ git, swap }) => { git("rm", "-q", "--", ":(literal)docs/log[1].md"); swap("docs/log1.md", "- b", "- c"); }, { files, profile });
+  assert.deepEqual(log.codes, ["log-deleted"]);
+});
+
+for (const [name, base, now] of [
+  ["a reference whose definition is in the head relabeled, and a new record first", "# Log\n\n[p]: plan.md\n\n## 2026-12-01\n\nSee [Plan][p]\n", "# Log\n\n[q]: plan.md\n\n## 2026-12-03\n\nNew.\n\n## 2026-12-01\n\nSee [Plan][q]\n"],
+  ["an indented dated heading, and a new record before it", "# Log\n\n  ## 2026-12-01\n\nOld.\n", "# Log\n\n## 2026-12-02\n\nNew.\n\n  ## 2026-12-01\n\nOld.\n"],
+]) {
+  test(`a log with ${name} passes`, async () => {
+    const { log } = await guard(({ put }) => put("docs/log.md", now), { files: { "docs/log.md": base } });
+    assert.deepEqual(log.codes, []);
+  });
+}
+
+test("a row moved above the landed section: its status is read as the status check reads it, and must stay valid", async () => {
+  const above = (status) => ({ swap }) => {
+    swap("docs/decisions.md", "| D-2 | Cache | on disk, see [design](design.md#cache) | active | [design](design.md#cache) |\n", "");
+    swap("docs/decisions.md", "## Now", `| D-2 | Cache | on disk, see [design](design.md#cache) | ${status} | [design](design.md#cache) |\n\n## Now`);
+  };
+  const emphasis = await guard(above("**withdrawn**"));
+  assert.deepEqual(emphasis.decisions.codes, []);
+  const typo = await guard(above("typo"));
+  assert.deepEqual(typo.decisions.codes, ["decision-status-moved"]);
+});
+
+test("the status check names a landed row with no status cell as such", async () => {
+  const { landing } = await guard(({ swap }) => swap("docs/decisions.md", "| D-4 | Port default | 9090 | withdrawn | - |", "| D-4 | Port default | 9090 |"), { notes: true });
+  assert.ok(landing.messages.some((one) => /D-4: it has no status cell/.test(one)));
 });

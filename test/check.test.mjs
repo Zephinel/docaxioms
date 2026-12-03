@@ -140,6 +140,10 @@ FAULTS.push(
   ["a history file", ({ add, swap }) => { add("docs/old/first.md", "\n## Erratum 2026-11-23\n\nIt was two hours.\n"); swap("docs/old/first.md", "Old text,", "It was two hours.\n\nOld text,"); }],
   ["a history file", ({ swap, bare }) => { swap("docs/old/first.md", "Old text,", "New text,"); bare(); }, { ...PROFILE, history: { ...PROFILE.history, base: "origin/main" } }],
 );
+// W3: a reference link made into text is a change, though relabeling one with its definition is not.
+FAULTS.push(
+  ["a history file", ({ swap }) => swap("docs/old/refs.md", "[Plan][p]", "[Plan][]")],
+);
 // The iteration reference of 2026-11-26, first batch: checks that did not hold what they say.
 FAULTS.push(
   ["the profile", () => {}, { ...PROFILE, commmands: PROFILE.commands }],
