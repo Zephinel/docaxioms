@@ -174,7 +174,7 @@ try {
       process.exit(0);
     }
     const root = resolve(values.root ?? ".");
-    const { replaced, failing, pending, recorded, notes, inferred } = await onboard(root, loadProfile(root));
+    const { replaced, failing, pending, recorded, notes, inferred, governance } = await onboard(root, loadProfile(root));
     // First, what init replaced: a record that was cut short shows here and in the diff, nowhere else.
     const where = ({ from, to, archive, state }) => `${from} (${{ here: `still at ${to}`, retired: `retired to ${archive}`, unread: `at ${archive}, unread`, gone: `${to} is gone` }[state]})`;
     console.log(`replaced at init: ${replaced === null ? "unknown (see the FAIL lines)" : replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
@@ -193,6 +193,20 @@ try {
     }
     if (recorded?.count) {
       console.log(`${recorded.count} looser than the template and recorded in ${recorded.by.join(", ")}; only the repository's record was read, not who approved it`);
+    }
+    // Read only: what this batch changed in what governs the checks. Not lines to copy into a docaxioms-allow block.
+    if (governance) {
+      const shown = (one) => JSON.stringify(one);
+      const { lines = [], removedCodeExtensions = [], core = [], decisions = [], sameBatch = [] } = governance;
+      const said = [
+        ...lines.map((one) => `looser: ${shown(one)}`),
+        ...removedCodeExtensions.map((one) => `code extension removed: ${one}`),
+        ...core.map((one) => `core, listed and not judged: ${shown(one)}`),
+        ...decisions.map((one) => `decision row changed: ${shown(one)}`),
+        ...sameBatch.map((one) => `changed in this batch where a looser setting applies: ${one.paths.join(", ")} (${shown({ set: one.set, ...(one.files !== undefined && { files: one.files }), now: one.now })})`),
+      ];
+      console.log(`governance report, read only (from is the ${governance.baseline === "first" ? "template's" : "base's"} value): ${said.length ? "" : governance.baseline === "none" ? "" : "nothing changed"}`.trimEnd());
+      for (const line of [...said, ...governance.notes.map((one) => `note ${one}`)]) console.log(`  ${line}`);
     }
     console.log(failing.length
       ? `${failing.length} to fix before mechanical acceptance passes`
