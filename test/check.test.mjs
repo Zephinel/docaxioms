@@ -143,6 +143,7 @@ FAULTS.push(
 // W3: a reference link made into text is a change, though relabeling one with its definition is not.
 FAULTS.push(
   ["a history file", ({ swap }) => swap("docs/old/refs.md", "[Plan][p]", "[Plan][]")],
+  ["a history file", ({ swap }) => swap("docs/old/refs.md", "[p]: ../todo.md", "[plan]: ../todo.md")],
 );
 // The iteration reference of 2026-11-26, first batch: checks that did not hold what they say.
 FAULTS.push(

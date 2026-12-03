@@ -361,47 +361,61 @@ export function clash(declarations) {
   return heading && explicit[0] && explicit[0].at !== heading.at ? { second: explicit[0], first: heading } : undefined;
 }
 
-// The parser tokens that hold a link target: the destination of an inline link or a definition (with its `<...>`, if
-// any), the label by which a reference link and its definition find each other (it is not shown), and the address
-// inside an autolink `<...>`. A bare address is visible prose, so it is not a target here.
-const DESTINATIONS = new Set(["resourceDestination", "definitionDestination", "referenceString", "definitionLabelString"]);
-const AUTOLINKS = new Set(["autolinkProtocol", "autolinkEmail"]);
+// Marks for what a link is made of besides its text. Each is the character U+0001 and one more; a U+0001 in the text
+// is written twice, so no text reads as a mark.
+const MARK = { link: "\u0001[", image: "\u0001!", end: "\u0001]", definition: "\u0001:", autolink: "\u0001<" };
 
 /**
- * Where the link targets of `text` are, as [start, end] offsets in order: the destination of every link, image and
- * link definition, the label that ties a full reference link to its definition, and the address of an autolink (one
- * inside an image's text is part of its alternative text, so it is not). The positions come from the parser's own
- * tokens.
+ * What of `text` is a link's target rather than what it shows, as [start, end, mark] in order, from the parser's own
+ * tokens. Of a link or an image (inline, or a reference in any form, `[a][p]`, `[a][]` or `[a]`) all but its text and
+ * title is: the brackets, the destination or the reference label, so a link keeps what it shows and stays a link. Of a
+ * link definition all but its title is; an autolink `<...>` is wholly (one inside an image's text is part of its
+ * alternative text, so it is not).
+ * A bare address is visible prose, so it is not a target here.
  */
 export function linkTargetRanges(text) {
   const entered = tokensOf(text);
-  const imageLabels = entered
-    .filter((token, index) => token.type === "label" && entered[index - 1]?.type === "image")
-    .map((token) => [token.start, token.end]);
-  const inImageLabel = (token) => imageLabels.some(([start, end]) => token.start >= start && token.end <= end);
-  const ranges = entered
-    .filter((token) => DESTINATIONS.has(token.type) || (AUTOLINKS.has(token.type) && !inImageLabel(token)))
-    .map((token) => [token.start, token.end])
-    .sort((a, b) => a[0] - b[0]);
+  const ranges = [];
+  const imageTexts = [];
+  const titles = entered.filter((token) => token.type === "resourceTitleString" || token.type === "definitionTitleString");
+  // A range, less the title in it, which is shown.
+  const push = (start, end, mark) => {
+    const title = titles.find((one) => one.start >= start && one.end <= end);
+    ranges.push(title ? [start, title.start, mark] : [start, end, mark]);
+    if (title) ranges.push([title.end, end, mark]);
+  };
+  entered.forEach((token, index) => {
+    if (token.type === "link" || token.type === "image") {
+      const shown = entered.slice(index + 1).find((one) => one.type === "labelText");
+      ranges.push([token.start, shown.start, MARK[token.type]]);
+      push(shown.end, token.end, MARK.end);
+      if (token.type === "image") imageTexts.push([shown.start, shown.end]);
+    }
+    if (token.type === "definition") push(token.start, token.end, MARK.definition);
+  });
+  const inImageText = (token) => imageTexts.some(([start, end]) => token.start >= start && token.end <= end);
+  for (const token of entered) if (token.type === "autolink" && !inImageText(token)) ranges.push([token.start, token.end, MARK.autolink]);
+  ranges.sort((a, b) => a[0] - b[0]);
   const kept = [];
   for (const range of ranges) if (!kept.length || range[0] >= kept.at(-1)[1]) kept.push(range);
   return kept;
 }
 
 /**
- * `text` from `from` to `to` (all of it by default) with the link targets in `ranges` (`linkTargetRanges` of the whole
- * text) taken out. A removed target leaves a mark that no text has, so a link whose target is gone never reads the
- * same as text written to look like it: `[a][p]` is not `[a][]` written as prose.
+ * `text` from `from` to `to` (all of it by default) with each link target in `ranges` (`linkTargetRanges` of the whole
+ * text) replaced by its mark. A link whose target changed reads the same; a link made into text that looks like it
+ * (`[a][p]` into `[a][]` or `[a]` with no definition), or text made into a link, does not.
  */
 export function withoutLinkTargets(text, ranges = linkTargetRanges(text), from = 0, to = text.length) {
+  const kept = (start, end) => text.slice(start, end).replaceAll("\u0001", "\u0001\u0001");
   let out = "";
   let cursor = from;
-  for (const [start, end] of ranges) {
+  for (const [start, end, mark] of ranges) {
     if (end <= from || start >= to) continue;
-    out += text.slice(cursor, Math.max(start, from)) + "\u0001";
+    out += kept(cursor, Math.max(start, from)) + (start >= from ? mark : "");
     cursor = Math.min(end, to);
   }
-  return out + text.slice(cursor, to);
+  return out + kept(cursor, to);
 }
 
 const DESTINATION_STRINGS = new Set(["resourceDestinationString", "definitionDestinationString"]);

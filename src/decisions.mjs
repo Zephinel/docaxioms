@@ -207,11 +207,10 @@ export function rewrittenRows(before, after, id, idAfter = id) {
     const cell = (one, index) => one.bare[index] ?? "";
     const compared = row.landed ? [1, 2] : [...Array(Math.max(row.cells.length, now.cells.length)).keys()];
     if (compared.some((index) => cell(row, index) !== cell(now, index))) return [{ row, now, change: "cells" }];
-    if (row.landed && cell(row, 3) !== cell(now, 3)) {
-      // A row that moved above `landedSection` has no status the status check reads, so its new one must be valid here.
-      const status = now.statusText;
-      if (!statusMoves(row.status, status, id, idAfter) || (!now.landed && !statusForm(status ?? "", idAfter))) return [{ row, now, change: "status" }];
-    }
+    const status = now.statusText;
+    // A row that moved above `landedSection` has no status the status check reads, so its status must be valid here.
+    if (row.landed && !now.landed && !statusForm(status ?? "", idAfter)) return [{ row, now, change: "status" }];
+    if (row.landed && cell(row, 3) !== cell(now, 3) && !statusMoves(row.status, status, id, idAfter)) return [{ row, now, change: "status" }];
     return [];
   });
 }
