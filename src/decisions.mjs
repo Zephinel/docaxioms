@@ -1,7 +1,7 @@
 // The decision table, as every check reads it: its rows, their ids, places, status, landing and the text of each cell.
 import { toString } from "mdast-util-to-string";
 import { visit } from "unist-util-visit";
-import { footnoteText, parseMarkdown, withoutLinkTargets } from "./markdown.mjs";
+import { parseMarkdown, withoutLinkTargets } from "./markdown.mjs";
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -41,7 +41,7 @@ const trimmed = (cells) => {
 function definitionsOf(md) {
   const label = (id) => `${id.startsWith("^") ? " " : ""}${id}${/(?:^|[^\\])(?:\\\\)*\\$/.test(id) ? " " : ""}`;
   const destination = (url) => url.replace(/[\\<>&]/g, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
-  // Text the parser reads back as it is: punctuation escaped, line breaks as references, so none starts a block.
+  // A title the parser reads back as it is: punctuation escaped, line breaks as references, so none starts a block.
   const written = (text) => text.replace(/[!-/:-@[-`{-~]/g, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
   // The first definition of a label is the one that counts, with its title.
   const seen = new Set();
@@ -53,8 +53,7 @@ function definitionsOf(md) {
     const title = node.title ? ` "${written(node.title)}"` : "";
     defined.push(`[${label(id)}]: <${destination(node.url)}>${title}`);
   });
-  // A footnote as the text a call to it shows, so that a call shows the same here.
-  visit(md.tree, "footnoteDefinition", (node) => { defined.push(`[^${node.identifier}]: ${written(footnoteText(node))}`); });
+  visit(md.tree, "footnoteDefinition", (node) => { defined.push(`[^${node.identifier}]: -`); });
   return defined;
 }
 

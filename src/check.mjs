@@ -168,20 +168,15 @@ export function project(root, given) {
     ? listed.split("\0").filter((file) => file && isLink(file) && !ignoredPath(file))
     : walked;
 
-  // Whether a file is not this repository's own: a link, or in a folder on its way that is a link or a submodule. The
-  // base reads only a repository's own files, so such a file is lost to the next comparison.
-  let submodules;
-  const notOwnFile = (file) => file.split("/").some((_, index, parts) => {
-    const path = parts.slice(0, index + 1).join("/");
-    submodules ??= new Set(listed === undefined ? [] : git(root, ["ls-files", "-s", "-z"]).out.split("\0")
-      .filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1)));
-    if (isLink(path)) return true;
-    if (index === parts.length - 1) return false;
-    // A folder as it is named on disk, which on a volume that ignores case may differ from how the path spells it.
-    let named = path;
-    try { named = realpathSync.native(at(path)).slice(realRoot.length + 1).split(sep).join("/"); } catch { /* not there */ }
-    return submodules.has(named);
-  });
+  // Whether a file that is there is not this repository's own: a link, or not a file git lists under exactly that name
+  // (one under a folder that is a link or a submodule, one git ignores, or one spelled in another case on a volume that
+  // ignores case). The base reads only a repository's own files, so such a file is lost to the next comparison.
+  let own;
+  const notOwnFile = (file) => {
+    if (!has(file)) return false;
+    own ??= new Set(listed === undefined ? [] : listed.split("\0"));
+    return isLink(file) || (listed !== undefined && !own.has(file));
+  };
 
   const inHistory = (file) => Boolean(profile.history) && file.startsWith(`${profile.history.dir}/`);
   // The core's content is its own repository's to check; here it only has to be the pinned version.
@@ -761,7 +756,7 @@ const CHECKS = [
       // The file whose rows the base has: named by the base's profile, or the current one where W2 reads the base with it.
       const held = (baseline.profile ?? p.profile).decisions?.file;
       if (settings && p.notOwnFile(settings.file) && held && baseline.has(held)) {
-        return { findings: [found("decision-file-linked", `${settings.file}: the decisions file is a link now, or in a folder that is a link or a submodule; keep it a file of this repository, so that its rows stay comparable with the base`, settings.file)], notes, checked: 0 };
+        return { findings: [found("decision-file-linked", `${settings.file}: the decisions file is a link now, or not a file git has under this name (in a folder that is a link or a submodule, ignored, or spelled in another case); keep it a file of this repository and name it as git does, so that its rows stay comparable with the base`, settings.file)], notes, checked: 0 };
       }
       const before = baseline.decisionRows();
       if (settings && !p.has(settings.file) && before.length && !(baseline.profile?.decisions && baseline.profile.decisions.file !== settings.file)) {
@@ -902,7 +897,7 @@ const CHECKS = [
       const isLog = logFiles(p, (one) => there.has(one) || p.has(one));
       const compared = files.filter(isLog);
       const findings = compared.flatMap((file) => {
-        if (p.notOwnFile(file)) return [found("log-deleted", `${file}: this log of the base is a link now, or in a folder that is a link or a submodule; keep it a file of this repository where it was, and its records with it`, file)];
+        if (p.notOwnFile(file)) return [found("log-deleted", `${file}: this log of the base is a link now, or not a file git has under this name (in a folder that is a link or a submodule, or ignored); keep it a file of this repository where it was, and its records with it`, file)];
         if (!p.isFile(file)) return [found("log-deleted", `${file}: this log of the base is gone (deleted or moved); keep it where it was, and its records with it`, file)];
         const before = logParts(baseline.read(file));
         const now = logParts(p.read(file));
