@@ -110,6 +110,8 @@ Record the ones the owner allows. Do this only after the owner said yes. (A0)
 
 `onboard` compares the values. A setting that changes again needs a new confirmation. `onboard` reads what the repository says; it cannot tell who approved. (A6)
 
+`onboard` also prints a governance report: what this batch changed against the base in the settings, the core and the old decision rows, with `from` for the base's value, and the base's files it changed where a looser setting applies. It does not fail, and its lines are not for a `docaxioms-allow` block. Show it to the owner. (A6)
+
 ## 8. Report to the owner
 
 A pass shows that structure and settings are as expected. It does not show that what you moved is right. Give the owner: (A6)
