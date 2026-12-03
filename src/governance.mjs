@@ -137,7 +137,7 @@ function made(p, base, invalid) {
   // A first onboarding is compared with the template of the documents folder init recorded; when that record is not
   // valid, which template is not known.
   const folderUnknown = base.state === "first" && unread(["init", "docs"]);
-  if (base.state === "first" && !folderUnknown) notes.push("the base has no docaxioms.json, a first onboarding: compared with the template");
+  if (base.state === "first" && !folderUnknown) notes.push("the base has no docaxioms.json, a first onboarding: settings compared with the template");
   if (folderUnknown) unknown("the documents folder init recorded is not valid, so which template to compare with is not known");
   const against = base.state === "profile" ? effective(base.profile, p.profile)
     : base.state === "first" && !folderUnknown ? templateOf(p).template : undefined;
@@ -181,16 +181,19 @@ function made(p, base, invalid) {
     const exempt = (profile, files) => list(rules(profile, files)[0]?.exempt);
     for (const line of lines) {
       const path = line.set.split(".");
-      // A budget rule is looser only when no part of it got stricter: no cap lower or new, no exemption gone.
-      const stricter = (files) => {
-        const [was, is] = [rules(against, files)[0], rules(current, files)[0]];
-        if (!was || !is) return false;
+      // A rule of several parts (a budget rule, the stage card) is looser only when the whole rule went one way: the same
+      // files, no exemption gone, and no cap lower or newly set. Any other change may cover more or less than before.
+      const oneWay = (was, is, files) => {
+        if (!was || !is) return true;
+        const names = (value) => canonical([...new Set(list(value))].sort());
         const cap = (key) => is[key] !== undefined && (was[key] === undefined || is[key] < was[key]);
-        return cap("maxLines") || cap("maxChars") || exempt(against, files).some((one) => !exempt(current, files).includes(one));
+        return names(was[files]) === names(is[files]) && !cap("maxLines") && !cap("maxChars")
+          && list(was.exempt).every((one) => list(is.exempt).includes(one));
       };
       const twoWay = line.set.startsWith("budgets.") && line.files !== undefined
-        ? rules(against, line.files).length > 1 || rules(current, line.files).length > 1 || both(exempt(against, line.files), exempt(current, line.files))
-          || stricter(line.files)
+        ? rules(against, line.files).length > 1 || rules(current, line.files).length > 1
+          || !oneWay(rules(against, line.files)[0], rules(current, line.files)[0], "files")
+        : line.set.startsWith("card.") ? !oneWay(against.card, current.card, "file")
         : [...SETS, "codeExtensions"].includes(line.set) && both(list(normal(path, at(against, path))), list(normal(path, at(current, path))));
       if (twoWay) line.looser = false;
     }

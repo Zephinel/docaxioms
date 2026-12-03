@@ -382,7 +382,8 @@ function budgetFailures(p) {
  * there is no record of init; null when it could not be read, so that it is not known; `pending` and `recorded` are
  * null in the same way), everything that does not pass, what is looser than the
  * template (relaxations.mjs), and what could not be compared. Mechanical acceptance passes when `failing` is empty;
- * the rest does not change that, and neither does `governance`, the governance report (governance.mjs). It does not
+ * the rest does not change that, and neither does `governance`, the governance report (governance.mjs), there when the
+ * profile could be read. It does not
  * show that what was moved is still right.
  */
 export async function onboard(root, given) {
