@@ -78,7 +78,8 @@ function asTable(lines, md) {
  * text and landing the fifth cell, from `landedSection` onward (or all rows if unset). `cells` is the Markdown source of
  * each cell without padding, split by the table rules; `by` is the sixth cell, "" when it is missing or empty; `width`
  * is how many cells the row has as written; `columns` is the width of its table's header, undefined without one;
- * `landed` is whether the row is from `landedSection` onward, where rows have a status and a landing; `bare` is each
+ * `landed` is whether the row is from `landedSection` onward, where rows have a status and a landing; `statusText` is
+ * the fourth cell's text as `status` reads it, on every row (for a row that moved above `landedSection`); `bare` is each
  * cell as the guard against rewriting compares it (`bareCells`).
  */
 export function parseDecisionRows(md, { id, landedSection }) {
@@ -98,6 +99,7 @@ export function parseDecisionRows(md, { id, landedSection }) {
       name: `${id}${number}`,
       line: lineIndex + 1,
       status: landed && nodes[3] ? toString(nodes[3]).trim() : undefined,
+      statusText: nodes[3] ? toString(nodes[3]).trim() : undefined,
       landing: landed ? written[4] : undefined,
       landingTargets: landed && nodes[4] ? links(nodes[4]) : undefined,
       landed,
@@ -205,8 +207,10 @@ export function rewrittenRows(before, after, id, idAfter = id) {
     const cell = (one, index) => one.bare[index] ?? "";
     const compared = row.landed ? [1, 2] : [...Array(Math.max(row.cells.length, now.cells.length)).keys()];
     if (compared.some((index) => cell(row, index) !== cell(now, index))) return [{ row, now, change: "cells" }];
-    if (row.landed && cell(row, 3) !== cell(now, 3) && !statusMoves(row.status, now.landed ? now.status : now.bare[3], id, idAfter)) {
-      return [{ row, now, change: "status" }];
+    if (row.landed && cell(row, 3) !== cell(now, 3)) {
+      // A row that moved above `landedSection` has no status the status check reads, so its new one must be valid here.
+      const status = now.statusText;
+      if (!statusMoves(row.status, status, id, idAfter) || (!now.landed && !statusForm(status ?? "", idAfter))) return [{ row, now, change: "status" }];
     }
     return [];
   });

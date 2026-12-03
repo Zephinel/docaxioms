@@ -12,7 +12,7 @@ import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { readBaseline, resolveBase } from "./baseline.mjs";
 import { citing, decisionRows, rewrittenRows, statusForm } from "./decisions.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
-import { clash, isAddress, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
+import { clash, isAddress, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { pinFindings } from "./pins.mjs";
 import { profileProblems, usableProfile } from "./profile.mjs";
 
@@ -222,6 +222,8 @@ export function project(root, given) {
     has,
     isFile,
     isFolder,
+    isLink,
+    ignoredPath,
     all,
     linked,
     inHistory,
@@ -274,26 +276,28 @@ function allowedCommands(p, rule) {
   return { valid: null };
 }
 
-/** Whether a file is a log of the project. */
-export function logFiles(p) {
+/** Whether a file is a log of the project; `has` says which files are there (the project's, by default). */
+export function logFiles(p, has = p.has) {
   // A leading `./` names the same file, so it is dropped before the log is compared with a file's name.
   const logs = asArray(p.profile.log).map((one) => one.replace(/^(?:\.\/)+/, ""));
   // A log is a file or a glob. A name of a file that is there is that file only, so that `[1]` in one stays a name.
-  const matches = makeMatcher(logs.filter((one) => !p.has(one)));
+  const matches = makeMatcher(logs.filter((one) => !has(one)));
   return (file) => logs.includes(file) || matches(file);
 }
 
 /**
  * A log as the guard compares it: its head, before the line of the first heading whose text holds a date written
  * YYYY-MM-DD (a heading in a quote or a list item too, cut where its line starts), and its records, from that line on
- * (all of it without one), each without link targets, white space at the end of a line, or surrounding white space.
+ * (all of it without one), each without link targets, white space at the end of a line, or blank lines around it.
  */
 function logParts(text) {
   const lf = toLf(text).replace(/^\uFEFF/, "");
   const dated = parseMarkdown(lf).sections.filter((one) => /\d{4}-\d{2}-\d{2}/.test(one.title)).map((one) => one.node.position.start.offset);
   const at = dated.length ? lf.lastIndexOf("\n", Math.min(...dated) - 1) + 1 : 0;
-  const bare = (part) => withoutLinkTargets(part).replace(/[ \t]+$/gm, "").trim();
-  return { whole: bare(lf), head: bare(lf.slice(0, at)), records: bare(lf.slice(at)) };
+  // Targets are found in the whole log, so a reference in a record finds its definition in the head.
+  const ranges = linkTargetRanges(lf);
+  const bare = (from, to) => withoutLinkTargets(lf, ranges, from, to).replace(/[ \t]+$/gm, "").replace(/^\n+|\n+$/g, "");
+  return { whole: bare(0, lf.length), head: bare(0, at), records: bare(at, lf.length) };
 }
 
 // Whether `text` starts, or ends, with all of `part`, cut at a line break.
@@ -701,8 +705,8 @@ const CHECKS = [
       const findings = rows.flatMap(({ name, line, status, landingTargets }) => {
         const problems = [];
         const report = (code, message) => problems.push(found(code, `${name}: ${message}`, table, line));
-        if (!statusForm(status, p.profile.decisions.id)) {
-          report("decision-status", `status "${status}" must be one of: active, superseded by <id>, partly superseded (<what> by <id>), withdrawn, withdrawn (<when, why>)`);
+        if (!statusForm(status ?? "", p.profile.decisions.id)) {
+          report("decision-status", `${status === undefined ? "it has no status cell; a status" : `status "${status}"`} must be one of: active, superseded by <id>, partly superseded (<what> by <id>), withdrawn, withdrawn (<when, why>)`);
         }
         if (!/^(active|partly superseded)/.test(status)) return problems;
         const targets = landingTargets ?? [];
@@ -735,8 +739,14 @@ const CHECKS = [
       const settings = p.profile.decisions;
       // A decisions path that is there but is no file is reported by the decision numbers check; it holds no rows to
       // compare, which is not the same as rows deleted.
-      if (settings && p.has(settings.file) && !p.isFile(settings.file)) return { findings: [], notes, checked: 0 };
+      if (settings && p.isLink(settings.file)) {
+        return { findings: [found("decision-file-linked", `${settings.file}: the decisions file is a link now; keep it a file where it was, so that its rows stay comparable with the base`, settings.file)], notes, checked: 0 };
+      }
+      if (settings && (!p.inside(settings.file) || (p.has(settings.file) && !p.isFile(settings.file)))) return { findings: [], notes, checked: 0 };
       const before = baseline.decisionRows();
+      if (!settings && before.length) {
+        return { findings: [found("decisions-unset", `docaxioms.json no longer names a decisions file (or its setting is not valid), while the base has ${before.length} decision rows; keep naming the file, so that its rows stay comparable with the base`, "docaxioms.json")], notes, checked: before.length };
+      }
       const after = settings && p.isFile(settings.file) ? decisionRows(p) : [];
       const was = baseline.profile?.decisions ?? settings;
       const table = settings?.file ?? was?.file;
@@ -750,7 +760,7 @@ const CHECKS = [
             : `${row.name}: this row of the base is gone; rows are never deleted: put it back, and end a decision by its status instead`, table);
         }
         if (change === "status") {
-          const status = now.landed ? now.status : now.bare[3];
+          const status = now.statusText;
           return found("decision-status-moved", status
             ? `${row.name}: its status went from "${row.status}" to "${status}"; a status moves only forward: active may become superseded, partly superseded or withdrawn; partly superseded may add parts after its own, or become superseded or withdrawn; a bare withdrawn may gain its when and why; superseded and withdrawn are final, and nothing goes back to active. Put the status back, and record a correction or a revival as a new decision`
             : `${row.name}: its status "${row.status}" is gone; put the status cell back${now.landed ? "" : `, and keep the row from ${settings.landedSection ?? "the landed section"} on`}`, table, now.line);
@@ -856,9 +866,13 @@ const CHECKS = [
       if (!p.profile.log) return { findings: [], checked: 0 };
       const baseline = readBaseline(p.root, p.profile);
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
-      const isLog = logFiles(p);
-      const compared = baseline.files().filter(isLog);
+      // The base's files the project does not ignore; a log named by a file the base has is that file only.
+      const files = baseline.files().filter((file) => !p.ignoredPath(file));
+      const there = new Set(files);
+      const isLog = logFiles(p, (one) => there.has(one) || p.has(one));
+      const compared = files.filter(isLog);
       const findings = compared.flatMap((file) => {
+        if (p.isLink(file)) return [found("log-deleted", `${file}: this log of the base is a link now; keep it a file where it was, and its records with it`, file)];
         if (!p.isFile(file)) return [found("log-deleted", `${file}: this log of the base is gone (deleted or moved); keep it where it was, and its records with it`, file)];
         const before = logParts(baseline.read(file));
         const now = logParts(p.read(file));
