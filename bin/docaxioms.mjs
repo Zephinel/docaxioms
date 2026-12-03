@@ -202,10 +202,11 @@ try {
         ...lines.map(({ looser, ...one }) => `${looser ? "looser" : "changed"}: ${shown(one)}`),
         ...core.map((one) => `core, listed and not judged: ${shown(one)}`),
         ...decisions.map((one) => `decision row changed: ${shown(one)}`),
-        ...sameBatch.map(({ paths, set }) => `changed in this batch where ${set} applies: ${paths.join(", ")}`),
+        ...(sameBatch ? [`base files this batch changed while ${sameBatch.sets.join(", ")} changed: ${sameBatch.paths.join(", ")}`] : []),
       ];
       const against = { first: "the template", profile: "the base" }[baseline];
-      console.log(`governance report, read only${against ? ` (against ${against}; from is its value)` : ""}${!said.length && complete ? ": nothing changed" : ""}`);
+      const nothing = baseline === "first" ? ": nothing looser than the template" : ": nothing changed";
+      console.log(`governance report, read only${against ? ` (against ${against}; from is its value)` : ""}${!said.length && complete ? nothing : ""}`);
       for (const line of [...said, ...why.map((one) => `note ${one}`)]) console.log(`  ${line}`);
     }
     console.log(failing.length

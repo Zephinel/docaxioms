@@ -454,7 +454,7 @@ export async function onboard(root, given) {
     run("budgets", [...docs, ["budgets"]], () => budgetFailures(p)),
   ].flatMap((one) => one ?? []);
   // Read only, and never a failure: what this batch changed in what governs the checks, for the owner to see.
-  const governance = governanceReport(p, invalid.map((path) => path.map((key) => key || '""').join(".")));
+  const governance = governanceReport(p, invalid);
   return {
     governance,
     pending: allowances?.pending ?? null,

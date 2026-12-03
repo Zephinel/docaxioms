@@ -9,6 +9,8 @@ import test from "node:test";
 import { project } from "../src/check.mjs";
 import { governanceReport } from "../src/governance.mjs";
 import { onboard } from "../src/onboard.mjs";
+import { invalidSettings } from "../src/profile.mjs";
+import { baseline as templateOf } from "../src/relaxations.mjs";
 
 const HASH = (letter) => letter.repeat(64);
 const PROFILE = {
@@ -52,7 +54,7 @@ test("without a baseline the report says that it cannot tell", () => {
 
 test("an unchanged profile reports nothing; a tighter one is a change, not a looser line", () => {
   const same = report(() => {});
-  assert.deepEqual([same.lines, same.core, same.decisions, same.sameBatch, same.notes, same.complete], [[], [], [], [], [], true]);
+  assert.deepEqual([same.lines, same.core, same.decisions, same.sameBatch, same.notes, same.complete], [[], [], [], null, [], true]);
   const tighter = report(() => ({ ...PROFILE, budgets: [{ files: "docs/*.md", maxLines: 50 }] }));
   assert.deepEqual(tighter.lines, [{ set: "budgets", from: PROFILE.budgets, now: [{ files: "docs/*.md", maxLines: 50 }], looser: false }]);
 });
@@ -67,6 +69,7 @@ test("any setting that changed is shown, also one the comparison with the templa
 test("each looser setting is a line with the base's value as from", () => {
   const out = report(() => ({ ...PROFILE, ignore: ["build", "vendor"], pathExempt: "^docs/a", budgets: [{ files: "docs/*.md", maxLines: 200 }], gonePaths: ["src/old/"] }));
   assert.deepEqual(out.lines.map((one) => JSON.stringify(one)).sort(), [
+    '{"set":"budgets","from":[{"files":"docs/*.md","maxLines":100}],"now":[{"files":"docs/*.md","maxLines":200}],"looser":false}',
     '{"set":"budgets.maxLines","files":"docs/*.md","from":100,"now":200,"looser":true}',
     '{"set":"gonePaths","from":null,"now":"src/old/","looser":true}',
     '{"set":"ignore","from":null,"now":"vendor","looser":true}',
@@ -74,31 +77,26 @@ test("each looser setting is a line with the base's value as from", () => {
   ]);
 });
 
-test("the base's files a looser setting lets through that this batch changed or deleted are named; gonePaths is exempt", () => {
-  const out = report(({ swap, git }) => {
+test("the base's files this batch changed are named once beside the settings that changed; gonePaths alone is exempt", () => {
+  const out = report(({ swap, git, put }) => {
     swap("vendor/v.md", "V", "W");
     swap("docs/a.md", "A", "B");
     git("rm", "-q", "README.md");
-    return { ...PROFILE, ignore: ["build", "vendor"], pathExempt: "^docs/a", gonePaths: ["docs/a.md"], entries: ["docs/a.md"] };
+    put("vendor/new.md", "# N\n");
+    return { ...PROFILE, ignore: ["build", "vendor"], pathExempt: "^docs/a", gonePaths: ["docs/a.md"] };
   });
-  // An entry can reach further than one file: every file this batch touched, but the profile, is named for it.
-  assert.deepEqual(out.sameBatch.map(({ set, paths }) => `${set}: ${paths.join(" ")}`).sort(), [
-    "entries: README.md docs/a.md vendor/v.md",
-    "entries: README.md docs/a.md vendor/v.md",
-    "ignore: vendor/v.md",
-    "pathExempt: docs/a.md",
-  ]);
+  // A file new in this batch is not a file of the base, and the profile is where the settings changed.
+  assert.deepEqual(out.sameBatch, { sets: ["ignore", "pathExempt"], paths: ["README.md", "docs/a.md", "vendor/v.md"] });
+  const gone = report(({ swap }) => { swap("docs/a.md", "A", "B"); return { ...PROFILE, gonePaths: ["docs/a.md"] }; });
+  assert.equal(gone.sameBatch, null);
+  const untouched = report(() => ({ ...PROFILE, ignore: ["build", "vendor"] }));
+  assert.equal(untouched.sameBatch, null);
 });
 
-test("a file new in this batch is not a file of the base, so no same-batch path", () => {
-  const out = report(({ put }) => { put("vendor/new.md", "# N\n"); return { ...PROFILE, ignore: ["build", "vendor"] }; });
-  assert.deepEqual(out.sameBatch, []);
-});
-
-test("a code extension removed is a looser line, and the base's files with it that this batch changed are named", () => {
+test("a code extension removed is a looser line", () => {
   const out = report(({ put }) => { put("src/task.py", "x = 2\n"); return { ...PROFILE, codeExtensions: [".js"] }; }, { files: { "src/task.py": "x = 1\n" } });
   assert.deepEqual(out.lines, [{ set: "codeExtensions", from: ".py", now: null, looser: true }]);
-  assert.deepEqual(out.sameBatch.map(({ set, paths }) => [set, paths]), [["codeExtensions", ["src/task.py"]]]);
+  assert.deepEqual(out.sameBatch, { sets: ["codeExtensions"], paths: ["src/task.py"] });
 });
 
 test("the core is listed, not judged: a version or a copy changed is a line", () => {
@@ -141,7 +139,7 @@ test("the report never throws: what it could not make is a note, with every list
     const broken = new Proxy(p, { get: (target, key) => { if (key === "root") throw new Error("cannot read"); return target[key]; } });
     const out = governanceReport(broken);
     assert.equal(out.baseline, "unread");
-    assert.deepEqual([out.lines, out.core, out.decisions, out.sameBatch], [[], [], [], []]);
+    assert.deepEqual([out.lines, out.core, out.decisions, out.sameBatch], [[], [], [], null]);
     assert.match(out.notes[0], /could not be made: cannot read/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -166,41 +164,63 @@ test("onboard returns the report, and a looser setting in it does not make onboa
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("an invalid setting counts as unchanged and is named; the rest is still compared", () => {
-  // The checks read the profile without the invalid setting: here it is the base's value again.
-  const out = report(() => ({ ...PROFILE, ignore: ["build", "vendor"], codeExtensions: [] }), { invalid: ["codeExtensions"] });
+test("an invalid setting is unknown, not absent: nothing under it is a line, it is named, and the rest is compared", () => {
+  // As the checks read it, the invalid list is dropped; that is not taken as a removal.
+  const given = { ...PROFILE, ignore: ["build", "vendor"], codeExtensions: 7, budgets: [{ files: "docs/*.md", maxLines: 200 }, { files: "x/*.md", maxLines: "9" }] };
+  const out = report(() => given, { invalid: invalidSettings(given) });
   assert.deepEqual(out.lines, [{ set: "ignore", from: null, now: "vendor", looser: true }]);
-  assert.ok(out.notes.some((one) => /invalid setting \(codeExtensions\)/.test(one)));
+  assert.ok(out.notes.some((one) => /invalid setting \((budgets, codeExtensions|codeExtensions, budgets)\)/.test(one)), JSON.stringify(out.notes));
   assert.equal(out.complete, false);
 });
 
-test("each kind of setting names the changed base files the check reads with it", () => {
-  const files = {
-    "docs/old/h.md": "# OLD\n", "docs/agents.md": "# A\n", "src/x.js": "// # D-1\n", "notes/n.md": "# N\n", "docs/b.md": "# B\n",
-  };
-  const cases = [
-    ["history.banner", (one) => ({ ...one, history: { ...one.history, banner: "ARCHIVE" } }), "docs/old/h.md"],
-    ["budgets", (one) => ({ ...one, budgets: [{ files: "docs/*.md", maxLines: 100 }, { files: "**/AGENTS.md", maxLines: 300 }] }), "docs/agents.md"],
-    ["decisions.id", (one) => ({ ...one, decisions: { ...one.decisions, id: "AD-" } }), "src/x.js"],
-    ["reachable", (one) => ({ ...one, reachable: "^notes/" }), "docs/b.md"],
-    ["log", (one) => ({ ...one, log: "docs/b.md" }), "docs/b.md"],
-    ["garden.exempt", (one) => ({ ...one, garden: { exempt: ["docs/b.md"] } }), "docs/b.md"],
-  ];
-  const base = { ...PROFILE, budgets: [{ files: "docs/*.md", maxLines: 100 }, { files: "**/AGENTS.md", maxLines: 100 }] };
-  for (const [set, change, path] of cases) {
-    const out = report(({ swap }) => { swap(path, "#", "##"); return change(base); }, { files: { ...files, "docaxioms.json": JSON.stringify(base) } });
-    assert.ok(out.sameBatch.some((one) => one.set.startsWith(set.split(".")[0]) && one.paths.includes(path)), `${set}: ${JSON.stringify(out)}`);
-  }
+test("a key with a dot in its name is one key: it is not read as a path, and nothing outside the profile changes", () => {
+  const given = { ...PROFILE, "decisions.id": 1, "constructor.prototype": { polluted: 1 } };
+  const out = report(({ swap }) => { swap("docs/decisions.md", "on disk", "in memory"); return given; }, { invalid: invalidSettings(given) });
+  assert.deepEqual(out.decisions.map((one) => one.row), ["D-1"]);
+  assert.equal({}.polluted, undefined);
+});
+
+test("every added and removed member of a setting is shown, not only the looser one", () => {
+  const out = report(() => ({ ...PROFILE, ignore: ["vendor"] }));
+  assert.deepEqual(out.lines, [
+    { set: "ignore", from: null, now: "vendor", looser: true },
+    { set: "ignore", from: ["build"], now: ["vendor"], looser: false },
+  ]);
+  const both = { ...PROFILE, ignore: ["build", "vendor"] };
+  const reordered = report(() => ({ ...PROFILE, ignore: ["vendor", "build"] }), { files: { "docaxioms.json": JSON.stringify(both) } });
+  assert.deepEqual(reordered.lines, []);
+});
+
+test("a scope that changed is a change, not a looser line; a project's own setting is compared whole", () => {
+  const out = report(() => ({ ...PROFILE, reachable: "^docs/a/", "x-policy": { a: { b: 1 } } }), { files: { "docaxioms.json": JSON.stringify({ ...PROFILE, "x-policy": { "a.b": 1 } }) } });
+  assert.deepEqual(out.lines.map(({ set, looser }) => `${set} ${looser}`), ["reachable false", "x-policy false"]);
+});
+
+test("a base that cannot be found is no baseline, says why, and is not complete", () => {
+  const far = { ...PROFILE, history: { ...PROFILE.history, base: "nowhere" } };
+  const out = report(() => far, { files: { "docaxioms.json": JSON.stringify(far) } });
+  assert.equal(out.baseline, "none");
+  assert.ok(out.notes.some((one) => /"nowhere" was not found/.test(one)), JSON.stringify(out.notes));
+  assert.equal(out.complete, false);
+});
+
+test("a first onboarding tighter than the template has no line for it, and is complete", () => {
+  const { template } = templateOf({ profile: { init: { docs: "docs" } } });
+  const tighter = { ...template, card: { ...template.card, maxLines: template.card.maxLines - 5 }, history: { ...template.history, base: "main" }, init: { docs: "docs" } };
+  const out = report(() => tighter, { files: { "docaxioms.json": undefined } });
+  assert.equal(out.baseline, "first");
+  // The history base had to differ for this repository; the lower card cap is no line.
+  assert.deepEqual([out.lines.map((one) => one.set), out.complete], [["history.base"], true], JSON.stringify(out));
 });
 
 test("a change committed on the branch, a staged change undone in the work tree, and a rename's old path are in the batch", () => {
   const looser = { ...PROFILE, ignore: ["build", "vendor", "docs"] };
   const committed = report(({ swap, git }) => { swap("vendor/v.md", "V", "W"); git("commit", "-qam", "w"); return looser; });
-  assert.ok(committed.sameBatch.some((one) => one.paths.includes("vendor/v.md")));
+  assert.deepEqual(committed.sameBatch?.paths, ["vendor/v.md"]);
   const staged = report(({ swap, git }) => { swap("vendor/v.md", "V", "W"); git("add", "vendor/v.md"); swap("vendor/v.md", "W", "V"); return looser; });
-  assert.ok(staged.sameBatch.some((one) => one.paths.includes("vendor/v.md")));
+  assert.deepEqual(staged.sameBatch?.paths, ["vendor/v.md"]);
   const renamed = report(({ git }) => { git("mv", "docs/a.md", "docs/z.md"); return looser; });
-  assert.deepEqual(renamed.sameBatch.find((one) => one.now === "docs").paths, ["docs/a.md"]);
+  assert.deepEqual(renamed.sameBatch?.paths, ["docs/a.md"]);
 });
 
 test("in a project inside a larger repository, paths are the project's and a file outside it is not named", () => {
@@ -219,7 +239,7 @@ test("in a project inside a larger repository, paths are the project's and a fil
     const looser = { ...base, ignore: ["build", "vendor"] };
     put("sub/docaxioms.json", JSON.stringify(looser));
     const out = governanceReport(project(join(root, "sub"), looser));
-    assert.deepEqual(out.sameBatch.map(({ set, paths }) => [set, paths]), [["ignore", ["vendor/v.md"]]]);
+    assert.deepEqual(out.sameBatch, { sets: ["ignore"], paths: ["vendor/v.md"] });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -237,16 +257,16 @@ test("a branch commit undone by a staged restoration is still in the batch", () 
     git("add", "vendor/v.md");
     return { ...PROFILE, ignore: ["build", "vendor"] };
   });
-  assert.ok(out.sameBatch.some((one) => one.set === "ignore" && one.paths.includes("vendor/v.md")), JSON.stringify(out));
+  assert.deepEqual(out.sameBatch?.paths, ["vendor/v.md"], JSON.stringify(out));
 });
 
 test("a core pin change is listed beside an invalid setting elsewhere", () => {
-  const out = report(() => ({ ...PROFILE, core: { ...PROFILE.core, files: { ...PROFILE.core.files, "GUIDE.md": HASH("c") } } }), { invalid: ["budgets.0.maxLines"] });
+  const out = report(() => ({ ...PROFILE, core: { ...PROFILE.core, files: { ...PROFILE.core.files, "GUIDE.md": HASH("c") } } }), { invalid: [["budgets"]] });
   assert.ok(out.core.some((one) => one.files === "GUIDE.md"), JSON.stringify(out));
 });
 
 test("an invalid key named like decisions leaves the old rows compared", () => {
-  const out = report(({ swap }) => { swap("docs/decisions.md", "on disk", "in memory"); }, { invalid: ["decisionss"] });
+  const out = report(({ swap }) => { swap("docs/decisions.md", "on disk", "in memory"); }, { invalid: [["decisionss"]] });
   assert.deepEqual(out.decisions.map((one) => one.row), ["D-1"]);
 });
 

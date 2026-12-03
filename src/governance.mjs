@@ -1,22 +1,36 @@
 // The governance report: what this batch changed in the files that govern the checks, against the baseline. It is
 // read only: it never fails, it is not a docaxioms-allow block and is not copied into one. It is for the owner to see.
 import { readBaseline } from "./baseline.mjs";
-import { makeMatcher, measures } from "./check.mjs";
 import { decisionRows } from "./decisions.mjs";
 import { git } from "./git.mjs";
 import { baseline as templateOf, canonical, differences } from "./relaxations.mjs";
 
 const list = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
 const NO_BASELINE = "there is no baseline, so what this batch changed cannot be told";
-const EMPTY = { lines: [], core: [], decisions: [], sameBatch: [], complete: false };
+const EMPTY = { lines: [], core: [], decisions: [], sameBatch: null, complete: false };
 const PROFILE = "docaxioms.json";
-// Settings compared in sections of their own, or exactly: the core is listed, a code extension added only adds checks.
-const OWN = (path) => path === "core" || path.startsWith("core.") || path === "codeExtensions";
+// The core is listed in a section of its own; a code extension added only adds checks, and one removed is a line.
+const OWN = (path) => path[0] === "core" || path[0] === "codeExtensions";
+// Settings that are a set of names however they are written: one name or a list, in any order.
+const SETS = ["ignore", "gonePaths", "entries", "pathPrefixes", "log", "garden.exempt"];
+// What `differences()` reports with no way to tell looser from stricter: a scope, or where a role is.
+const UNJUDGED = /^(reachable|log|decisions\.(file|id)|research\.(dir|items)|history\.|card\.file)/;
+// One setting inside another, either way round, as onboard reads an invalid one.
+const covers = (one, other) => one.every((key, at) => at >= other.length || other[at] === key);
 
-/** Each setting of a profile as [path, value]: a plain object is opened, anything else is one value. */
+/**
+ * Each setting of a profile as [path of keys, value]: a plain object is opened, anything else is one value; a project's
+ * own `x-` setting is one value, since its check reads it whole.
+ */
 const leaves = (value, path = []) => (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length
+  && !(path.length === 1 && path[0].startsWith("x-"))
   ? Object.entries(value).flatMap(([key, one]) => leaves(one, [...path, key]))
-  : path.length ? [[path.join("."), value]] : []);
+  : path.length ? [[path, value]] : []);
+
+/** A setting's value as the checks compare it: a set of names sorted, without a leading `./` in a log path. */
+const normal = (path, value) => (SETS.includes(path.join("."))
+  ? [...new Set(list(value).map((one) => (typeof one === "string" ? one.replace(/^(?:\.\/)+/, "") : one)))].sort()
+  : value);
 
 /** What a setting not set stands for, as the checks take it. */
 const effective = (profile) => ({
@@ -31,41 +45,26 @@ function reported({ template, ...line }, against) {
   const scalar = ["pathExempt", "codeDocExempt", "decisions.citeExempt", "decisions.landedSection"];
   const before = scalar.includes(line.set) ? line.set.split(".").reduce((one, key) => one?.[key], against) : undefined;
   const { now, ...rest } = line;
-  return { ...rest, from: template !== undefined ? template : before ?? null, now };
+  // A budget's rules that replace the template's cannot be told looser or stricter, nor can a scope or a role's place.
+  const looser = !UNJUDGED.test(line.set) && !(line.set === "budgets" && now !== null);
+  return { ...rest, from: template !== undefined ? template : before ?? null, now, looser };
 }
 
 /**
- * Which of `files` (paths of the base tree) a line lets through. A setting that names the files it lets through (an
- * exemption, an ignored path, a budget, a code extension) is read as its check reads it; any other change can reach
- * further than one rule can say (a role, a scope, an entry, a command rule), so it names every file this batch
- * touched, but the profile itself: naming one too many is better than leaving one out.
+ * Whether the lines already account for every part of a setting that changed from `was` to `is`: a set of names whose
+ * every added or removed name is in a line, or a value a line of the same setting gives, or a whole the line removed.
  */
-function affected(line, files) {
-  const glob = (patterns) => makeMatcher(list(patterns).filter((one) => typeof one === "string"));
-  // A budget measures a file by its name and by the agent file name it stands for, as the budget check does.
-  const budget = (patterns) => {
-    const matches = glob(patterns);
-    return (file) => measures({ files: matches, exempt: () => false }, file);
-  };
-  const regex = (pattern) => {
-    try { return typeof pattern === "string" ? (file) => new RegExp(pattern).test(file) : () => false; } catch { return () => false; }
-  };
-  const named = {
-    // An entry leaves out every file that has it as a name on the way, or as the path up to there.
-    ignore: () => (file) => file.split("/").some((part, index, parts) => part === line.now || parts.slice(0, index + 1).join("/") === line.now),
-    // A path listed as gone is exempt from the same-batch rule.
-    gonePaths: () => () => false,
-    codeExtensions: () => (file) => typeof line.from === "string" && file.endsWith(line.from),
-    "garden.exempt": () => glob(line.now),
-    "budgets.exempt": () => budget(line.now),
-    "budgets.maxLines": () => budget(line.files),
-    "budgets.maxChars": () => budget(line.files),
-    pathExempt: () => regex(line.now),
-    codeDocExempt: () => regex(line.now),
-    "decisions.citeExempt": () => regex(line.now),
-  };
-  const test = line.looser ? named[line.set]?.() : undefined;
-  return files.filter(test ?? ((file) => file !== PROFILE));
+function explained(path, was, is, lines) {
+  const set = path.join(".");
+  const mine = lines.filter((line) => line.set === set);
+  if (lines.some((line) => line.now === null && line.files === undefined && set.startsWith(`${line.set}.`) && is === undefined)) return true;
+  if (SETS.includes(set)) {
+    const named = new Set(mine.flatMap((line) => [line.from, line.now]));
+    const before = new Set(list(was));
+    const after = new Set(list(is));
+    return [...before, ...after].filter((one) => before.has(one) !== after.has(one)).every((one) => named.has(one));
+  }
+  return mine.some((line) => line.files === undefined && canonical(line.now) === canonical(is ?? null));
 }
 
 /** The rows of the base's decision table that this batch changed or removed, as their cells read; new rows are not. */
@@ -92,46 +91,39 @@ function touchedFiles(p, base) {
 /** The governance report when there is a baseline; see `governanceReport`. */
 function made(p, base, invalid) {
   const notes = [...(base.degraded ? [base.degraded] : []), ...base.notes];
-  let complete = true;
+  let complete = !base.degraded;
   const unknown = (note) => { notes.push(note); complete = false; };
   if (base.state === "first") notes.push("the base has no docaxioms.json, a first onboarding: compared with the template");
   if (base.state === "unusable") unknown("the base has no usable docaxioms.json, so what this batch changed in it cannot be told");
-  // A setting that is not valid is dropped from the profile the checks read; here it counts as unchanged, and is named.
-  const bad = (path) => invalid.some((one) => one === path || one.startsWith(`${path}.`) || path.startsWith(`${one}.`));
-  if (invalid.length) unknown(`docaxioms.json has an invalid setting (${invalid.join(", ")}), so what this batch changed in it cannot be told`);
-  const known = (profile, from) => {
-    const out = structuredClone(profile);
-    for (const path of invalid) {
-      const keys = path.split(".");
-      const was = keys.reduce((one, key) => one?.[key], from);
-      let at = out;
-      for (const key of keys.slice(0, -1)) at = at[key] ??= {};
-      if (was === undefined) delete at[keys.at(-1)]; else at[keys.at(-1)] = structuredClone(was);
-    }
-    return out;
-  };
+  // A setting the checks drop as invalid is unknown, not absent (A6): nothing under it is compared, and it is named.
+  const unread = (path) => invalid.some((one) => covers(one, path));
+  const shown = (path) => path.map((key) => key || '""').join(".");
+  if (invalid.length) unknown(`docaxioms.json has an invalid setting (${invalid.map(shown).join(", ")}), so what this batch changed in it cannot be told`);
   const against = base.state === "profile" ? effective(base.profile) : base.state === "first" ? templateOf(p).template : undefined;
-  const current = against ? known(base.state === "profile" ? effective(p.profile) : p.profile, against) : p.profile;
+  const current = base.state === "profile" ? effective(p.profile) : p.profile;
   const lines = [];
   if (against) {
-    lines.push(...differences(against, current).map((line) => ({ ...reported(line, against), looser: true })));
+    lines.push(...differences(against, current).map((line) => reported(line, against)));
     if (base.state === "profile") {
       for (const one of list(against.codeExtensions).filter((ext) => !list(current.codeExtensions).includes(ext))) {
         lines.push({ set: "codeExtensions", from: one, now: null, looser: true });
       }
-      // Every other setting that changed, looser or not: what cannot be judged is still shown.
-      const covered = (path) => lines.some(({ set }) => set === path || set.startsWith(`${path}.`) || path.startsWith(`${set}.`));
-      const was = new Map(leaves(against));
-      const is = new Map(leaves(current));
-      for (const path of [...new Set([...was.keys(), ...is.keys()])].sort()) {
-        if (OWN(path) || covered(path) || canonical(was.get(path) ?? null) === canonical(is.get(path) ?? null)) continue;
-        lines.push({ set: path, from: was.get(path) ?? null, now: is.get(path) ?? null, looser: false });
+      // Every other change, looser or not: what the comparison with the template cannot judge is still shown.
+      const was = new Map(leaves(against).map(([path, value]) => [JSON.stringify(path), value]));
+      const is = new Map(leaves(current).map(([path, value]) => [JSON.stringify(path), value]));
+      for (const key of [...new Set([...was.keys(), ...is.keys()])].sort()) {
+        const path = JSON.parse(key);
+        const [before, after] = [was.get(key), is.get(key)];
+        if (OWN(path) || (was.has(key) === is.has(key) && canonical(normal(path, before)) === canonical(normal(path, after)))) continue;
+        if (explained(path, before, after, lines)) continue;
+        lines.push({ set: shown(path), from: before ?? null, now: after ?? null, looser: false });
       }
     }
   }
+  const compared = lines.filter((line) => !unread(line.set.split(".")));
   // The core is listed, not judged against the base: update changes its hashes as a matter of course.
   const core = [];
-  if (base.state === "profile" && !bad("core")) {
+  if (base.state === "profile" && !unread(["core"])) {
     const was = base.profile.core ?? {};
     const is = p.profile.core ?? {};
     for (const key of ["dir", "source", "version", "commit"]) {
@@ -145,27 +137,26 @@ function made(p, base, invalid) {
   const was = base.profile?.decisions ?? p.profile.decisions;
   const is = p.profile.decisions;
   let decisions = [];
-  if (bad("decisions")) unknown("the decisions setting is not valid, so the old decision rows were not compared");
+  if (unread(["decisions"])) unknown("the decisions setting is not valid, so the old decision rows were not compared");
   else if (was && is && (was.file !== is.file || was.id !== is.id)) unknown("the decisions file or its id prefix changed, so the old decision rows were not compared here");
   else if (was && (!is || !p.isFile(is.file))) unknown("there is no decisions file now, so the old decision rows were not compared here");
   else if (is) decisions = changedRows(base.decisionRows(), decisionRows(p));
-  const touched = touchedFiles(p, base);
-  const sameBatch = lines.flatMap(({ looser, ...line }) => {
-    const paths = affected({ looser, ...line }, touched);
-    return paths.length ? [{ ...line, paths }] : [];
-  });
-  return { baseline: base.state, lines, core, decisions, sameBatch, notes, complete };
+  // Same batch: which checks a changed setting reaches cannot be told one setting at a time, so the base's files this
+  // batch changed are named once beside the settings that changed. A path listed as gone is exempt.
+  const sets = [...new Set(compared.filter((line) => line.set !== "gonePaths").map((line) => line.set))];
+  const paths = sets.length ? touchedFiles(p, base).filter((file) => file !== PROFILE) : [];
+  const sameBatch = paths.length ? { sets, paths } : null;
+  return { baseline: base.state, lines: compared, core, decisions, sameBatch, notes, complete };
 }
 
 /**
- * { baseline, lines, core, decisions, sameBatch, notes, complete } for project `p`; `invalid` names the settings of
- * the profile that are not valid (dotted paths). `lines` are the settings that changed against what they are compared
- * with (the base's profile, or the template in a first onboarding, where only what is looser is shown), with `from`;
- * `looser` says whether the comparison with the template's rules shows it looser (a code extension removed is), or it
- * only changed.
- * `core` lists the core's changes, not judged; `decisions` the old rows changed or removed; `sameBatch` the base's
- * files each line lets through that this batch changed or deleted. `complete` is whether every part was compared. It
- * never throws: what it could not tell is a note.
+ * { baseline, lines, core, decisions, sameBatch, notes, complete } for project `p`; `invalid` holds the settings of
+ * the profile the checks drop as invalid, as paths of keys (`invalidSettings`). `lines` are the settings that changed
+ * against what they are compared with (the base's profile, or the template in a first onboarding, where only what is
+ * looser is shown), with `from`; `looser` is true where the change is known to let more through, false where it only
+ * changed. `core` lists the core's changes, not judged; `decisions` the old rows changed or removed; `sameBatch`, when a
+ * setting changed, { sets, paths }: those settings and the base's files this batch changed or deleted. `complete` is
+ * whether every part was compared. It never throws: what it could not tell is a note.
  */
 export function governanceReport(p, invalid = []) {
   try {
