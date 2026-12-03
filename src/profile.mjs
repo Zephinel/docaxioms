@@ -13,8 +13,8 @@ const isRegex = (value) => {
 
 const isText = (value) => isString(value) && value.trim() !== "";
 // A path relative to the repository root, written the way the checks compare paths: `docs/old` is valid;
-// `docs/old/`, `./docs`, `docs//old`, `../x`, `/x` and `C:/x` are not.
-const isPath = (value) => isText(value) && value.trim() === value && !value.includes("\\") && !/^[A-Za-z]:/.test(value)
+// `docs/old/`, `./docs`, `docs//old`, `../x`, `/x`, `C:/x` and a path with a NUL character (no file has one) are not.
+const isPath = (value) => isText(value) && value.trim() === value && !value.includes("\\") && !value.includes("\0") && !/^[A-Za-z]:/.test(value)
   && value.split("/").every((part) => part.trim() !== "" && part !== "." && part !== "..");
 
 const KINDS = {
