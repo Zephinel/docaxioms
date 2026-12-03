@@ -52,6 +52,9 @@ function unchanged(path, before, after, had, has) {
   return had === has && canonical(before) === canonical(after);
 }
 
+/** The value at a path of keys in a profile. */
+const at = (profile, path) => path.reduce((one, key) => one?.[key], profile);
+
 /** What a setting not set stands for, as the checks take it. */
 const effective = (profile) => ({
   ...profile,
@@ -128,7 +131,6 @@ function made(p, base, invalid) {
   const lines = [];
   if (against) {
     // A name added or removed only in its spelling (a log's `./`, a gone folder's `/`) is the same to the checks.
-    const at = (profile, path) => path.reduce((one, key) => one?.[key], profile);
     const respelt = (line) => {
       const path = line.set.split(".");
       if (!SETS.includes(line.set)) return false;
@@ -142,17 +144,6 @@ function made(p, base, invalid) {
       for (const one of list(against.codeExtensions).filter((ext) => !list(current.codeExtensions).includes(ext))) {
         lines.push({ set: "codeExtensions", from: one, now: null, looser: true, path: ["codeExtensions"] });
       }
-      // A list that both gained and lost names this batch, or a budget rule whose exemptions did, may cover more or
-      // less than before: which, its members alone cannot tell, so none of its lines is judged looser.
-      const at = (profile, path) => path.reduce((one, key) => one?.[key], profile);
-      const both = (before, after) => before.some((one) => !after.includes(one)) && after.some((one) => !before.includes(one));
-      const exempt = (profile, files) => list(list(profile.budgets).find((rule) => list(rule.files).includes(files))?.exempt);
-      for (const line of lines) {
-        const path = line.set.split(".");
-        const twoWay = line.set === "budgets.exempt" ? both(exempt(against, line.files), exempt(current, line.files))
-          : [...SETS, "codeExtensions"].includes(line.set) && both(list(normal(path, at(against, path))), list(normal(path, at(current, path))));
-        if (twoWay) line.looser = false;
-      }
       // Every other change, looser or not: what the comparison with the template cannot judge is still shown.
       const was = new Map(leaves(against).map(([path, value]) => [JSON.stringify(path), value]));
       const is = new Map(leaves(current).map(([path, value]) => [JSON.stringify(path), value]));
@@ -164,6 +155,21 @@ function made(p, base, invalid) {
         // A side where the setting is absent is left out, so that it reads apart from one set to null.
         lines.push({ set: shown(path), ...(was.has(key) && { from: before }), ...(is.has(key) && { now: after }), looser: false, path });
       }
+    }
+  }
+  // A list that both gained and lost names this batch, or a budget pattern whose exemptions did (or that more than one
+  // rule names), may cover more or less than before: which, its members alone cannot tell, so none of its lines is
+  // judged looser. The same in a first onboarding, against the template.
+  if (against) {
+    const both = (before, after) => before.some((one) => !after.includes(one)) && after.some((one) => !before.includes(one));
+    const rules = (profile, files) => list(profile.budgets).filter((rule) => list(rule.files).includes(files));
+    const exempt = (profile, files) => list(rules(profile, files)[0]?.exempt);
+    for (const line of lines) {
+      const path = line.set.split(".");
+      const twoWay = line.set === "budgets.exempt"
+        ? rules(against, line.files).length > 1 || rules(current, line.files).length > 1 || both(exempt(against, line.files), exempt(current, line.files))
+        : [...SETS, "codeExtensions"].includes(line.set) && both(list(normal(path, at(against, path))), list(normal(path, at(current, path))));
+      if (twoWay) line.looser = false;
     }
   }
   const compared = lines.filter((line) => !unread(line.path)).map(({ path, ...line }) => line);
@@ -196,11 +202,19 @@ function made(p, base, invalid) {
   // The core's folder is a setting too: what is under it is not a current document, also in a first onboarding (a
   // folder not set is none, in the template too). So is a pinned copy added or removed, which is not a document the
   // checks read, and a project's own setting in the core; a new hash for a pinned copy is not.
-  const moved = [
-    ...(against && !unread(["core", "dir"]) && (against.core?.dir ?? null) !== (p.profile.core?.dir ?? null) ? [{ set: "core.dir" }] : []),
-    ...core.filter((line) => line.set.startsWith("core.x-") || line.set.startsWith('["core"') || (line.set === "core.files" && (line.from === null || line.now === null))),
-  ];
-  const sets = [...new Set([...compared.filter((line) => line.set !== "gonePaths"), ...moved].map((line) => line.set))];
+  const before = against?.core ?? {};
+  const after = p.profile.core ?? {};
+  const pins = (one) => Object.keys(one.files ?? {}).sort();
+  const own = (one) => Object.keys(one).filter((key) => key.startsWith("x-"));
+  const moved = !against ? [] : [
+    ...(!unread(["core", "dir"]) && (before.dir ?? null) !== (after.dir ?? null) ? ["core.dir"] : []),
+    ...(!unread(["core", "files"]) && canonical(pins(before)) !== canonical(pins(after)) ? ["core.files"] : []),
+    ...[...new Set([...own(before), ...own(after)])].filter((key) => !unread(["core", key])
+      && ((key in before) !== (key in after) || canonical(before[key]) !== canonical(after[key]))).map((key) => shown(["core", key])),
+  ].map((set) => ({ set }));
+  // A path listed as gone is exempt from the same-batch rule: a batch that changed nothing else has no same-batch list.
+  const changed = [...new Set([...compared, ...moved].map((line) => line.set))].sort();
+  const sets = changed.some((set) => set !== "gonePaths") ? changed : [];
   const paths = sets.length ? touchedFiles(p, base).filter((file) => file !== PROFILE) : [];
   const sameBatch = paths.length ? { sets, paths } : null;
   return { baseline: base.state, lines: compared, core, decisions, sameBatch, notes, complete };
