@@ -361,35 +361,72 @@ export function clash(declarations) {
   return heading && explicit[0] && explicit[0].at !== heading.at ? { second: explicit[0], first: heading } : undefined;
 }
 
-// The parser tokens that hold a link target: the destination of an inline link or a definition (with its `<...>`, if
-// any), and the address inside an autolink `<...>`. A bare address is visible prose, so it is not a target here.
-const DESTINATIONS = new Set(["resourceDestination", "definitionDestination"]);
-const AUTOLINKS = new Set(["autolinkProtocol", "autolinkEmail"]);
+// Marks for what a link is made of besides its text. Each is the character U+0001 and one more; a U+0001 in the text
+// is written twice, so no text reads as a mark.
+const MARK = { link: "\u0001[", image: "\u0001!", title: "\u0001\"", end: "\u0001]", definition: "\u0001:", autolink: "\u0001<", footnote: "\u0001^" };
+const escapeMarks = (text) => text.replaceAll("\u0001", "\u0001\u0001");
+// A title a mark carries holds no line break, so that it never reads as a break in the text; any line ending is the
+// same one, as a file's line endings are no change.
+const carried = (text) => escapeMarks(text).replace(/\r\n|\r|\n/g, "\u0001n");
+/**
+ * What of `text` is a link's target rather than what it shows, as [start, end, mark] in order, from the parser's own
+ * tokens. A link or an image (inline, or a reference in any form, `[a][p]`, `[a][]` or `[a]`) keeps its text; the rest
+ * of it (the brackets, the destination, the reference label) becomes marks that carry its title as the parser read it,
+ * wherever and however it is written. A link definition, an autolink `<...>` (not one inside an image's text, which is
+ * alternative text) and the label of a footnote call or definition are wholly targets: a footnote call is a reference,
+ * and its footnote is compared where it is written. A link or footnote call that does not resolve is text, and stays as written.
+ * A bare address is visible prose, so it is not a target here.
+ */
+export function linkTargetRanges(text) {
+  const entered = tokensOf(text);
+  // The title the reader sees of a link, as the parser resolved it: by where the link starts.
+  const shown = new Map();
+  const titles = new Map();
+  const tree = treeOf(text);
+  visit(tree, "definition", (node) => { if (!titles.has(node.identifier)) titles.set(node.identifier, node.title ?? ""); });
+  visit(tree, (node) => {
+    const at = node.position?.start.offset;
+    if (node.type === "link" || node.type === "image") shown.set(at, node.title ?? "");
+    else if (node.type === "linkReference" || node.type === "imageReference") shown.set(at, titles.get(node.identifier) ?? "");
+  });
+  const ranges = [];
+  const imageTexts = [];
+  let waiting;
+  for (const token of entered) {
+    const { type } = token;
+    if (type === "link" || type === "image") waiting = token;
+    else if (type === "labelText" && waiting) {
+      // A link's own text comes first in it, before any link inside that text.
+      ranges.push([waiting.start, token.start, MARK[waiting.type]]);
+      ranges.push([token.end, waiting.end, `${MARK.title}${carried(shown.get(waiting.start) ?? "")}${MARK.end}`]);
+      if (waiting.type === "image") imageTexts.push(token);
+      waiting = undefined;
+    } else if (type === "definition") ranges.push([token.start, token.end, MARK.definition]);
+    else if (type === "gfmFootnoteCall" || type === "gfmFootnoteDefinitionLabel") ranges.push([token.start, token.end, MARK.footnote]);
+    else if (type === "autolink") ranges.push([token.start, token.end, MARK.autolink]);
+  }
+  const inImageText = (range) => range[2] === MARK.autolink && imageTexts.some((one) => range[0] >= one.start && range[1] <= one.end);
+  const sorted = ranges.filter((range) => !inImageText(range)).sort((a, b) => a[0] - b[0]);
+  const kept = [];
+  for (const range of sorted) if (!kept.length || range[0] >= kept.at(-1)[1]) kept.push(range);
+  return kept;
+}
 
 /**
- * `text` with the target of every link, image and link definition removed. Everything else stays: link text,
- * titles, code and prose. Comparing two such texts therefore shows whether anything other than link targets changed.
- * The positions come from the parser's own tokens. An autolink inside an image's text is part of its alternative
- * text, so it stays too.
+ * `text` from `from` to `to` (all of it by default) with each link target in `ranges` (`linkTargetRanges` of the whole
+ * text) replaced by its mark. A link whose target changed reads the same; a link made into text that looks like it
+ * (`[a][p]` into `[a][]` or `[a]` with no definition), text made into a link, or a link whose title changed does not.
  */
-export function withoutLinkTargets(text) {
-  const entered = tokensOf(text);
-  const imageLabels = entered
-    .filter((token, index) => token.type === "label" && entered[index - 1]?.type === "image")
-    .map((token) => [token.start, token.end]);
-  const inImageLabel = (token) => imageLabels.some(([start, end]) => token.start >= start && token.end <= end);
-  const ranges = entered
-    .filter((token) => DESTINATIONS.has(token.type) || (AUTOLINKS.has(token.type) && !inImageLabel(token)))
-    .map((token) => [token.start, token.end])
-    .sort((a, b) => a[0] - b[0]);
+export function withoutLinkTargets(text, ranges = linkTargetRanges(text), from = 0, to = text.length) {
+  const kept = (start, end) => escapeMarks(text.slice(start, end));
   let out = "";
-  let cursor = 0;
-  for (const [start, end] of ranges) {
-    if (start < cursor) continue;
-    out += text.slice(cursor, start);
-    cursor = end;
+  let cursor = from;
+  for (const [start, end, mark] of ranges) {
+    if (end <= from || start >= to) continue;
+    out += kept(cursor, Math.max(start, from)) + (start >= from ? mark : "");
+    cursor = Math.min(end, to);
   }
-  return out + text.slice(cursor);
+  return out + kept(cursor, to);
 }
 
 const DESTINATION_STRINGS = new Set(["resourceDestinationString", "definitionDestinationString"]);

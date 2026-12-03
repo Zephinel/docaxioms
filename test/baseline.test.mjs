@@ -240,8 +240,8 @@ inRepo("a base profile with a byte order mark or CRLF line endings is usable", (
 
 inRepo("without a baseline every reading method throws, and the keys are those of a baseline", ({ root }) => {
   const baseline = readBaseline(root, PROFILE);
-  assert.deepEqual(Object.keys(baseline).sort(), ["base", "decisionRows", "degraded", "has", "notes", "profile", "profileCommit", "read", "ref", "state"]);
-  for (const method of [() => baseline.has("a.md"), () => baseline.read("a.md"), () => baseline.decisionRows()]) assert.throws(method, /there is no baseline/);
+  assert.deepEqual(Object.keys(baseline).sort(), ["base", "decisionRows", "degraded", "files", "has", "notes", "profile", "profileCommit", "read", "ref", "state"]);
+  for (const method of [() => baseline.has("a.md"), () => baseline.read("a.md"), () => baseline.files(), () => baseline.decisionRows()]) assert.throws(method, /there is no baseline/);
 });
 
 inRepo("in a shallow clone at the base, a profile that is not usable there is degraded, not a search that found nothing", ({ dir, root, write, commit, push }) => {
@@ -581,4 +581,16 @@ inRepo("an edge only on HEAD's side does not stop the search back from the base"
   assert.equal(baseline.base, tip);
   assert.equal(baseline.profileCommit, good);
   assert.equal(baseline.degraded, null);
+});
+
+inRepo("the files of the base tree are listed from the project's root: regular and executable files only", ({ root, write, commit, push, git }) => {
+  write("app/docaxioms.json", JSON.stringify(PROFILE));
+  write("app/docs/a b.md", "a\n");
+  write("other/x.md", "x\n");
+  commit();
+  git("update-index", "--add", "--cacheinfo", `120000,${blobOf(root, "x")},app/link.md`);
+  git("update-index", "--add", "--cacheinfo", `100755,${blobOf(root, "#!/bin/sh\n")},app/run.sh`);
+  git("commit", "-q", "-m", "modes");
+  push();
+  assert.deepEqual(readBaseline(join(root, "app"), PROFILE).files().sort(), ["docaxioms.json", "docs/a b.md", "run.sh"]);
 });

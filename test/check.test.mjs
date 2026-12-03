@@ -140,6 +140,11 @@ FAULTS.push(
   ["a history file", ({ add, swap }) => { add("docs/old/first.md", "\n## Erratum 2026-11-23\n\nIt was two hours.\n"); swap("docs/old/first.md", "Old text,", "It was two hours.\n\nOld text,"); }],
   ["a history file", ({ swap, bare }) => { swap("docs/old/first.md", "Old text,", "New text,"); bare(); }, { ...PROFILE, history: { ...PROFILE.history, base: "origin/main" } }],
 );
+// W3: a reference link made into text is a change, though relabeling one with its definition is not.
+FAULTS.push(
+  ["a history file", ({ swap }) => swap("docs/old/refs.md", "[Plan][p]", "[Plan][]")],
+  ["a history file", ({ swap }) => swap("docs/old/refs.md", "[p]: ../todo.md", "[plan]: ../todo.md")],
+);
 // The iteration reference of 2026-11-26, first batch: checks that did not hold what they say.
 FAULTS.push(
   ["the profile", () => {}, { ...PROFILE, commmands: PROFILE.commands }],
@@ -333,6 +338,9 @@ ALLOWED.push(
 );
 ALLOWED.push(
   ["a heading inside a list item does not end the open items", (p) => { p.swap("docs/todo.md", "- wind:", "- note\n\n  ## Done\n\n- wind:"); p.add("docs/todo.md", "\n## Done\n\n- rain\n"); }, { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done" } }],
+);
+ALLOWED.push(
+  ["a history file's reference link relabeled, its definition with it", ({ swap }) => { swap("docs/old/refs.md", "[Plan][p]", "[Plan][plan]"); swap("docs/old/refs.md", "[p]: ../todo.md", "[plan]: ../todo.md"); }],
 );
 for (const [name, change, profile] of ALLOWED) test(`allowed: ${name}`, async () => assert.deepEqual(await failing(change, rows(profile)), []));
 
