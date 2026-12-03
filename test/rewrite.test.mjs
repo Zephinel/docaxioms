@@ -563,3 +563,9 @@ test("a decisions file git has stays the repository's own when .gitignore names 
   const untracked = await guard(({ put, git }) => { put(".gitignore", "docs/decisions.md\n"); git("rm", "-q", "--cached", "docs/decisions.md"); });
   assert.deepEqual(untracked.decisions.codes, ["decision-file-linked"]);
 });
+
+test("a multi-line title is the same title with other line endings", async () => {
+  const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [Guide][p] |")}\n[p]: guide.md "A\ntitle"\n` };
+  const { decisions } = await guard(({ put }) => put("docs/decisions.md", files["docs/decisions.md"].replace(/\n/g, "\r\n")), { files });
+  assert.deepEqual(decisions.codes, []);
+});

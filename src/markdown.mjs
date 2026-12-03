@@ -365,9 +365,9 @@ export function clash(declarations) {
 // is written twice, so no text reads as a mark.
 const MARK = { link: "\u0001[", image: "\u0001!", title: "\u0001\"", end: "\u0001]", definition: "\u0001:", autolink: "\u0001<", footnote: "\u0001^" };
 const escapeMarks = (text) => text.replaceAll("\u0001", "\u0001\u0001");
-// Text a mark carries (a title) holds no line break, so that it never reads as a break in the text.
-const carried = (text) => escapeMarks(text).replaceAll("\n", "\u0001n").replaceAll("\r", "\u0001r");
-// How a reference label finds its definition: case and runs of white space do not count.
+// A title a mark carries holds no line break, so that it never reads as a break in the text; any line ending is the
+// same one, as a file's line endings are no change.
+const carried = (text) => escapeMarks(text).replace(/\r\n|\r|\n/g, "\u0001n");
 /**
  * What of `text` is a link's target rather than what it shows, as [start, end, mark] in order, from the parser's own
  * tokens. A link or an image (inline, or a reference in any form, `[a][p]`, `[a][]` or `[a]`) keeps its text; the rest
