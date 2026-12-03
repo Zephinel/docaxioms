@@ -84,6 +84,7 @@ inRepo("a base without a profile is a first onboarding: no baseline profile, not
 
 inRepo("the baseline profile is the base's own, with only the keys it sets", ({ root, write, commit, push }) => {
   write("docaxioms.json", JSON.stringify({ decisions: PROFILE.decisions }));
+  write(PROFILE.decisions.file, TABLE);
   commit();
   push();
   write("docaxioms.json", JSON.stringify({ ...PROFILE, ignore: ["vendor/**"] }));
@@ -229,6 +230,7 @@ inRepo("only files are in the base tree: a folder is not, and an empty file read
 
 inRepo("a base profile with a byte order mark or CRLF line endings is usable", ({ root, write, commit, push }) => {
   write("docaxioms.json", `\uFEFF${JSON.stringify(PROFILE, null, 2).replace(/\n/g, "\r\n")}`);
+  write(PROFILE.decisions.file, TABLE);
   commit();
   push();
   const baseline = readBaseline(root, PROFILE);
@@ -436,4 +438,71 @@ inRepo("a shallow fetch of an unrelated branch does not cut the base's history s
   assert.equal(baseline.state, "unusable");
   assert.equal(baseline.degraded, null);
   assert.equal(baseline.notes.length, 1);
+});
+
+inRepo("in a shallow clone whose edge may hide a later meeting point of HEAD and the base ref, there is no baseline", ({ dir, root, write, git, push }) => {
+  write("README.md", "r\n");
+  dated(root, 1, "root");
+  write("docaxioms.json", JSON.stringify({ card: { file: "NOW.md", maxLines: 40 } }));
+  dated(root, 2, "A");
+  git("switch", "-q", "-c", "side");
+  write("side.md", "s\n");
+  dated(root, 3, "S0");
+  git("switch", "-q", "main");
+  write("docaxioms.json", JSON.stringify({ card: { file: "NOW.md", maxLines: 20 } }));
+  const meet = dated(root, 4, "B");
+  push();
+  git("switch", "-q", "-c", "topic");
+  for (const [n, name] of [[5, "T1"], [6, "T2"], [7, "T3"]]) { write(`${name}.md`, `${name}\n`); dated(root, n, name); }
+  git("merge", "-q", "--no-commit", "side");
+  dated(root, 8, "merge");
+  git("push", "-q", "origin", "topic");
+  const full = readBaseline(root, PROFILE);
+  assert.equal(full.base, meet);
+  assert.equal(full.profile.card.maxLines, 20);
+  const shallow = join(dir, "shallow");
+  execFileSync("git", ["clone", "-q", "--depth", "3", "--no-single-branch", `file://${join(dir, "origin.git")}`, shallow]);
+  execFileSync("git", ["-C", shallow, "switch", "-q", "topic"]);
+  const cut = readBaseline(shallow, PROFILE);
+  assert.equal(cut.state, "none");
+  assert.match(cut.degraded, /where they meet may be past its edge/);
+});
+
+inRepo("in a shallow clone, a usable version that every edge is below is the latest one", ({ dir, root, write, commit, push }) => {
+  write("README.md", "r\n");
+  commit("R");
+  write("e.md", "e\n");
+  commit("E");
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  const good = commit("G");
+  write("docaxioms.json", "{ broken");
+  commit("B");
+  push();
+  const shallow = join(dir, "shallow");
+  execFileSync("git", ["clone", "-q", "--depth", "3", `file://${join(dir, "origin.git")}`, shallow]);
+  const baseline = readBaseline(shallow, PROFILE);
+  assert.equal(baseline.state, "profile");
+  assert.equal(baseline.profileCommit, good);
+  assert.equal(baseline.degraded, null);
+});
+
+inRepo("an id in the shallow file that is not a commit here is left out, not an error", ({ root, write, commit, push, git }) => {
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  const good = commit();
+  write("docaxioms.json", "{ broken");
+  commit();
+  push();
+  writeFileSync(join(root, git("rev-parse", "--git-path", "shallow").trim()), `${"1".repeat(40)}\n`);
+  const baseline = readBaseline(root, PROFILE);
+  assert.equal(baseline.profileCommit, good);
+  assert.equal(baseline.degraded, null);
+});
+
+inRepo("a usable base profile whose decisions file is not in the base tree says so", ({ root, write, commit, push }) => {
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  commit();
+  push();
+  const baseline = readBaseline(root, PROFILE);
+  assert.deepEqual(baseline.decisionRows(), []);
+  assert.match(baseline.notes.join("\n"), /^the baseline profile names docs\/decisions\.md as the decisions file, which is not in the base tree/);
 });
