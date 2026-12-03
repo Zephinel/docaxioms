@@ -235,3 +235,148 @@ inRepo("a base profile with a byte order mark or CRLF line endings is usable", (
   assert.equal(baseline.state, "profile");
   assert.deepEqual(baseline.notes, []);
 });
+
+inRepo("without a baseline every reading method throws, and the keys are those of a baseline", ({ root }) => {
+  const baseline = readBaseline(root, PROFILE);
+  assert.deepEqual(Object.keys(baseline).sort(), ["base", "decisionRows", "degraded", "has", "notes", "profile", "profileCommit", "read", "ref", "state"]);
+  for (const method of [() => baseline.has("a.md"), () => baseline.read("a.md"), () => baseline.decisionRows()]) assert.throws(method, /there is no baseline/);
+});
+
+inRepo("in a shallow clone at the base, a profile that is not usable there is degraded, not a search that found nothing", ({ dir, root, write, commit, push }) => {
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  const good = commit();
+  write("docaxioms.json", "{ broken");
+  commit();
+  push();
+  const shallow = join(dir, "shallow");
+  execFileSync("git", ["clone", "-q", "--depth", "1", `file://${join(dir, "origin.git")}`, shallow]);
+  const cut = readBaseline(shallow, PROFILE);
+  assert.equal(cut.state, "unusable");
+  assert.match(cut.degraded, /this clone is shallow/);
+  assert.deepEqual(cut.notes, []);
+  const full = readBaseline(root, PROFILE);
+  assert.equal(full.profileCommit, good);
+  assert.equal(full.degraded, null);
+});
+
+/** Stores `text` as a blob in the repository at `root` and returns its id. */
+const blobOf = (root, text) => execFileSync("git", ["-C", root, "hash-object", "-w", "--stdin"], { input: text, encoding: "utf8" }).trim();
+
+/** Commits with a committer date `seconds` after a fixed time, so that history order does not hang on the clock. */
+const dated = (root, seconds, message) => {
+  const env = { ...process.env, GIT_COMMITTER_DATE: `${1_700_000_000 + seconds} +0000`, GIT_AUTHOR_DATE: `${1_700_000_000 + seconds} +0000` };
+  const run = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
+  run("add", "-A");
+  run("commit", "-q", "--allow-empty", "-m", message);
+  return run("rev-parse", "HEAD").trim();
+};
+
+inRepo("the search back follows every merge: a usable version that a merge replaced is not skipped", ({ root, write, git, push }) => {
+  write("docaxioms.json", JSON.stringify({ decisions: PROFILE.decisions }));
+  dated(root, 1, "c1");
+  git("switch", "-q", "-c", "side");
+  write("docaxioms.json", "{ broken");
+  dated(root, 2, "c2");
+  git("switch", "-q", "main");
+  write("docaxioms.json", JSON.stringify({ decisions: PROFILE.decisions, card: { file: "NOW.md", maxLines: 5 } }));
+  const c3 = dated(root, 3, "c3");
+  git("merge", "-q", "--no-commit", "-s", "ours", "side");
+  write("docaxioms.json", "{ broken");
+  dated(root, 4, "merge");
+  push();
+  const baseline = readBaseline(root, PROFILE);
+  assert.equal(baseline.profileCommit, c3);
+  assert.deepEqual(baseline.profile.card, { file: "NOW.md", maxLines: 5 });
+});
+
+inRepo("a link or a folder at docaxioms.json in the base is not a first onboarding: the search goes back to a usable version", ({ root, write, commit, push, git }) => {
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  const good = commit();
+  git("rm", "-q", "docaxioms.json");
+  write("real.json", JSON.stringify(PROFILE));
+  git("add", "real.json");
+  git("update-index", "--add", "--cacheinfo", `120000,${blobOf(root, "real.json")},docaxioms.json`);
+  git("commit", "-q", "-m", "link");
+  push();
+  const baseline = readBaseline(root, PROFILE);
+  assert.equal(baseline.state, "profile");
+  assert.equal(baseline.profileCommit, good);
+});
+
+inRepo("a version of the profile whose decisions file has a NUL character is not usable", ({ root, write, commit, push }) => {
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  const good = commit();
+  write("docaxioms.json", JSON.stringify({ decisions: { file: "docs/a\u0000b.md", id: "D-" } }));
+  commit();
+  push();
+  const baseline = readBaseline(root, PROFILE);
+  assert.equal(baseline.profileCommit, good);
+  assert.deepEqual(baseline.decisionRows(), []);
+});
+
+inRepo("a path is looked up as written: exact names only, and a path not written from the project's root throws", ({ root, write, commit, push, git }) => {
+  write("app/docaxioms.json", JSON.stringify(PROFILE));
+  write("app/docs/[D] a*.md", "glob\n");
+  write("app/docs/Dxa1.md", "other\n");
+  write("app/-x", "dash\n");
+  write("shared.md", "outside\n");
+  commit();
+  const blob = blobOf(root, "#!/bin/sh\n");
+  git("update-index", "--add", "--cacheinfo", `100755,${blob},app/run.sh`);
+  git("update-index", "--add", "--cacheinfo", `120000,${blob},app/link.md`);
+  git("update-index", "--add", "--cacheinfo", `160000,${git("rev-parse", "HEAD").trim()},app/sub`);
+  git("commit", "-q", "-m", "modes");
+  push();
+  const baseline = readBaseline(join(root, "app"), PROFILE);
+  assert.equal(baseline.read("docs/[D] a*.md"), "glob\n");
+  assert.equal(baseline.has("docs/[D] a?.md"), false);
+  assert.equal(baseline.read("-x"), "dash\n");
+  assert.equal(baseline.read("run.sh"), "#!/bin/sh\n");
+  assert.equal(baseline.has("link.md"), false);
+  assert.equal(baseline.has("sub"), false);
+  for (const path of ["", "docs/", "./-x", "docs/../-x", "../shared.md", "/x"]) assert.throws(() => baseline.has(path), /not a path from the project's root/);
+});
+
+inRepo("the base is where the branches meet, not either tip; a file deleted since is still read there", ({ root, write, commit, push, git }) => {
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  write(PROFILE.decisions.file, TABLE);
+  write("gone.md", "gone\n");
+  const fork = commit();
+  git("switch", "-q", "-c", "topic");
+  git("rm", "-q", "gone.md");
+  write(PROFILE.decisions.file, TABLE.replace("D-1", "D-7"));
+  commit();
+  git("switch", "-q", "main");
+  write(PROFILE.decisions.file, TABLE.replace("D-1", "D-8"));
+  commit();
+  push();
+  git("switch", "-q", "topic");
+  const baseline = readBaseline(root, PROFILE);
+  assert.equal(baseline.base, fork);
+  assert.equal(baseline.read("gone.md"), "gone\n");
+  assert.deepEqual(baseline.decisionRows().map((row) => row.name), ["D-1"]);
+});
+
+inRepo("a base equal to HEAD is a baseline", ({ root, write, commit, push }) => {
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  const head = commit();
+  push();
+  const baseline = readBaseline(root, PROFILE);
+  assert.equal(baseline.base, head);
+  assert.equal(baseline.profileCommit, head);
+  assert.equal(baseline.degraded, null);
+});
+
+inRepo("decision settings: the current ones only without a usable baseline profile; a baseline profile without the key has no rows", ({ root, write, commit, push }) => {
+  write(PROFILE.decisions.file, TABLE);
+  commit();
+  push();
+  assert.deepEqual(readBaseline(root, PROFILE).decisionRows().map((row) => row.name), ["D-1"]);
+  const bare = readBaseline(root);
+  assert.equal(bare.ref, "origin/main");
+  assert.deepEqual(bare.decisionRows(), []);
+  write("docaxioms.json", "{}");
+  commit();
+  push();
+  assert.deepEqual(readBaseline(root, PROFILE).decisionRows(), []);
+});

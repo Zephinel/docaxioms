@@ -22,15 +22,28 @@ export function resolveBase(root, wantedBase) {
 }
 
 /**
- * Whether `path` (from the project's root) is a file in the tree of `commit`: a regular or executable file, not a
- * folder, a symbolic link or a submodule.
+ * The mode of the entry at `path` (from the project's root) in the tree of `commit`, or undefined when there is none.
+ * `path` is written the way the checks compare paths (as a profile's paths are): not empty, no leading or trailing
+ * "/", no "." or ".." part; any other spelling is a mistake of the caller and throws.
  */
-function inTree(root, commit, path) {
-  const entry = git(root, ["ls-tree", "-z", commit, "--", `./${path}`]).out.split("\0")[0];
-  return /^100(?:644|755) blob /.test(entry);
+function modeAt(root, commit, path) {
+  if (typeof path !== "string" || path.includes("\0") || !path.split("/").every((part) => part !== "" && part !== "." && part !== "..")) {
+    throw new Error(`not a path from the project's root: ${JSON.stringify(path)}`);
+  }
+  const entry = git(root, ["ls-tree", "-z", commit, "--", `./${path}`]).out.split("\0").find((one) => one.slice(one.indexOf("\t") + 1) === path);
+  return entry?.split(" ")[0];
 }
 
+/** Whether `path` is a file in the tree of `commit`: a regular or executable file, not a folder, a symbolic link or a submodule. */
+const inTree = (root, commit, path) => ["100644", "100755"].includes(modeAt(root, commit, path));
+
 const readAt = (root, commit, path) => (inTree(root, commit, path) ? git(root, ["show", `${commit}:./${path}`]).out : undefined);
+
+/** The profile at docaxioms.json in `commit` when it is a file and usable as it is, else undefined. */
+const usableAt = (root, commit) => {
+  const text = readAt(root, commit, PROFILE);
+  return text === undefined ? undefined : usable(text);
+};
 
 /** The profile written in `text` when it can be used as it is: JSON (after one byte order mark), an object, and no problem in it. */
 function usable(text) {
@@ -43,37 +56,48 @@ function usable(text) {
 /**
  * The baseline of the project at `root`, whose current profile is `profile`; internal to the checks. `ref` is the base
  * ref asked for (`history.base`, else origin/main). Without a commit to compare with (no git, no commit, no base ref,
- * no shared history, a shallow clone), `state` is "none", `base` is null and `degraded` says why: HEAD is not used as
- * a baseline, and reading the base tree throws. Otherwise `state` is "first" when the base tree has no profile (a
- * first onboarding, or one deleted by the base), "profile" when there is a usable one, or "unusable" when no version
- * is (a note, and no fallback to the template). The usable one is the base's own or else the latest usable version in
- * `git log <base> -- docaxioms.json` order (`profileCommit`, with a note); `profile` is what it sets and nothing else.
- * `has` and `read` look at the files of the base tree; `decisionRows` reads the decisions file there, with the
- * baseline profile's `decisions` settings or, without one, the current ones, and gives none when it is not there (a
- * note says so when the settings came from an earlier commit). A git command that fails throws.
+ * no shared history, a shallow clone that does not reach the base), `state` is "none", `base` is null and `degraded`
+ * says why: HEAD is not used as a baseline, and reading the base tree throws. Otherwise `state` is "first" when
+ * nothing is at docaxioms.json in the base tree (a first onboarding, or one deleted by the base), "profile" when there
+ * is a usable version, or "unusable" when none is (a note, and no fallback to the template; `degraded` instead when the
+ * clone is shallow, since its earlier versions could not be searched). The usable one is the base's own (a regular
+ * file) or else the latest usable one in `git rev-list --full-history <base> -- docaxioms.json` order (`profileCommit`,
+ * with a note); `profile` is what it sets and nothing else. `has` and `read` look at the files of the base tree, as
+ * stored (CRLF is not changed); `decisionRows` reads the decisions file there, with the baseline profile's
+ * `decisions` settings (none when it has no such key) or, when there is no usable baseline profile, the current ones,
+ * and gives none when the file is not there (a note says so when the settings came from an earlier commit). The
+ * returned keys are always `state`, `base`, `ref`, `degraded`, `notes`, `profile`, `profileCommit`, `has`, `read` and
+ * `decisionRows`. A path that is not written from the project's root, or a git command that fails, throws.
  */
 export function readBaseline(root, profile) {
-  const { base, ref, degraded } = resolveBase(root, profile?.history?.base);
-  if (degraded) {
+  const { base, ref, degraded: missing } = resolveBase(root, profile?.history?.base);
+  if (missing) {
     const none = () => { throw new Error(`there is no baseline: ${reason}`); };
     const reason = base
       ? `base "${ref}" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one`
-      : degraded;
+      : missing;
     return { state: "none", base: null, ref, degraded: reason, notes: [], profile: undefined, profileCommit: undefined, has: none, read: none, decisionRows: none };
   }
   const notes = [];
   let state = "first";
   let found;
   let profileCommit;
-  if (inTree(root, base, PROFILE)) {
-    state = "unusable";
-    const versions = git(root, ["log", "--format=%H", base, "--", `./${PROFILE}`]).out.split("\n").filter(Boolean);
-    for (const commit of [base, ...versions.filter((one) => one !== base)]) {
-      const text = readAt(root, commit, PROFILE);
-      found = text === undefined ? undefined : usable(text);
-      if (found) { state = "profile"; profileCommit = commit; break; }
+  let degraded = null;
+  if (modeAt(root, base, PROFILE) !== undefined) {
+    // Something is at docaxioms.json (a file, or a link or folder in its place): the base's own version, else the
+    // latest usable one in the history of that path. Plumbing, so that no log setting (signatures, renames) changes
+    // what is listed; every merge is followed, so a version that a merge replaced is not skipped.
+    found = usableAt(root, base);
+    profileCommit = found && base;
+    const older = found ? "" : git(root, ["rev-list", "--full-history", base, "--", `./${PROFILE}`]).out;
+    for (const commit of older.split("\n").filter((one) => one && one !== base)) {
+      found = usableAt(root, commit);
+      if (found) { profileCommit = commit; break; }
     }
-    if (profileCommit !== base) {
+    state = found ? "profile" : "unusable";
+    if (!found && git(root, ["rev-parse", "--is-shallow-repository"]).out.trim() === "true") {
+      degraded = `${PROFILE} at the base is not usable, and this clone is shallow, so its earlier versions could not be searched for a usable one (fetch the history of "${ref}")`;
+    } else if (profileCommit !== base) {
       notes.push(found
         ? `${PROFILE} at the base is not usable, so its last usable version, in ${profileCommit.slice(0, 12)}, is the baseline profile`
         : `${PROFILE} at the base is not usable and no earlier version is, so there is no baseline profile`);
@@ -81,13 +105,13 @@ export function readBaseline(root, profile) {
   }
   const settings = (found ?? profile)?.decisions;
   if (found && profileCommit !== base && settings && !inTree(root, base, settings.file)) {
-    notes.push(`the baseline profile names ${settings.file} as the decisions file, which is not in the base tree, so the base has no decision rows`);
+    notes.push(`the baseline profile, from ${profileCommit.slice(0, 12)}, names ${settings.file} as the decisions file, which is not in the base tree, so the base has no decision rows`);
   }
   return {
     state,
     base,
     ref,
-    degraded: null,
+    degraded,
     notes,
     profile: found,
     profileCommit,
