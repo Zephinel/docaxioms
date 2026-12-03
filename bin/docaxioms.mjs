@@ -197,16 +197,15 @@ try {
     // Read only: what this batch changed in what governs the checks. Not lines to copy into a docaxioms-allow block.
     if (governance) {
       const shown = (one) => JSON.stringify(one);
-      const { baseline, lines, core, decisions, sameBatch, notes: why } = governance;
+      const { baseline, lines, core, decisions, sameBatch, notes: why, complete } = governance;
       const said = [
-        ...lines.map((one) => `looser: ${shown(one)}`),
+        ...lines.map(({ looser, ...one }) => `${looser ? "looser" : "changed"}: ${shown(one)}`),
         ...core.map((one) => `core, listed and not judged: ${shown(one)}`),
         ...decisions.map((one) => `decision row changed: ${shown(one)}`),
-        ...sameBatch.map(({ paths, ...one }) => `changed in this batch where ${one.set} is looser: ${paths.join(", ")}`),
+        ...sameBatch.map(({ paths, set }) => `changed in this batch where ${set} applies: ${paths.join(", ")}`),
       ];
       const against = { first: "the template", profile: "the base" }[baseline];
-      const summary = said.length ? "" : against && !why.some((one) => /cannot be told/.test(one)) ? ": nothing looser or changed" : "";
-      console.log(`governance report, read only${against ? ` (against ${against}; from is its value)` : ""}${summary}`);
+      console.log(`governance report, read only${against ? ` (against ${against}; from is its value)` : ""}${!said.length && complete ? ": nothing changed" : ""}`);
       for (const line of [...said, ...why.map((one) => `note ${one}`)]) console.log(`  ${line}`);
     }
     console.log(failing.length
