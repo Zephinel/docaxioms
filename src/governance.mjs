@@ -32,6 +32,13 @@ const leaves = (value, path = []) => (value && typeof value === "object" && !Arr
 /** A setting's value as the checks compare it: a set of names sorted, a log path without a leading `./`. */
 const normal = (path, value) => {
   const set = path.join(".");
+  // A budget rule's patterns and exemptions are sets of names too; the rules are compared as a set of rules.
+  const names = (one) => [...new Set(list(one))].sort();
+  if (set === "budgets") {
+    return list(value).map((rule) => (rule && typeof rule === "object"
+      ? Object.fromEntries(Object.entries({ ...rule, files: names(rule.files), exempt: names(rule.exempt) }).filter(([key, one]) => key !== "exempt" || one.length))
+      : rule)).sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1));
+  }
   if (!SETS.includes(set)) return value;
   // As the checks read them: a log path without a leading `./`, a gone folder without a trailing `/`.
   const strip = (one) => (typeof one !== "string" ? one : set === "log" ? one.replace(/^(?:\.\/)+/, "") : set === "gonePaths" ? one.replace(/\/$/, "") : one);
@@ -45,7 +52,7 @@ const shown = (path) => (path.some((key) => String(key).includes(".")) ? JSON.st
  * setting absent and one set to null differ.
  */
 function unchanged(path, before, after, had, has) {
-  if (SETS.includes(path.join("."))) return canonical(normal(path, before)) === canonical(normal(path, after));
+  if ([...SETS, "budgets"].includes(path.join("."))) return canonical(normal(path, before)) === canonical(normal(path, after));
   // The checks' own lists read absent as empty; a project's own `x-` setting is read by its check, as it is written.
   const empty = (value) => value === undefined || (Array.isArray(value) && !value.length);
   if (!path.some((key) => String(key).startsWith("x-")) && empty(before) && empty(after)) return true;
@@ -56,11 +63,12 @@ function unchanged(path, before, after, had, has) {
 const at = (profile, path) => path.reduce((one, key) => one?.[key], profile);
 
 /** What a setting not set stands for, as the checks take it. */
-const effective = (profile) => ({
+const effective = (profile, other) => ({
   ...profile,
   reachable: profile.reachable ?? "^docs/",
   log: profile.log ?? [],
-  ...(profile.history && { history: { ...profile.history, base: profile.history.base ?? "origin/main" } }),
+  // The base to compare with is origin/main when not set; where either side has the history role, that is compared.
+  ...((profile.history || other?.history) && { history: { ...profile.history, base: profile.history?.base ?? "origin/main" } }),
 });
 
 /** A line of the report: the setting, the value compared with as `from` and the current one as `now`. */
@@ -126,8 +134,13 @@ function made(p, base, invalid) {
   // A setting the checks drop as invalid is unknown, not absent (A6): nothing under it is compared, and it is named.
   const unread = (path) => invalid.some((one) => covers(one, path));
   if (invalid.length) unknown(`docaxioms.json has an invalid setting (${invalid.map(shown).join(", ")}), so what this batch changed in it cannot be told`);
-  const against = base.state === "profile" ? effective(base.profile) : base.state === "first" ? templateOf(p).template : undefined;
-  const current = base.state === "profile" ? effective(p.profile) : p.profile;
+  // A first onboarding is compared with the template of the documents folder init recorded; when that record is not
+  // valid, which template is not known.
+  const folderUnknown = base.state === "first" && unread(["init", "docs"]);
+  if (folderUnknown) unknown("the documents folder init recorded is not valid, so which template to compare with is not known");
+  const against = base.state === "profile" ? effective(base.profile, p.profile)
+    : base.state === "first" && !folderUnknown ? templateOf(p).template : undefined;
+  const current = base.state === "profile" ? effective(p.profile, base.profile) : p.profile;
   const lines = [];
   if (against) {
     // A name added or removed only in its spelling (a log's `./`, a gone folder's `/`) is the same to the checks.
@@ -186,7 +199,8 @@ function made(p, base, invalid) {
       }
     }
     if (!unread(["core", "files"])) for (const name of [...new Set([...Object.keys(was.files ?? {}), ...Object.keys(is.files ?? {})])].sort()) {
-      if (was.files?.[name] !== is.files?.[name]) core.push({ set: "core.files", files: name, from: was.files?.[name] ?? null, now: is.files?.[name] ?? null });
+      const pin = (one) => (one.files && Object.hasOwn(one.files, name) ? one.files[name] : null);
+      if (pin(was) !== pin(is)) core.push({ set: "core.files", files: name, from: pin(was), now: pin(is) });
     }
   }
   // Rows are compared only where they can be told apart by the same table and prefix; else one note says why.
@@ -196,6 +210,7 @@ function made(p, base, invalid) {
   if (unread(["decisions", "file"]) || unread(["decisions", "id"])) unknown("the decisions setting is not valid, so the old decision rows were not compared");
   else if (was && is && (was.file !== is.file || was.id !== is.id)) unknown("the decisions file or its id prefix changed, so the old decision rows were not compared here");
   else if (was && (!is || !p.isFile(is.file))) unknown("there is no decisions file now, so the old decision rows were not compared here");
+  else if (is && base.state === "profile" && !base.profile.decisions) unknown("the base profile sets no decisions file, so the old decision rows were not compared here");
   else if (is) decisions = changedRows(base.decisionRows(), decisionRows(p));
   // Same batch: which checks a changed setting reaches cannot be told one setting at a time, so the base's files this
   // batch changed are named once beside the settings that changed. A path listed as gone is exempt.
@@ -231,6 +246,10 @@ function made(p, base, invalid) {
  */
 export function governanceReport(p, invalid = []) {
   try {
+    // The base to compare with is chosen by history.base: when that setting is not valid, which base is not known.
+    if (invalid.some((one) => covers(one, ["history", "base"]))) {
+      return { baseline: "none", ...EMPTY, notes: ["the history setting is not valid, so which base to compare with is not known"] };
+    }
     const base = readBaseline(p.root, p.profile);
     if (base.state === "none") return { baseline: "none", ...EMPTY, notes: [NO_BASELINE, ...(base.degraded ? [base.degraded] : [])] };
     return made(p, base, invalid);
