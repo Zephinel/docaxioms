@@ -584,3 +584,10 @@ test("a profile that stops naming its decisions file says so", () => {
   const out = report(() => bare);
   assert.ok(out.notes.some((one) => /names no decisions file now/.test(one)), JSON.stringify(out.notes));
 });
+
+test("an exemption pattern that was its default and is now a real one is looser", () => {
+  const out = report(() => ({ ...PROFILE, pathExempt: "^docs/" }), { files: { "docaxioms.json": JSON.stringify({ ...PROFILE, pathExempt: "^$" }) } });
+  assert.deepEqual(out.lines, [{ set: "pathExempt", from: "^$", now: "^docs/", looser: true }]);
+  const gone = report(() => PROFILE, { files: { "docaxioms.json": JSON.stringify({ ...PROFILE, pathExempt: "^$" }) } });
+  assert.deepEqual(gone.lines, []);
+});

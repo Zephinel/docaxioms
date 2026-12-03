@@ -84,7 +84,7 @@ function reported({ template, ...line }, against, current) {
   // line is looser only when one rule at most is left, and a rule's removal only when none is.
   const rules = list(current.budgets).length;
   const budget = line.set.split(".")[0] === "budgets" && (line.set === "budgets" ? now !== null || rules > 0 : rules > 1);
-  const looser = !UNJUDGED.test(line.set) && !budget && !(PATTERNS.includes(line.set) && from !== null);
+  const looser = !UNJUDGED.test(line.set) && !budget && !(PATTERNS.includes(line.set) && from !== null && from !== "^$");
   return { ...rest, from, now, looser, path: line.set.split(".") };
 }
 
@@ -181,7 +181,6 @@ function made(p, base, invalid) {
   if (against) {
     const both = (before, after) => before.some((one) => !after.includes(one)) && after.some((one) => !before.includes(one));
     const rules = (profile, files) => list(profile.budgets).filter((rule) => list(rule.files).includes(files));
-    const exempt = (profile, files) => list(rules(profile, files)[0]?.exempt);
     for (const line of lines) {
       const path = line.set.split(".");
       // A rule of several parts (a budget rule, the stage card) is looser only when the whole rule went one way: the same
