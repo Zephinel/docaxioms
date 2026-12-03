@@ -207,9 +207,10 @@ test("a status that is not valid, in a row with no landing cell, is the status c
   assert.ok(landing.codes.includes("decision-status"));
 });
 
-test("a row now above the landed section with the same status cell is no status move", async () => {
+test("rows now above the landed section are one finding, not a status move each", async () => {
   const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "## Now", "## Earlier\n\nText.\n\n## Now"), { profile: { ...PROFILE, decisions: { ...PROFILE.decisions, landedSection: "## Later" } }, notes: true });
-  assert.deepEqual(decisions.codes, []);
+  assert.deepEqual(decisions.codes, ["decision-unlanded"]);
+  assert.match(decisions.messages[0], /these rows were from ## Later on in the base/);
 });
 
 test("in a first onboarding or with an unusable base profile, the base's rows are read with the current settings", async () => {
@@ -384,13 +385,13 @@ for (const [name, base, now] of [
   });
 }
 
-test("a row moved above the landed section: its status is read as the status check reads it, and must stay valid", async () => {
+test("a row moved above the landed section is reported; its status is read as the status check reads it", async () => {
   const above = (status) => ({ swap }) => {
     swap("docs/decisions.md", "| D-2 | Cache | on disk, see [design](design.md#cache) | active | [design](design.md#cache) |\n", "");
     swap("docs/decisions.md", "## Now", `| D-2 | Cache | on disk, see [design](design.md#cache) | ${status} | [design](design.md#cache) |\n\n## Now`);
   };
   const emphasis = await guard(above("**withdrawn**"));
-  assert.deepEqual(emphasis.decisions.codes, []);
+  assert.deepEqual(emphasis.decisions.codes, ["decision-unlanded"]);
   const typo = await guard(above("typo"));
   assert.deepEqual(typo.decisions.codes, ["decision-status-moved"]);
 });
@@ -441,13 +442,13 @@ test("a folder on the way to the decisions file or a log made into a link is rep
   assert.deepEqual(always.decisions.codes, []);
 });
 
-test("a row moved above the landed section with a status that was already not valid is reported", async () => {
+test("a row moved above the landed section with its status cell unchanged is reported", async () => {
   const files = { "docs/decisions.md": TABLE.replace("| D-2 | Cache | on disk, see [design](design.md#cache) | active |", "| D-2 | Cache | on disk, see [design](design.md#cache) | dropped |") };
   const { decisions } = await guard(({ swap }) => {
     swap("docs/decisions.md", "| D-2 | Cache | on disk, see [design](design.md#cache) | dropped | [design](design.md#cache) |\n", "");
     swap("docs/decisions.md", "## Now", "| D-2 | Cache | on disk, see [design](design.md#cache) | dropped | [design](design.md#cache) |\n\n## Now");
   }, { files });
-  assert.deepEqual(decisions.codes, ["decision-status-moved"]);
+  assert.deepEqual(decisions.codes, ["decision-unlanded"]);
 });
 
 test("a log named by a file of the base stays that file when it is ignored and deleted", async () => {
@@ -455,4 +456,58 @@ test("a log named by a file of the base stays that file when it is ignored and d
   const files = { "docs/log[1].md": "# L\n\n## 2026-12-01\n\n- a\n", "docs/log1.md": "# L1\n\n## 2026-12-01\n\n- b\n" };
   const { log } = await guard(({ git, swap }) => { git("rm", "-q", "--", ":(literal)docs/log[1].md"); swap("docs/log1.md", "- b", "- c"); }, { files, profile });
   assert.deepEqual(log.codes, []);
+});
+
+test("a reference link whose title changes through its definition is a change; the same title written inline is not", async () => {
+  const defs = '\n[p]: guide.md "Required"\n[q]: guide.md "Optional"\n';
+  const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [Guide][p] |")}${defs}` };
+  const retitled = await guard(({ swap }) => swap("docs/decisions.md", "[Guide][p]", "[Guide][q]"), { files });
+  assert.deepEqual(retitled.decisions.codes, ["decision-rewritten"]);
+  const inline = await guard(({ swap }) => swap("docs/decisions.md", "[Guide][p]", '[Guide](guide.md "Required")'), { files });
+  assert.deepEqual(inline.decisions.codes, []);
+});
+
+test("a title and the text beside a nested image do not trade places unseen", async () => {
+  const files = { "docs/decisions.md": TABLE.replace("| 8080 |", '| 8080, [![a](i.png "B")C](u.md) |') };
+  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", '[![a](i.png "B")C](u.md)', '[![a](i.png)B](u.md "C")'), { files });
+  assert.deepEqual(decisions.codes, ["decision-rewritten"]);
+});
+
+test("a footnote call made into text, by renaming its definition, is a change; renamed with it, it is not", async () => {
+  const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [^limit] |")}\n[^limit]: Applies to imports.\n` };
+  const lost = await guard(({ swap }) => swap("docs/decisions.md", "[^limit]: Applies", "[^other]: Applies"), { files });
+  assert.deepEqual(lost.decisions.codes, ["decision-rewritten"]);
+  const renamed = await guard(({ swap }) => { swap("docs/decisions.md", "[^limit] |", "[^other] |"); swap("docs/decisions.md", "[^limit]: Applies", "[^other]: Applies"); }, { files });
+  assert.deepEqual(renamed.decisions.codes, []);
+});
+
+test("text written as the marks a link becomes is not that link", async () => {
+  const files = { "docs/decisions.md": TABLE.replace("| 8080 |", "| 8080, see [Map](a.md) |") };
+  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "[Map](a.md)", '\u0001[Map\u0001"\u0001]'), { files });
+  assert.deepEqual(decisions.codes, ["decision-rewritten"]);
+});
+
+test("a profile moved to name a link to the base's decisions file is reported", async () => {
+  const moved = { ...PROFILE, decisions: { ...PROFILE.decisions, file: "docs/adr.md" } };
+  const { decisions } = await guard(({ link, put }) => { link("docs/adr.md", "decisions.md"); put("docaxioms.json", JSON.stringify(moved)); }, { profile: moved });
+  assert.deepEqual(decisions.codes, ["decision-file-linked"]);
+});
+
+test("the decisions file and the log put in a submodule are reported", async () => {
+  const { decisions, log } = await guard(({ git, root }) => {
+    git("rm", "-r", "-q", "--cached", "docs");
+    const sub = (...args) => execFileSync("git", ["-C", join(root, "docs"), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+    sub("init", "-q");
+    sub("add", "-A");
+    sub("commit", "-qm", "docs");
+    git("add", "docs");
+  });
+  assert.deepEqual(decisions.codes, ["decision-file-linked"]);
+  assert.deepEqual(log.codes, ["log-deleted"]);
+});
+
+test("an inline link keeps its own title, not that of a definition its text happens to name", async () => {
+  const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [design](design.md) |")}\n[design]: other.md "T"\n` };
+  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "[design](design.md)", '[design](design.md "T")'), { files });
+  assert.deepEqual(decisions.codes, ["decision-rewritten"]);
 });

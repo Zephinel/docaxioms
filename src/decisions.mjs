@@ -41,7 +41,16 @@ const trimmed = (cells) => {
 function definitionsOf(md) {
   const label = (id) => `${id.startsWith("^") ? " " : ""}${id}${/(?:^|[^\\])(?:\\\\)*\\$/.test(id) ? " " : ""}`;
   const destination = (url) => url.replace(/[\\<>&]/g, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
-  const defined = [...md.definitions].map(([id, url]) => `[${label(id)}]: <${destination(url)}>`);
+  // The first definition of a label is the one that counts, with its title.
+  const seen = new Set();
+  const defined = [];
+  visit(md.tree, "definition", (node) => {
+    const id = node.identifier.toLowerCase();
+    if (seen.has(id)) return;
+    seen.add(id);
+    const title = node.title ? ` "${node.title.replace(/[\\"]/g, "\\$&")}"` : "";
+    defined.push(`[${label(id)}]: <${destination(node.url)}>${title}`);
+  });
   visit(md.tree, "footnoteDefinition", (node) => { defined.push(`[^${node.identifier}]: -`); });
   return defined;
 }
@@ -193,10 +202,11 @@ export function statusMoves(before, after, id, idAfter = id) {
  * The rows of the base (`before`) that the current table (`after`) rewrote, each as `{ row, now, change }`: `gone`
  * when no row has its id any more; `cells` when a row from `landedSection` onward changed what was asked or what was
  * decided (the second and third cells), or a row from before it changed anywhere; `status` when its status moved in a
- * way `statusMoves` does not allow, each side's status read with its own id prefix (`id`, `idAfter`). Rows are paired
- * by id, in order where an id is written more than once. Cells are compared as `bare` has them: link targets, the
- * landing of a row with a status, and a missing cell against an empty one are no change. A status cell that reads the
- * same is no move, even where the row is now above `landedSection`.
+ * way `statusMoves` does not allow, each side's status read with its own id prefix (`id`, `idAfter`); `unlanded` when
+ * a row from `landedSection` onward, otherwise kept, is now above it, where neither its status nor its landing is
+ * checked. Rows are paired by id, in order where an id is written more than once. Cells are compared as `bare` has
+ * them: link targets, the landing of a row with a status, and a missing cell against an empty one are no change. A
+ * status cell that reads the same is no move.
  */
 export function rewrittenRows(before, after, id, idAfter = id) {
   const waiting = new Map();
@@ -207,10 +217,8 @@ export function rewrittenRows(before, after, id, idAfter = id) {
     const cell = (one, index) => one.bare[index] ?? "";
     const compared = row.landed ? [1, 2] : [...Array(Math.max(row.cells.length, now.cells.length)).keys()];
     if (compared.some((index) => cell(row, index) !== cell(now, index))) return [{ row, now, change: "cells" }];
-    const status = now.statusText;
-    // A row that moved above `landedSection` has no status the status check reads, so its status must be valid here.
-    if (row.landed && !now.landed && !statusForm(status ?? "", idAfter)) return [{ row, now, change: "status" }];
-    if (row.landed && cell(row, 3) !== cell(now, 3) && !statusMoves(row.status, status, id, idAfter)) return [{ row, now, change: "status" }];
+    if (row.landed && cell(row, 3) !== cell(now, 3) && !statusMoves(row.status, now.statusText, id, idAfter)) return [{ row, now, change: "status" }];
+    if (row.landed && !now.landed) return [{ row, now, change: "unlanded" }];
     return [];
   });
 }
