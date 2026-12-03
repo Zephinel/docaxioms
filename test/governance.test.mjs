@@ -512,3 +512,18 @@ test("an invalid history.base alone leaves the base unknown", () => {
   const out = report(() => given, { invalid: invalidSettings(given) });
   assert.deepEqual([out.baseline, out.compared, out.complete], ["none", null, false]);
 });
+
+test("a budget cap raised while its rule lost an exemption is a change, not a looser line", () => {
+  for (const exempt of [undefined, ["docs/a.md"]]) {
+    const was = { ...PROFILE, budgets: [{ files: "docs/*.md", maxLines: 100, exempt: ["docs/*.md"] }] };
+    const out = report(({ swap }) => { swap("docs/a.md", "A", "B"); return { ...PROFILE, budgets: [{ files: "docs/*.md", maxLines: 200, ...(exempt && { exempt }) }] }; }, { files: { "docaxioms.json": JSON.stringify(was) } });
+    const cap = out.lines.find((one) => one.set === "budgets.maxLines");
+    assert.deepEqual([cap?.from, cap?.now, cap?.looser], [100, 200, false], JSON.stringify(out.lines));
+    assert.deepEqual(out.sameBatch?.paths, ["docs/a.md"]);
+  }
+});
+
+test("a valid first onboarding compares its settings with the template", () => {
+  const out = report(() => ({ ...PROFILE, init: { docs: "docs" } }), { files: { "docaxioms.json": undefined } });
+  assert.equal(out.compared, "template");
+});
