@@ -62,9 +62,13 @@ test("an unchanged profile reports nothing; a tighter one is a change, not a loo
 test("any setting that changed is shown, also one the comparison with the template does not judge", () => {
   const out = report(() => ({ ...PROFILE, commands: [{ prefix: "npm run", list: ["build"] }], research: { dir: "docs/research", items: "docs/plan.md", openUntil: "## Done" } }));
   assert.deepEqual(out.lines.map(({ set, looser }) => `${set} ${looser}`).sort(), ["commands false", "research.dir false", "research.items false", "research.openUntil false"]);
-  const base = report(({ git }) => { git("update-ref", "refs/remotes/origin/main", "main"); return { ...PROFILE, history: { ...PROFILE.history, base: "origin/main" } }; }, { files: { "docaxioms.json": JSON.stringify({ ...PROFILE, history: { ...PROFILE.history, base: undefined } }) } });
-  assert.equal(base.baseline, "profile");
-  assert.deepEqual(base.lines, []);
+  // A base profile without history.base stands for origin/main: setting it explicitly is no change, another one is.
+  const bare = JSON.stringify({ ...PROFILE, history: { ...PROFILE.history, base: undefined } });
+  const same = report(({ git }) => { git("update-ref", "refs/remotes/origin/main", "main"); return { ...PROFILE, history: { ...PROFILE.history, base: "origin/main" } }; }, { files: { "docaxioms.json": bare } });
+  assert.equal(same.baseline, "profile");
+  assert.deepEqual(same.lines, []);
+  const other = report(() => PROFILE, { files: { "docaxioms.json": bare } });
+  assert.deepEqual(other.lines, [{ set: "history.base", from: "origin/main", now: "main", looser: false }]);
 });
 
 test("each looser setting is a line with the base's value as from", () => {
@@ -78,7 +82,7 @@ test("each looser setting is a line with the base's value as from", () => {
   ]);
 });
 
-test("the base's files this batch changed are named once beside the settings that changed; gonePaths alone is exempt", () => {
+test("the base's files this batch changed are named once beside the settings that changed; gonePaths alone has none", () => {
   const out = report(({ swap, git, put }) => {
     swap("vendor/v.md", "V", "W");
     swap("docs/a.md", "A", "B");
@@ -87,7 +91,7 @@ test("the base's files this batch changed are named once beside the settings tha
     return { ...PROFILE, ignore: ["build", "vendor"], pathExempt: "^docs/a", gonePaths: ["docs/a.md"] };
   });
   // A file new in this batch is not a file of the base, and the profile is where the settings changed.
-  assert.deepEqual(out.sameBatch, { sets: ["ignore", "pathExempt"], paths: ["README.md", "docs/a.md", "vendor/v.md"] });
+  assert.deepEqual(out.sameBatch, { sets: ["gonePaths", "ignore", "pathExempt"], paths: ["README.md", "docs/a.md", "vendor/v.md"] });
   const gone = report(({ swap }) => { swap("docs/a.md", "A", "B"); return { ...PROFILE, gonePaths: ["docs/a.md"] }; });
   assert.equal(gone.sameBatch, null);
   const untouched = report(() => ({ ...PROFILE, ignore: ["build", "vendor"] }));
@@ -411,7 +415,30 @@ test("a project's own setting in the core, and a pinned copy added, count for th
     return { ...PROFILE, core: { ...PROFILE.core, "x-policy": false, files: { ...PROFILE.core.files, "docs/a.md": HASH("d") } } };
   }, { files: { "docaxioms.json": JSON.stringify({ ...PROFILE, core: { ...PROFILE.core, "x-policy": true } }) } });
   assert.deepEqual(out.core.map((one) => one.set), ["core.x-policy", "core.files"]);
-  assert.deepEqual(out.sameBatch, { sets: ["core.x-policy", "core.files"], paths: ["docs/a.md"] });
+  assert.deepEqual(out.sameBatch, { sets: ["core.files", "core.x-policy"], paths: ["docs/a.md"] });
   const hash = report(({ swap }) => { swap("docs/a.md", "A", "B"); return { ...PROFILE, core: { ...PROFILE.core, files: { "GUIDE.md": HASH("e") } } }; });
   assert.equal(hash.sameBatch, null);
+});
+
+test("in a first onboarding a list changed both ways is not looser, and a pinned copy added counts for the same batch", () => {
+  const { template } = templateOf({ profile: { init: { docs: "docs" } } });
+  const now = { ...template, history: { ...template.history, base: "main" }, entries: ["docs/README.md", "docs/guide.md"], core: { files: { "docs/a.md": HASH("f") } }, init: { docs: "docs" } };
+  const out = report(({ swap }) => { swap("docs/a.md", "A", "B"); return now; }, { files: { "docaxioms.json": undefined } });
+  assert.equal(out.baseline, "first");
+  assert.ok(out.lines.filter((one) => one.set === "entries").every((one) => !one.looser), JSON.stringify(out.lines));
+  assert.ok(out.sameBatch?.sets.includes("core.files") && out.sameBatch.paths.includes("docs/a.md"), JSON.stringify(out));
+});
+
+test("two base rules over one pattern leave its exemptions unjudged, in either order", () => {
+  for (const order of [[0, 1], [1, 0]]) {
+    const rules = [{ files: "docs/*.md", maxLines: 100, exempt: ["docs/a.md"] }, { files: "docs/*.md", maxLines: 100, exempt: ["docs/*.md"] }];
+    const was = { ...PROFILE, budgets: order.map((one) => rules[one]) };
+    const out = report(() => ({ ...PROFILE, budgets: [rules[0]] }), { files: { "docaxioms.json": JSON.stringify(was) } });
+    assert.ok(out.lines.every((one) => one.set !== "budgets.exempt" || !one.looser), JSON.stringify(out.lines));
+  }
+});
+
+test("a gone path changed beside another setting is named with it", () => {
+  const out = report(({ swap }) => { swap("vendor/v.md", "V", "W"); return { ...PROFILE, ignore: ["build", "vendor"], gonePaths: ["src/older"] }; });
+  assert.deepEqual(out.sameBatch, { sets: ["gonePaths", "ignore"], paths: ["vendor/v.md"] });
 });
