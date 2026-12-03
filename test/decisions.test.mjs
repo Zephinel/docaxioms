@@ -19,6 +19,7 @@ test("a row of five cells gives each cell's text, and By is empty", () => {
     status: "active",
     landing: "[design](design.md#units)",
     landingTargets: ["design.md#units"],
+    landed: true,
     cells: ["D-1", "Units", "metric", "active", "[design](design.md#units)"],
     by: "",
     width: 5,

@@ -1,7 +1,7 @@
 // The decision table, as every check reads it: its rows, their ids, places, status, landing and the text of each cell.
 import { toString } from "mdast-util-to-string";
 import { visit } from "unist-util-visit";
-import { parseMarkdown } from "./markdown.mjs";
+import { parseMarkdown, withoutLinkTargets } from "./markdown.mjs";
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -60,7 +60,8 @@ function asTable(lines, md) {
  * `| <id> |` outside fenced code blocks and HTML comments, each read as a row of a table. Status is the fourth cell's
  * text and landing the fifth cell, from `landedSection` onward (or all rows if unset). `cells` is the Markdown source of
  * each cell without padding, split by the table rules; `by` is the sixth cell, "" when it is missing or empty; `width`
- * is how many cells the row has as written; `columns` is the width of its table's header, undefined without one.
+ * is how many cells the row has as written; `columns` is the width of its table's header, undefined without one;
+ * `landed` is whether the row is from `landedSection` onward, where rows have a status and a landing.
  */
 export function parseDecisionRows(md, { id, landedSection }) {
   const idRegex = new RegExp(`^${escape(id)}(\\d+)$`);
@@ -81,6 +82,7 @@ export function parseDecisionRows(md, { id, landedSection }) {
       status: landed && nodes[3] ? toString(nodes[3]).trim() : undefined,
       landing: landed ? written[4] : undefined,
       landingTargets: landed && nodes[4] ? links(nodes[4]) : undefined,
+      landed,
       cells,
       by: cells[5] ?? "",
       width: written.length,
@@ -129,6 +131,62 @@ export function parseDecisionRows(md, { id, landedSection }) {
   return [...rowsAt.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([, one]) => one);
+}
+
+/**
+ * The form of a decision status, for decisions numbered `id` followed by digits: `active`, `superseded` (by <id>),
+ * `partly` (superseded, with `parts`, the text in its brackets), or `withdrawn` (`bare` when it gives no when or why).
+ * Undefined for any other text.
+ */
+export function statusForm(status, id) {
+  const number = `${escape(id)}\\d+`;
+  if (status === "active") return { kind: "active" };
+  if (new RegExp(`^superseded by ${number}$`).test(status)) return { kind: "superseded" };
+  const partly = new RegExp(`^partly superseded \\((.+ by ${number})\\)$`).exec(status);
+  if (partly) return { kind: "partly", parts: partly[1] };
+  if (status === "withdrawn") return { kind: "withdrawn", bare: true };
+  if (/^withdrawn \(\S.*\)$/.test(status)) return { kind: "withdrawn", bare: false };
+  return undefined;
+}
+
+/**
+ * Whether a decision's status may go from `before` (the base's) to `after`: forward only. `active` may become any
+ * other form; `partly superseded` may add parts after the ones it gives, or become `superseded` or `withdrawn`;
+ * `superseded` and `withdrawn` are final, except that a bare `withdrawn` may gain its when and why; nothing goes back
+ * to `active`. A status that was not valid may become anything: the status check reports one that still is not.
+ */
+export function statusMoves(before, after, id) {
+  if (before === after) return true;
+  const from = statusForm(before ?? "", id);
+  const to = statusForm(after ?? "", id);
+  if (!from) return true;
+  if (!to || to.kind === "active") return false;
+  if (from.kind === "active") return true;
+  if (from.kind === "partly") return to.kind !== "partly" || to.parts.startsWith(from.parts);
+  return from.kind === "withdrawn" && from.bare && to.kind === "withdrawn";
+}
+
+// A cell as the guard compares it: without its link targets and its surrounding white space.
+const comparable = (cell) => withoutLinkTargets(cell ?? "").trim();
+
+/**
+ * The rows of the base (`before`) that the current table (`after`) rewrote, each as `{ row, now, change }`: `gone`
+ * when no row has its id any more; `cells` when a row from `landedSection` onward changed what was asked or what was
+ * decided (the second and third cells), or a row from before it changed anywhere; `status` when its status moved in a
+ * way `statusMoves` does not allow. Rows are paired by id, in order where an id is written more than once. Link
+ * targets, the landing of a row with a status, and a missing cell against an empty one are no change.
+ */
+export function rewrittenRows(before, after, id) {
+  const waiting = new Map();
+  for (const row of after) waiting.set(row.name, [...(waiting.get(row.name) ?? []), row]);
+  return before.flatMap((row) => {
+    const now = waiting.get(row.name)?.shift();
+    if (!now) return [{ row, now, change: "gone" }];
+    const compared = row.landed ? [1, 2] : [...Array(Math.max(row.cells.length, now.cells.length)).keys()];
+    if (compared.some((index) => comparable(row.cells[index]) !== comparable(now.cells[index]))) return [{ row, now, change: "cells" }];
+    if (row.landed && !statusMoves(row.status, now.status, id)) return [{ row, now, change: "status" }];
+    return [];
+  });
 }
 
 /** The rows of the project's decisions file (`profile.decisions.file`). */
