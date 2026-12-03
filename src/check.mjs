@@ -175,7 +175,12 @@ export function project(root, given) {
     const path = parts.slice(0, index + 1).join("/");
     submodules ??= new Set(listed === undefined ? [] : git(root, ["ls-files", "-s", "-z"]).out.split("\0")
       .filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1)));
-    return isLink(path) || (index < parts.length - 1 && submodules.has(path));
+    if (isLink(path)) return true;
+    if (index === parts.length - 1) return false;
+    // A folder as it is named on disk, which on a volume that ignores case may differ from how the path spells it.
+    let named = path;
+    try { named = realpathSync.native(at(path)).slice(realRoot.length + 1).split(sep).join("/"); } catch { /* not there */ }
+    return submodules.has(named);
   });
 
   const inHistory = (file) => Boolean(profile.history) && file.startsWith(`${profile.history.dir}/`);
@@ -753,7 +758,8 @@ const CHECKS = [
       if (settings && (!p.inside(settings.file) || (p.has(settings.file) && !p.isFile(settings.file)))) return { findings: [], notes, checked: 0 };
       // The base's decisions file, if it was a file there, made into a link or put in a submodule, at its place or
       // another: once this is the base, it holds no rows to compare.
-      const held = baseline.profile?.decisions?.file ?? settings?.file;
+      // The file whose rows the base has: named by the base's profile, or the current one where W2 reads the base with it.
+      const held = (baseline.profile ?? p.profile).decisions?.file;
       if (settings && p.notOwnFile(settings.file) && held && baseline.has(held)) {
         return { findings: [found("decision-file-linked", `${settings.file}: the decisions file is a link now, or in a folder that is a link or a submodule; keep it a file of this repository, so that its rows stay comparable with the base`, settings.file)], notes, checked: 0 };
       }
@@ -790,7 +796,7 @@ const CHECKS = [
           : `${row.name}: this row from before the landed section changed since the base; put it back as it was (only its link targets may change), and record a change as a new decision`, table, now.line);
       });
       if (unlanded.length) {
-        findings.push(found("decision-unlanded", `${unlanded.map(({ row }) => row.name).join(", ")}: ${unlanded.length === 1 ? "this row was" : "these rows were"} from ${settings.landedSection ?? "the landed section"} on in the base and ${unlanded.length === 1 ? "is" : "are"} above it now, where neither status nor landing is checked; keep ${unlanded.length === 1 ? "it" : "them"} there (or the landedSection setting and its heading as they were)`, table, unlanded[0].now.line));
+        findings.push(found("decision-unlanded", `${unlanded.map(({ row }) => row.name).join(", ")}: ${unlanded.length === 1 ? "this row was" : "these rows were"} in the landed section in the base (from ${was?.landedSection ?? "the top"} on) and ${unlanded.length === 1 ? "is" : "are"} not now${settings.landedSection !== was?.landedSection ? ` (from ${settings.landedSection ?? "the top"} on)` : ""}, where neither status nor landing is checked; keep ${unlanded.length === 1 ? "it" : "them"} in the landed section, with the landedSection setting and its heading as they were`, table, unlanded[0].now.line));
       }
       return { findings, notes, checked: before.length };
     },
