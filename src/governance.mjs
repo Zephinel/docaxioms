@@ -14,7 +14,9 @@ const OWN = (path) => path[0] === "core" || path[0] === "codeExtensions";
 // Settings that are a set of names however they are written: one name or a list, in any order.
 const SETS = ["ignore", "gonePaths", "entries", "pathPrefixes", "log", "garden.exempt"];
 // What `differences()` reports with no way to tell looser from stricter: a scope, or where a role is.
-const UNJUDGED = /^(reachable|log|decisions\.(file|id)|research\.(dir|items)|history\.|card\.file)/;
+const UNJUDGED = /^(reachable|log|decisions\.(file|id|landedSection)|research\.(dir|items)|history\.|card\.file)/;
+// An exemption written as one pattern: a new one lets more through, another one in its place may let less.
+const PATTERNS = ["pathExempt", "codeDocExempt", "decisions.citeExempt"];
 // One setting inside another, either way round, as onboard reads an invalid one.
 const covers = (one, other) => one.every((key, at) => at >= other.length || other[at] === key);
 
@@ -27,10 +29,15 @@ const leaves = (value, path = []) => (value && typeof value === "object" && !Arr
   ? Object.entries(value).flatMap(([key, one]) => leaves(one, [...path, key]))
   : path.length ? [[path, value]] : []);
 
-/** A setting's value as the checks compare it: a set of names sorted, without a leading `./` in a log path. */
-const normal = (path, value) => (SETS.includes(path.join("."))
-  ? [...new Set(list(value).map((one) => (typeof one === "string" ? one.replace(/^(?:\.\/)+/, "") : one)))].sort()
-  : value);
+/** A setting's value as the checks compare it: a set of names sorted, a log path without a leading `./`. */
+const normal = (path, value) => {
+  const set = path.join(".");
+  if (!SETS.includes(set)) return value;
+  const strip = (one) => (set === "log" && typeof one === "string" ? one.replace(/^(?:\.\/)+/, "") : one);
+  return [...new Set(list(value).map(strip))].sort();
+};
+/** A path of keys as the report writes it: dotted, or as a list when a key holds a dot itself. */
+const shown = (path) => (path.some((key) => String(key).includes(".")) ? JSON.stringify(path) : path.map((key) => key || '""').join("."));
 
 /** What a setting not set stands for, as the checks take it. */
 const effective = (profile) => ({
@@ -46,8 +53,9 @@ function reported({ template, ...line }, against) {
   const before = scalar.includes(line.set) ? line.set.split(".").reduce((one, key) => one?.[key], against) : undefined;
   const { now, ...rest } = line;
   // A budget's rules that replace the template's cannot be told looser or stricter, nor can a scope or a role's place.
-  const looser = !UNJUDGED.test(line.set) && !(line.set === "budgets" && now !== null);
-  return { ...rest, from: template !== undefined ? template : before ?? null, now, looser };
+  const from = template !== undefined ? template : before ?? null;
+  const looser = !UNJUDGED.test(line.set) && !(line.set === "budgets" && now !== null) && !(PATTERNS.includes(line.set) && from !== null);
+  return { ...rest, from, now, looser, path: line.set.split(".") };
 }
 
 /**
@@ -55,13 +63,13 @@ function reported({ template, ...line }, against) {
  * every added or removed name is in a line, or a value a line of the same setting gives, or a whole the line removed.
  */
 function explained(path, was, is, lines) {
-  const set = path.join(".");
-  const mine = lines.filter((line) => line.set === set);
-  if (lines.some((line) => line.now === null && line.files === undefined && set.startsWith(`${line.set}.`) && is === undefined)) return true;
-  if (SETS.includes(set)) {
-    const named = new Set(mine.flatMap((line) => [line.from, line.now]));
-    const before = new Set(list(was));
-    const after = new Set(list(is));
+  const mine = lines.filter((line) => canonical(line.path) === canonical(path));
+  const inside = (line) => line.path.length < path.length && covers(path, line.path);
+  if (is === undefined && lines.some((line) => line.now === null && line.files === undefined && inside(line))) return true;
+  if (SETS.includes(path.join("."))) {
+    const named = new Set(mine.flatMap((line) => [...normal(path, line.from ?? []), ...normal(path, line.now ?? [])]));
+    const before = new Set(normal(path, was));
+    const after = new Set(normal(path, is));
     return [...before, ...after].filter((one) => before.has(one) !== after.has(one)).every((one) => named.has(one));
   }
   return mine.some((line) => line.files === undefined && canonical(line.now) === canonical(is ?? null));
@@ -97,7 +105,6 @@ function made(p, base, invalid) {
   if (base.state === "unusable") unknown("the base has no usable docaxioms.json, so what this batch changed in it cannot be told");
   // A setting the checks drop as invalid is unknown, not absent (A6): nothing under it is compared, and it is named.
   const unread = (path) => invalid.some((one) => covers(one, path));
-  const shown = (path) => path.map((key) => key || '""').join(".");
   if (invalid.length) unknown(`docaxioms.json has an invalid setting (${invalid.map(shown).join(", ")}), so what this batch changed in it cannot be told`);
   const against = base.state === "profile" ? effective(base.profile) : base.state === "first" ? templateOf(p).template : undefined;
   const current = base.state === "profile" ? effective(p.profile) : p.profile;
@@ -106,7 +113,7 @@ function made(p, base, invalid) {
     lines.push(...differences(against, current).map((line) => reported(line, against)));
     if (base.state === "profile") {
       for (const one of list(against.codeExtensions).filter((ext) => !list(current.codeExtensions).includes(ext))) {
-        lines.push({ set: "codeExtensions", from: one, now: null, looser: true });
+        lines.push({ set: "codeExtensions", from: one, now: null, looser: true, path: ["codeExtensions"] });
       }
       // Every other change, looser or not: what the comparison with the template cannot judge is still shown.
       const was = new Map(leaves(against).map(([path, value]) => [JSON.stringify(path), value]));
@@ -116,11 +123,12 @@ function made(p, base, invalid) {
         const [before, after] = [was.get(key), is.get(key)];
         if (OWN(path) || (was.has(key) === is.has(key) && canonical(normal(path, before)) === canonical(normal(path, after)))) continue;
         if (explained(path, before, after, lines)) continue;
-        lines.push({ set: shown(path), from: before ?? null, now: after ?? null, looser: false });
+        // A side where the setting is absent is left out, so that it reads apart from one set to null.
+        lines.push({ set: shown(path), ...(was.has(key) && { from: before }), ...(is.has(key) && { now: after }), looser: false, path });
       }
     }
   }
-  const compared = lines.filter((line) => !unread(line.set.split(".")));
+  const compared = lines.filter((line) => !unread(line.path)).map(({ path, ...line }) => line);
   // The core is listed, not judged against the base: update changes its hashes as a matter of course.
   const core = [];
   if (base.state === "profile" && !unread(["core"])) {
@@ -143,7 +151,8 @@ function made(p, base, invalid) {
   else if (is) decisions = changedRows(base.decisionRows(), decisionRows(p));
   // Same batch: which checks a changed setting reaches cannot be told one setting at a time, so the base's files this
   // batch changed are named once beside the settings that changed. A path listed as gone is exempt.
-  const sets = [...new Set(compared.filter((line) => line.set !== "gonePaths").map((line) => line.set))];
+  // The core's folder is a setting too: what is under it is not a current document.
+  const sets = [...new Set([...compared.filter((line) => line.set !== "gonePaths"), ...core.filter((line) => line.set === "core.dir")].map((line) => line.set))];
   const paths = sets.length ? touchedFiles(p, base).filter((file) => file !== PROFILE) : [];
   const sameBatch = paths.length ? { sets, paths } : null;
   return { baseline: base.state, lines: compared, core, decisions, sameBatch, notes, complete };
@@ -153,8 +162,8 @@ function made(p, base, invalid) {
  * { baseline, lines, core, decisions, sameBatch, notes, complete } for project `p`; `invalid` holds the settings of
  * the profile the checks drop as invalid, as paths of keys (`invalidSettings`). `lines` are the settings that changed
  * against what they are compared with (the base's profile, or the template in a first onboarding, where only what is
- * looser is shown), with `from`; `looser` is true where the change is known to let more through, false where it only
- * changed. `core` lists the core's changes, not judged; `decisions` the old rows changed or removed; `sameBatch`, when a
+ * looser is shown), with `from` and `now` (a side where the setting is absent is left out of a line that only
+ * changed); `looser` is true where the change lets more through, false for any other change. `core` lists the core's changes, not judged; `decisions` the old rows changed or removed; `sameBatch`, when a
  * setting changed, { sets, paths }: those settings and the base's files this batch changed or deleted. `complete` is
  * whether every part was compared. It never throws: what it could not tell is a note.
  */

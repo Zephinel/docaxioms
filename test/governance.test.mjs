@@ -297,3 +297,40 @@ test("the CLI prints what the report compared with, and nothing changed only whe
     assert.doesNotMatch(out, /nothing changed/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("a core folder that changed is a setting that changed for the same batch", () => {
+  const out = report(({ put }) => { put("manual/a.md", "# B\n"); return { ...PROFILE, core: { ...PROFILE.core, dir: "manual" } }; }, { files: { "manual/a.md": "# A\n" } });
+  assert.deepEqual(out.lines, []);
+  assert.deepEqual(out.sameBatch, { sets: ["core.dir"], paths: ["manual/a.md"] });
+});
+
+test("an exemption pattern put in place of another, or a landed section moved, is a change, not a looser line", () => {
+  const was = { ...PROFILE, pathExempt: "^docs/", decisions: { ...PROFILE.decisions, landedSection: "## Landed" } };
+  const out = report(() => ({ ...was, pathExempt: "^docs/archive/", decisions: { ...was.decisions, landedSection: "## Now" } }), { files: { "docaxioms.json": JSON.stringify(was) } });
+  assert.deepEqual(out.lines.map(({ set, looser }) => `${set} ${looser}`).sort(), ["decisions.landedSection false", "pathExempt false"]);
+  const added = report(() => ({ ...PROFILE, pathExempt: "^docs/" }));
+  assert.deepEqual(added.lines.map(({ set, looser }) => `${set} ${looser}`), ["pathExempt true"]);
+});
+
+test("project settings whose names share a dotted start are told apart, and absent reads apart from null", () => {
+  const was = { ...PROFILE, "x-policy": 1, "x-policy.strict": true };
+  const gone = report(() => PROFILE, { files: { "docaxioms.json": JSON.stringify(was) } });
+  assert.deepEqual(gone.lines.map((one) => one.set).sort(), ['["x-policy.strict"]', "x-policy"]);
+  const added = report(() => ({ ...PROFILE, "x-flag": null }));
+  assert.deepEqual(added.lines, [{ set: "x-flag", now: null, looser: false }]);
+  const removed = report(() => PROFILE, { files: { "docaxioms.json": JSON.stringify({ ...PROFILE, "x-flag": null }) } });
+  assert.deepEqual(removed.lines, [{ set: "x-flag", from: null, looser: false }]);
+});
+
+test("a log that changed is one line, and ./ is taken away only where the check takes it away", () => {
+  const was = { ...PROFILE, log: "docs/log.md", garden: { exempt: ["docs/b.md"] } };
+  const out = report(() => ({ ...was, log: "docs/b.md", garden: { exempt: ["./docs/b.md"] } }), { files: { "docaxioms.json": JSON.stringify(was) } });
+  assert.deepEqual(out.lines.map((one) => one.set).sort(), ["garden.exempt", "garden.exempt", "log"]);
+  assert.ok(out.lines.some((one) => one.set === "garden.exempt" && one.looser === false), JSON.stringify(out.lines));
+});
+
+test("the invalid-setting note writes a key holding a dot as a list", () => {
+  const given = { ...PROFILE, "decisions.id": 1 };
+  const out = report(() => given, { invalid: invalidSettings(given) });
+  assert.ok(out.notes.some((one) => one.includes('invalid setting (["decisions.id"])')), JSON.stringify(out.notes));
+});
