@@ -9,8 +9,8 @@ import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
-import { resolveBase } from "./baseline.mjs";
-import { citing, decisionRows } from "./decisions.mjs";
+import { readBaseline, resolveBase } from "./baseline.mjs";
+import { citing, decisionRows, rewrittenRows, statusForm } from "./decisions.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { clash, isAddress, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { pinFindings } from "./pins.mjs";
@@ -282,6 +282,22 @@ export function logFiles(p) {
   const matches = makeMatcher(logs.filter((one) => !p.has(one)));
   return (file) => logs.includes(file) || matches(file);
 }
+
+/**
+ * A log as the guard compares it: its head, before the first heading whose text holds a date written YYYY-MM-DD, and
+ * its records, from that heading on (all of it without one), each without link targets or surrounding white space.
+ */
+function logParts(text) {
+  const lf = toLf(text).replace(/^\uFEFF/, "");
+  const dated = parseMarkdown(lf).sections.filter((one) => /\d{4}-\d{2}-\d{2}/.test(one.title)).map((one) => one.node.position.start.offset);
+  const at = dated.length ? Math.min(...dated) : 0;
+  const bare = (part) => withoutLinkTargets(part).trim();
+  return { whole: bare(lf), head: bare(lf.slice(0, at)), records: bare(lf.slice(at)) };
+}
+
+// Whether `text` starts, or ends, with all of `part`, cut at a line break.
+const startsAt = (text, part) => text.startsWith(part) && (!part || text.length === part.length || text[part.length] === "\n");
+const endsAt = (text, part) => text.endsWith(part) && (!part || text.length === part.length || text[text.length - part.length - 1] === "\n");
 
 /** Identify K3 description documents (excluding pinned core files, decisions, logs, plans, research, history, stage card, and explicit exemptions). */
 export function descriptionDocs(p, extraExempt = []) {
@@ -682,10 +698,9 @@ const CHECKS = [
       const table = p.profile.decisions.file;
       const rows = decisionRows(p).filter((row) => row.landing !== undefined);
       const findings = rows.flatMap(({ name, line, status, landingTargets }) => {
-        const id = escape(p.profile.decisions.id);
         const problems = [];
         const report = (code, message) => problems.push(found(code, `${name}: ${message}`, table, line));
-        if (!new RegExp(`^(active|superseded by ${id}\\d+|partly superseded \\(.+ by ${id}\\d+\\)|withdrawn( \\(\\S.*\\))?)$`).test(status)) {
+        if (!statusForm(status, p.profile.decisions.id)) {
           report("decision-status", `status "${status}" must be one of: active, superseded by <id>, partly superseded (<what> by <id>), withdrawn, withdrawn (<when, why>)`);
         }
         if (!/^(active|partly superseded)/.test(status)) return problems;
@@ -705,6 +720,32 @@ const CHECKS = [
         return problems;
       });
       return { findings, checked: rows.length };
+    },
+  },
+
+  {
+    name: "a decision row of the base keeps what was asked and decided, and its status only moves forward",
+    axioms: "A5",
+    level: "gate",
+    run: (p) => {
+      const baseline = readBaseline(p.root, p.profile);
+      if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
+      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+      const before = baseline.decisionRows();
+      const settings = p.profile.decisions;
+      const after = settings && p.isFile(settings.file) ? decisionRows(p) : [];
+      const table = settings?.file ?? baseline.profile?.decisions?.file;
+      const id = settings?.id ?? baseline.profile?.decisions?.id;
+      const findings = rewrittenRows(before, after, id).map(({ row, now, change }) => {
+        if (change === "gone") return found("decision-deleted", `${row.name}: a decision row of the base is gone; rows are never deleted (withdraw or supersede it instead)`, table);
+        if (change === "status") {
+          return found("decision-status-moved", `${row.name}: status went from "${row.status}" to "${now.status ?? ""}"; a status only moves forward: active may become superseded, partly superseded or withdrawn, partly superseded may add parts or become superseded or withdrawn, a bare withdrawn may gain its when and why, and nothing goes back to active`, table, now.line);
+        }
+        return found("decision-rewritten", row.landed
+          ? `${row.name}: what was asked or what was decided changed since the base; record a new decision and mark this one superseded instead`
+          : `${row.name}: a row from before the landed section changed since the base; only its link targets may change`, table, now.line);
+      });
+      return { findings, notes, checked: before.length };
     },
   },
 
@@ -792,6 +833,27 @@ const CHECKS = [
   },
 
   // --- Review Aids (M2: advisory signals measured before they may become gates) ---
+
+  {
+    name: "a log keeps its head and its earlier records, adding new ones after or before them",
+    axioms: "A5, M2",
+    level: "aid",
+    run: (p) => {
+      if (!p.profile.log) return { findings: [], checked: 0 };
+      const baseline = readBaseline(p.root, p.profile);
+      if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
+      const isLog = logFiles(p);
+      const compared = p.all.filter((file) => isLog(file) && baseline.has(file));
+      const findings = compared.flatMap((file) => {
+        const before = logParts(baseline.read(file));
+        const now = logParts(p.read(file));
+        // Kept: the base's whole log with more after it, or its head with new records put before its records.
+        const kept = startsAt(now.whole, before.whole) || (now.head === before.head && endsAt(now.records, before.records));
+        return kept ? [] : [found("log-rewritten", `${file}: an earlier record or the head of this log changed since the base; add new entries, and a dated erratum for a mistake, instead`, file)];
+      });
+      return { findings, notes: baseline.degraded ? [baseline.degraded] : [], checked: compared.length };
+    },
+  },
 
   {
     name: "code changed, but the documents mapped to it did not",
