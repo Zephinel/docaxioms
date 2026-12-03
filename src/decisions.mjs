@@ -33,20 +33,37 @@ const trimmed = (cells) => {
 };
 
 /**
- * Headerless rows read as the body of one table, in a document of their own: a one-cell header (a body row keeps the
- * cells past it), the lines, a blank line, then the document's link and footnote definitions, which a table cell cannot
- * hold open. A definition is written by the identifier a reference to it is matched under, so the written label matches
- * the same way. A link label gets a space, which the parser trims before matching, where it ends in an odd run of
- * backslashes, so that the backslash escapes no bracket, and where it starts with a caret, so that it stays a link
- * definition and not a footnote one. Returns the parsed document and the table's row nodes by the line they start
- * on, which is the index in `lines` while no line holds a line ending.
+ * The link and footnote definitions of a parsed document, each written as a line by the identifier a reference to it
+ * is matched under, so that the written label matches the same way. A link label gets a space, which the parser trims
+ * before matching, where it ends in an odd run of backslashes, so that the backslash escapes no bracket, and where it
+ * starts with a caret, so that it stays a link definition and not a footnote one.
  */
-function asTable(lines, md) {
+function definitionsOf(md) {
   const label = (id) => `${id.startsWith("^") ? " " : ""}${id}${/(?:^|[^\\])(?:\\\\)*\\$/.test(id) ? " " : ""}`;
   const destination = (url) => url.replace(/[\\<>&]/g, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
   const defined = [...md.definitions].map(([id, url]) => `[${label(id)}]: <${destination(url)}>`);
   visit(md.tree, "footnoteDefinition", (node) => { defined.push(`[^${node.identifier}]: -`); });
-  const text = ["| |", "|-|", ...lines, "", ...defined.flatMap((one) => [one, ""])].join("\n");
+  return defined;
+}
+
+/**
+ * The cells as the guard against rewriting compares them: each without its link targets (`withoutLinkTargets`) and
+ * its surrounding white space, read as inline text of a table cell with the document's definitions, all in one parse.
+ * A cell is put after a word so that nothing in it starts a block, as nothing does in a table.
+ */
+function bareCells(cells, md) {
+  const parts = withoutLinkTargets([...cells.map((cell) => `x ${cell}`), ...definitionsOf(md)].join("\n\n")).split("\n\n");
+  return cells.map((_, index) => parts[index].slice(2).trim());
+}
+
+/**
+ * Headerless rows read as the body of one table, in a document of their own: a one-cell header (a body row keeps the
+ * cells past it), the lines, a blank line, then the document's definitions (`definitionsOf`), which a table cell cannot
+ * hold open. Returns the parsed document and the table's row nodes by the line they start
+ * on, which is the index in `lines` while no line holds a line ending.
+ */
+function asTable(lines, md) {
+  const text = ["| |", "|-|", ...lines, "", ...definitionsOf(md).flatMap((one) => [one, ""])].join("\n");
   const parsed = parseMarkdown(text);
   const table = parsed.tree.children[0];
   const rows = new Array(lines.length);
@@ -61,7 +78,8 @@ function asTable(lines, md) {
  * text and landing the fifth cell, from `landedSection` onward (or all rows if unset). `cells` is the Markdown source of
  * each cell without padding, split by the table rules; `by` is the sixth cell, "" when it is missing or empty; `width`
  * is how many cells the row has as written; `columns` is the width of its table's header, undefined without one;
- * `landed` is whether the row is from `landedSection` onward, where rows have a status and a landing.
+ * `landed` is whether the row is from `landedSection` onward, where rows have a status and a landing; `bare` is each
+ * cell as the guard against rewriting compares it (`bareCells`).
  */
 export function parseDecisionRows(md, { id, landedSection }) {
   const idRegex = new RegExp(`^${escape(id)}(\\d+)$`);
@@ -128,9 +146,11 @@ export function parseDecisionRows(md, { id, landedSection }) {
     candidates.forEach(({ at, lineIndex, line, number }, index) => add(at, number, lineIndex, line, rows[index]?.children ?? [], parsed.linksIn, undefined));
   }
 
-  return [...rowsAt.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([, one]) => one);
+  const rows = [...rowsAt.entries()].sort((a, b) => a[0] - b[0]).map(([, one]) => one);
+  const bare = bareCells(rows.flatMap((row) => row.cells), md);
+  let at = 0;
+  for (const row of rows) { row.bare = bare.slice(at, at + row.cells.length); at += row.cells.length; }
+  return rows;
 }
 
 /**
@@ -155,36 +175,39 @@ export function statusForm(status, id) {
  * `superseded` and `withdrawn` are final, except that a bare `withdrawn` may gain its when and why; nothing goes back
  * to `active`. A status that was not valid may become anything: the status check reports one that still is not.
  */
-export function statusMoves(before, after, id) {
+export function statusMoves(before, after, id, idAfter = id) {
   if (before === after) return true;
   const from = statusForm(before ?? "", id);
-  const to = statusForm(after ?? "", id);
+  const to = statusForm(after ?? "", idAfter);
   if (!from) return true;
   if (!to || to.kind === "active") return false;
   if (from.kind === "active") return true;
-  if (from.kind === "partly") return to.kind !== "partly" || to.parts.startsWith(from.parts);
+  // Parts are added after the ones given, past a mark that is not part of an id, so `by D-4` cannot become `by D-40`.
+  if (from.kind === "partly") return to.kind !== "partly" || (to.parts.startsWith(from.parts) && /^[^\w-]/.test(to.parts.slice(from.parts.length)));
   return from.kind === "withdrawn" && from.bare && to.kind === "withdrawn";
 }
-
-// A cell as the guard compares it: without its link targets and its surrounding white space.
-const comparable = (cell) => withoutLinkTargets(cell ?? "").trim();
 
 /**
  * The rows of the base (`before`) that the current table (`after`) rewrote, each as `{ row, now, change }`: `gone`
  * when no row has its id any more; `cells` when a row from `landedSection` onward changed what was asked or what was
  * decided (the second and third cells), or a row from before it changed anywhere; `status` when its status moved in a
- * way `statusMoves` does not allow. Rows are paired by id, in order where an id is written more than once. Link
- * targets, the landing of a row with a status, and a missing cell against an empty one are no change.
+ * way `statusMoves` does not allow, each side's status read with its own id prefix (`id`, `idAfter`). Rows are paired
+ * by id, in order where an id is written more than once. Cells are compared as `bare` has them: link targets, the
+ * landing of a row with a status, and a missing cell against an empty one are no change. A status cell that reads the
+ * same is no move, even where the row is now above `landedSection`.
  */
-export function rewrittenRows(before, after, id) {
+export function rewrittenRows(before, after, id, idAfter = id) {
   const waiting = new Map();
   for (const row of after) waiting.set(row.name, [...(waiting.get(row.name) ?? []), row]);
   return before.flatMap((row) => {
     const now = waiting.get(row.name)?.shift();
     if (!now) return [{ row, now, change: "gone" }];
+    const cell = (one, index) => one.bare[index] ?? "";
     const compared = row.landed ? [1, 2] : [...Array(Math.max(row.cells.length, now.cells.length)).keys()];
-    if (compared.some((index) => comparable(row.cells[index]) !== comparable(now.cells[index]))) return [{ row, now, change: "cells" }];
-    if (row.landed && !statusMoves(row.status, now.status, id)) return [{ row, now, change: "status" }];
+    if (compared.some((index) => cell(row, index) !== cell(now, index))) return [{ row, now, change: "cells" }];
+    if (row.landed && cell(row, 3) !== cell(now, 3) && !statusMoves(row.status, now.landed ? now.status : now.bare[3], id, idAfter)) {
+      return [{ row, now, change: "status" }];
+    }
     return [];
   });
 }

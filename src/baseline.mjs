@@ -75,18 +75,20 @@ function usable(text) {
  * The baseline of the project at `root`, whose current profile is `profile`; internal to the checks. `ref` is the base
  * ref asked for (`history.base`, else origin/main). Without a commit to compare with (no git, no commit, no base ref,
  * no shared history, a shallow clone that does not reach the base, or one whose edge may hide a later meeting point of
- * HEAD and the base ref), `state` is "none", `base` is null and `degraded` says why: HEAD is not used as a baseline, and reading the base tree throws. Otherwise `state` is "first" when
- * nothing is at docaxioms.json in the base tree (a first onboarding, or one deleted by the base), "profile" when there
- * is a usable version, or "unusable" when none is (a note, and no fallback to the template; `degraded` instead, and
- * no version taken, when the base's own version is not usable, the clone is shallow and a version past an edge could
- * be the latest usable one: some edge the base reaches is not strictly below the version found, or none was found). The usable one is the base's own (a regular
+ * HEAD and the base ref), `state` is "none", `base` is null and `degraded` says why: HEAD is not used as a baseline,
+ * and reading the base tree throws. Otherwise `state` is "first" when nothing is at docaxioms.json in the base tree (a
+ * first onboarding, or one deleted by the base), "profile" when there is a usable version, or "unusable" when none is
+ * (a note, and no fallback to the template; `degraded` instead, and no version taken, when the base's own version is
+ * not usable, the clone is shallow and a version past an edge could be the latest usable one: some edge the base
+ * reaches is not strictly below the version found, or none was found). The usable one is the base's own (a regular
  * file) or else the latest usable one in `git rev-list --full-history <base> -- docaxioms.json` order (`profileCommit`,
- * with a note); `profile` is what it sets and nothing else. `has` and `read` look at the files of the base tree, as
- * stored (CRLF is not changed); `decisionRows` reads the decisions file there, with the baseline profile's
- * `decisions` settings (none when it has no such key) or, when there is no usable baseline profile, the current ones,
- * and gives none when the file is not there (a note says so when the settings are the baseline profile's). The
- * returned keys are always `state`, `base`, `ref`, `degraded`, `notes`, `profile`, `profileCommit`, `has`, `read` and
- * `decisionRows`. A path that is not written from the project's root, or a git command that fails, throws.
+ * with a note); `profile` is what it sets and nothing else. `has`, `read` and `files` (all of them, from the project's
+ * root, in one git call) look at the files of the base tree, as stored (CRLF is not changed); `decisionRows` reads the
+ * decisions file there, with the baseline profile's `decisions` settings (none when it has no such key) or, when there
+ * is no usable baseline profile, the current ones, and gives none when the file is not there (a note says so when the
+ * settings are the baseline profile's). The returned keys are always `state`, `base`, `ref`, `degraded`, `notes`,
+ * `profile`, `profileCommit`, `has`, `read`, `files` and `decisionRows`. A path that is not written from the project's
+ * root, or a git command that fails, throws.
  */
 export function readBaseline(root, profile) {
   const { base, ref, degraded: missing } = resolveBase(root, profile?.history?.base);
@@ -103,7 +105,7 @@ export function readBaseline(root, profile) {
       : base
         ? `base "${ref}" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one`
         : missing;
-    return { state: "none", base: null, ref, degraded: reason, notes: [], profile: undefined, profileCommit: undefined, has: none, read: none, decisionRows: none };
+    return { state: "none", base: null, ref, degraded: reason, notes: [], profile: undefined, profileCommit: undefined, has: none, read: none, files: none, decisionRows: none };
   }
   const notes = [];
   let state = "first";
@@ -151,6 +153,9 @@ export function readBaseline(root, profile) {
     profile: found,
     profileCommit,
     has: (path) => inTree(root, base, path),
+    files: () => git(root, ["ls-tree", "-r", "-z", base, "--", "."]).out.split("\0")
+      .filter((entry) => /^100(?:644|755) blob /.test(entry))
+      .map((entry) => entry.slice(entry.indexOf("\t") + 1)),
     read: (path) => readAt(root, base, path),
     decisionRows: () => {
       const text = settings && readAt(root, base, settings.file);

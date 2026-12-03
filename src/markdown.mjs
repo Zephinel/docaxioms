@@ -362,12 +362,14 @@ export function clash(declarations) {
 }
 
 // The parser tokens that hold a link target: the destination of an inline link or a definition (with its `<...>`, if
-// any), and the address inside an autolink `<...>`. A bare address is visible prose, so it is not a target here.
-const DESTINATIONS = new Set(["resourceDestination", "definitionDestination"]);
+// any), the label by which a reference link and its definition find each other (it is not shown), and the address
+// inside an autolink `<...>`. A bare address is visible prose, so it is not a target here.
+const DESTINATIONS = new Set(["resourceDestination", "definitionDestination", "referenceString", "definitionLabelString"]);
 const AUTOLINKS = new Set(["autolinkProtocol", "autolinkEmail"]);
 
 /**
- * `text` with the target of every link, image and link definition removed. Everything else stays: link text,
+ * `text` with the target of every link, image and link definition removed, and the label that ties a full reference
+ * link to its definition. Everything else stays: link text,
  * titles, code and prose. Comparing two such texts therefore shows whether anything other than link targets changed.
  * The positions come from the parser's own tokens. An autolink inside an image's text is part of its alternative
  * text, so it stays too.

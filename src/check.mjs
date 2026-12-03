@@ -284,14 +284,15 @@ export function logFiles(p) {
 }
 
 /**
- * A log as the guard compares it: its head, before the first heading whose text holds a date written YYYY-MM-DD, and
- * its records, from that heading on (all of it without one), each without link targets or surrounding white space.
+ * A log as the guard compares it: its head, before the line of the first heading whose text holds a date written
+ * YYYY-MM-DD (a heading in a quote or a list item too, cut where its line starts), and its records, from that line on
+ * (all of it without one), each without link targets, white space at the end of a line, or surrounding white space.
  */
 function logParts(text) {
   const lf = toLf(text).replace(/^\uFEFF/, "");
   const dated = parseMarkdown(lf).sections.filter((one) => /\d{4}-\d{2}-\d{2}/.test(one.title)).map((one) => one.node.position.start.offset);
-  const at = dated.length ? Math.min(...dated) : 0;
-  const bare = (part) => withoutLinkTargets(part).trim();
+  const at = dated.length ? lf.lastIndexOf("\n", Math.min(...dated) - 1) + 1 : 0;
+  const bare = (part) => withoutLinkTargets(part).replace(/[ \t]+$/gm, "").trim();
   return { whole: bare(lf), head: bare(lf.slice(0, at)), records: bare(lf.slice(at)) };
 }
 
@@ -696,7 +697,7 @@ const CHECKS = [
       // A missing decisions file is already reported by the decision numbers check.
       if (!p.profile.decisions || !p.isFile(p.profile.decisions.file)) return { findings: [], checked: 0 };
       const table = p.profile.decisions.file;
-      const rows = decisionRows(p).filter((row) => row.landing !== undefined);
+      const rows = decisionRows(p).filter((row) => row.landed);
       const findings = rows.flatMap(({ name, line, status, landingTargets }) => {
         const problems = [];
         const report = (code, message) => problems.push(found(code, `${name}: ${message}`, table, line));
@@ -731,19 +732,32 @@ const CHECKS = [
       const baseline = readBaseline(p.root, p.profile);
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
       const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
-      const before = baseline.decisionRows();
       const settings = p.profile.decisions;
+      // A decisions path that is there but is no file is reported by the decision numbers check; it holds no rows to
+      // compare, which is not the same as rows deleted.
+      if (settings && p.has(settings.file) && !p.isFile(settings.file)) return { findings: [], notes, checked: 0 };
+      const before = baseline.decisionRows();
       const after = settings && p.isFile(settings.file) ? decisionRows(p) : [];
-      const table = settings?.file ?? baseline.profile?.decisions?.file;
-      const id = settings?.id ?? baseline.profile?.decisions?.id;
-      const findings = rewrittenRows(before, after, id).map(({ row, now, change }) => {
-        if (change === "gone") return found("decision-deleted", `${row.name}: a decision row of the base is gone; rows are never deleted (withdraw or supersede it instead)`, table);
+      const was = baseline.profile?.decisions ?? settings;
+      const table = settings?.file ?? was?.file;
+      if (!before.length && after.length) notes.push(`the base tree has no decision rows in ${was?.file}, so no row was compared with the base`);
+      // Where the decisions file or the id prefix changed, a row of the base can be gone only by that.
+      const moved = Boolean(was && settings && (was.file !== settings.file || was.id !== settings.id));
+      const findings = rewrittenRows(before, after, was?.id, settings?.id).map(({ row, now, change }) => {
+        if (change === "gone") {
+          return found("decision-deleted", moved
+            ? `${row.name}: this row of the base is not in ${table} with the id prefix ${settings.id}; the decisions file or its id prefix changed since the base, and every row must keep its id: move all the rows, and keep their ids`
+            : `${row.name}: this row of the base is gone; rows are never deleted: put it back, and end a decision by its status instead`, table);
+        }
         if (change === "status") {
-          return found("decision-status-moved", `${row.name}: status went from "${row.status}" to "${now.status ?? ""}"; a status only moves forward: active may become superseded, partly superseded or withdrawn, partly superseded may add parts or become superseded or withdrawn, a bare withdrawn may gain its when and why, and nothing goes back to active`, table, now.line);
+          const status = now.landed ? now.status : now.bare[3];
+          return found("decision-status-moved", status
+            ? `${row.name}: its status went from "${row.status}" to "${status}"; a status moves only forward: active may become superseded, partly superseded or withdrawn; partly superseded may add parts after its own, or become superseded or withdrawn; a bare withdrawn may gain its when and why; superseded and withdrawn are final, and nothing goes back to active. Put the status back, and record a correction or a revival as a new decision`
+            : `${row.name}: its status "${row.status}" is gone; put the status cell back${now.landed ? "" : `, and keep the row from ${settings.landedSection ?? "the landed section"} on`}`, table, now.line);
         }
         return found("decision-rewritten", row.landed
-          ? `${row.name}: what was asked or what was decided changed since the base; record a new decision and mark this one superseded instead`
-          : `${row.name}: a row from before the landed section changed since the base; only its link targets may change`, table, now.line);
+          ? `${row.name}: what was asked or what was decided changed since the base; put them back as they were, and record a change as a new decision${statusForm(now.status ?? "", settings.id)?.kind === "active" ? " that supersedes this one" : ""}`
+          : `${row.name}: this row from before the landed section changed since the base; put it back as it was (only its link targets may change), and record a change as a new decision`, table, now.line);
       });
       return { findings, notes, checked: before.length };
     },
@@ -843,13 +857,15 @@ const CHECKS = [
       const baseline = readBaseline(p.root, p.profile);
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
       const isLog = logFiles(p);
-      const compared = p.all.filter((file) => isLog(file) && baseline.has(file));
+      const compared = baseline.files().filter(isLog);
       const findings = compared.flatMap((file) => {
+        if (!p.isFile(file)) return [found("log-deleted", `${file}: this log of the base is gone (deleted or moved); keep it where it was, and its records with it`, file)];
         const before = logParts(baseline.read(file));
         const now = logParts(p.read(file));
-        // Kept: the base's whole log with more after it, or its head with new records put before its records.
-        const kept = startsAt(now.whole, before.whole) || (now.head === before.head && endsAt(now.records, before.records));
-        return kept ? [] : [found("log-rewritten", `${file}: an earlier record or the head of this log changed since the base; add new entries, and a dated erratum for a mistake, instead`, file)];
+        // Kept: the base's whole log with more after it, or its head with its records whole, first or last.
+        const kept = startsAt(now.whole, before.whole)
+          || (now.head === before.head && (startsAt(now.records, before.records) || endsAt(now.records, before.records)));
+        return kept ? [] : [found("log-rewritten", `${file}: its head or an earlier record changed since the base; put them back as they were, add new records after or before the earlier ones, and correct a mistake with a dated erratum at the end`, file)];
       });
       return { findings, notes: baseline.degraded ? [baseline.degraded] : [], checked: compared.length };
     },
