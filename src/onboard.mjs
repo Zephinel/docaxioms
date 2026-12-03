@@ -382,8 +382,8 @@ function budgetFailures(p) {
  * there is no record of init; null when it could not be read, so that it is not known; `pending` and `recorded` are
  * null in the same way), everything that does not pass, what is looser than the
  * template (relaxations.mjs), and what could not be compared. Mechanical acceptance passes when `failing` is empty;
- * the rest does not change that. `governance` is the governance report (governance.mjs), null when it could not be
- * made. It does not show that what was moved is still right.
+ * the rest does not change that, and neither does `governance`, the governance report (governance.mjs). It does not
+ * show that what was moved is still right.
  */
 export async function onboard(root, given) {
   const results = await check(root, given);
@@ -454,7 +454,7 @@ export async function onboard(root, given) {
     run("budgets", [...docs, ["budgets"]], () => budgetFailures(p)),
   ].flatMap((one) => one ?? []);
   // Read only, and never a failure: what this batch changed in what governs the checks, for the owner to see.
-  const governance = run("the governance report", [[]], () => governanceReport(p), { unless: notCompared });
+  const governance = governanceReport(p, invalid.map((path) => path.map((key) => key || '""').join(".")));
   return {
     governance,
     pending: allowances?.pending ?? null,

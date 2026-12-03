@@ -197,16 +197,17 @@ try {
     // Read only: what this batch changed in what governs the checks. Not lines to copy into a docaxioms-allow block.
     if (governance) {
       const shown = (one) => JSON.stringify(one);
-      const { lines = [], removedCodeExtensions = [], core = [], decisions = [], sameBatch = [] } = governance;
+      const { baseline, lines, core, decisions, sameBatch, notes: why } = governance;
       const said = [
         ...lines.map((one) => `looser: ${shown(one)}`),
-        ...removedCodeExtensions.map((one) => `code extension removed: ${one}`),
         ...core.map((one) => `core, listed and not judged: ${shown(one)}`),
         ...decisions.map((one) => `decision row changed: ${shown(one)}`),
-        ...sameBatch.map((one) => `changed in this batch where a looser setting applies: ${one.paths.join(", ")} (${shown({ set: one.set, ...(one.files !== undefined && { files: one.files }), now: one.now })})`),
+        ...sameBatch.map(({ paths, ...one }) => `changed in this batch where ${one.set} is looser: ${paths.join(", ")}`),
       ];
-      console.log(`governance report, read only (from is the ${governance.baseline === "first" ? "template's" : "base's"} value): ${said.length ? "" : governance.baseline === "none" ? "" : "nothing changed"}`.trimEnd());
-      for (const line of [...said, ...governance.notes.map((one) => `note ${one}`)]) console.log(`  ${line}`);
+      const against = { first: "the template", profile: "the base" }[baseline];
+      const summary = said.length ? "" : against && !why.some((one) => /cannot be told/.test(one)) ? ": nothing looser or changed" : "";
+      console.log(`governance report, read only${against ? ` (against ${against}; from is its value)` : ""}${summary}`);
+      for (const line of [...said, ...why.map((one) => `note ${one}`)]) console.log(`  ${line}`);
     }
     console.log(failing.length
       ? `${failing.length} to fix before mechanical acceptance passes`
