@@ -172,8 +172,8 @@ function made(p, base, invalid) {
       }
     }
   }
-  // A list that both gained and lost names this batch, or a budget pattern whose exemptions did (or that more than one
-  // rule names), may cover more or less than before: which, its members alone cannot tell, so none of its lines is
+  // A list that both gained and lost names this batch, or a budget pattern whose rule got stricter in any part (or that
+  // more than one rule names), may cover more or less than before: which, its members alone cannot tell, so none of its lines is
   // judged looser. The same in a first onboarding, against the template.
   if (against) {
     const both = (before, after) => before.some((one) => !after.includes(one)) && after.some((one) => !before.includes(one));
@@ -181,8 +181,16 @@ function made(p, base, invalid) {
     const exempt = (profile, files) => list(rules(profile, files)[0]?.exempt);
     for (const line of lines) {
       const path = line.set.split(".");
-      const twoWay = line.set === "budgets.exempt"
+      // A budget rule is looser only when no part of it got stricter: no cap lower or new, no exemption gone.
+      const stricter = (files) => {
+        const [was, is] = [rules(against, files)[0], rules(current, files)[0]];
+        if (!was || !is) return false;
+        const cap = (key) => is[key] !== undefined && (was[key] === undefined || is[key] < was[key]);
+        return cap("maxLines") || cap("maxChars") || exempt(against, files).some((one) => !exempt(current, files).includes(one));
+      };
+      const twoWay = line.set.startsWith("budgets.") && line.files !== undefined
         ? rules(against, line.files).length > 1 || rules(current, line.files).length > 1 || both(exempt(against, line.files), exempt(current, line.files))
+          || stricter(line.files)
         : [...SETS, "codeExtensions"].includes(line.set) && both(list(normal(path, at(against, path))), list(normal(path, at(current, path))));
       if (twoWay) line.looser = false;
     }

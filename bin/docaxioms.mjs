@@ -204,9 +204,10 @@ try {
         ...decisions.map((one) => `decision row changed: ${shown(one)}`),
         ...(sameBatch ? [`base files this batch changed while ${shown(sameBatch.sets)} changed: ${shown(sameBatch.paths)}`] : []),
       ];
-      const against = { template: "the template", base: "the base" }[compared];
+      // In a first onboarding only the settings are compared with the template; old decision rows are the base's.
+      const against = { template: "settings against the template", base: "against the base" }[compared];
       const nothing = compared === "template" ? ": nothing looser than the template" : ": nothing changed";
-      console.log(`governance report, read only${against ? ` (against ${against}; from is its value)` : ""}${!said.length && complete ? nothing : ""}`);
+      console.log(`governance report, read only${against ? ` (${against}; from is its value)` : ""}${!said.length && complete ? nothing : ""}`);
       for (const line of [...said, ...why.map((one) => `note ${one}`)]) console.log(`  ${line}`);
     }
     console.log(failing.length
