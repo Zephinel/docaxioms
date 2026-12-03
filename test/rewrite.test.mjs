@@ -10,6 +10,7 @@ import { check } from "../src/check.mjs";
 
 const DECISIONS = "a decision row of the base keeps what was asked and decided, and its status only moves forward";
 const LOG = "a log keeps its head and its earlier records, adding new ones after or before them";
+const LANDING = "a decision links to where it landed, and that passage mentions it";
 
 const PROFILE = {
   entries: ["README.md"],
@@ -36,8 +37,12 @@ const TABLE = [
 ].join("\n");
 const LOGTEXT = "# Log\n\nOne entry per finished step, under its date.\n\n## 2026-12-01\n\n- built the cache, see [design](design.md)\n\n## 2026-12-02\n\n- moved the port\n";
 
-/** A repository whose base (main) holds `files`; `change` edits a branch from it; returns the two guards' results. */
-async function guard(change, { files = {}, profile = PROFILE } = {}) {
+/**
+ * A repository whose base (main) holds `files` and the profile; `change` edits a branch from it. Returns the two
+ * guards' results and the status and landing check's, and holds that the guards have their levels and, unless
+ * `notes` is set, nothing to note, so that a guard that could not compare cannot pass for one that found nothing.
+ */
+async function guard(change, { files = {}, profile = PROFILE, notes = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), "docaxioms-rewrite-"));
   try {
     const put = (file, text) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
@@ -54,12 +59,14 @@ async function guard(change, { files = {}, profile = PROFILE } = {}) {
     git("switch", "-qc", "work");
     change({ put, swap, root, git });
     const results = await check(root, profile);
-    const pick = (name) => {
+    const pick = (name, level) => {
       const one = results.find((result) => result.name === name);
       assert.deepEqual(one.errors, []);
+      assert.equal(one.level, level);
+      if (!notes && name !== LANDING) assert.deepEqual(one.notes, []);
       return { codes: one.findings.map((finding) => finding.code), messages: one.problems, notes: one.notes, checked: one.checked };
     };
-    return { decisions: pick(DECISIONS), log: pick(LOG) };
+    return { decisions: pick(DECISIONS, "gate"), log: pick(LOG, "aid"), landing: pick(LANDING, "gate") };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -97,8 +104,9 @@ for (const [name, from, to] of [
 }
 
 test("a missing cell and an empty one are the same", async () => {
-  const files = { "docs/decisions.md": TABLE.replace("| D-4 | Port default | 9090 | withdrawn | - |", "| D-4 | Port default | | withdrawn | - |") };
-  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "| D-4 | Port default | | withdrawn | - |", "| D-4 | Port default || withdrawn | - |"), { files });
+  // A row from before the landed section is compared whole: its third cell missing, then written empty.
+  const files = { "docs/decisions.md": TABLE.replace("| D-1 | Units | metric, see [the note](a.md) |", "| D-1 | Units |") };
+  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "| D-1 | Units |", "| D-1 | Units | |"), { files });
   assert.deepEqual(decisions.codes, []);
 });
 
@@ -118,6 +126,7 @@ for (const [row, from, to, allowed] of [
   ["D-3", "partly superseded (the default by D-4)", "superseded by D-6", true],
   ["D-3", "partly superseded (the default by D-4)", "withdrawn", true],
   ["D-3", "partly superseded (the default by D-4)", "partly superseded (the range by D-6)", false],
+  ["D-3", "partly superseded (the default by D-4)", "partly superseded (the default by D-40)", false],
   ["D-3", "partly superseded (the default by D-4)", "active", false],
   ["D-4", "| withdrawn | - |", "| withdrawn (2026-12-03, never used) | - |", true],
   ["D-4", "| withdrawn | - |", "| active | [design](design.md#port) |", false],
@@ -151,22 +160,76 @@ test("a row written outside a table is guarded as one", async () => {
 
 test("an id written twice is paired in order", async () => {
   const files = { "docs/decisions.md": `${TABLE}| D-5 | Again | twice | active | - |\n` };
-  const kept = await guard(({ swap }) => swap("docs/decisions.md", "| D-5 | Again | twice |", "| D-5 | Again | twice |"), { files });
+  const kept = await guard(({ swap }) => swap("docs/decisions.md", "| D-5 | Again | twice |", "| D-6 | New | one | active | - |\n| D-5 | Again | twice |"), { files });
   assert.deepEqual(kept.decisions.codes, []);
+  const swapped = await guard(({ swap }) => { swap("docs/decisions.md", "| D-5 | Name | weather | superseded by D-2 | - |\n", ""); swap("docs/decisions.md", "| D-5 | Again | twice | active | - |\n", "| D-5 | Again | twice | active | - |\n| D-5 | Name | weather | superseded by D-2 | - |\n"); }, { files });
+  assert.deepEqual(swapped.decisions.codes, ["decision-rewritten", "decision-rewritten"]);
   const changed = await guard(({ swap }) => swap("docs/decisions.md", "| D-5 | Again | twice |", "| D-5 | Again | thrice |"), { files });
   assert.deepEqual(changed.decisions.codes, ["decision-rewritten"]);
 });
 
 test("a decisions file moved with its profile keeps its rows", async () => {
   const moved = { ...PROFILE, decisions: { ...PROFILE.decisions, file: "docs/adr.md" } };
-  const { decisions } = await guard(({ git }) => git("mv", "docs/decisions.md", "docs/adr.md"), { profile: moved });
+  const { decisions } = await guard(({ git, put }) => { git("mv", "docs/decisions.md", "docs/adr.md"); put("docaxioms.json", JSON.stringify(moved)); }, { profile: moved });
   assert.deepEqual(decisions.codes, []);
   assert.equal(decisions.checked, 5);
 });
 
-test("a decisions file deleted loses every row", async () => {
+test("a decisions file deleted loses every row; one that is a folder now is the decision numbers check's to report", async () => {
   const { decisions } = await guard(({ git }) => git("rm", "-q", "docs/decisions.md"));
   assert.deepEqual(decisions.codes, Array(5).fill("decision-deleted"));
+  const folder = await guard(({ git, put }) => { git("rm", "-q", "docs/decisions.md"); put("docs/decisions.md/x.md", "x\n"); });
+  assert.deepEqual(folder.decisions.codes, []);
+});
+
+test("an id prefix changed: each side's status is read with its own prefix, and the rows it no longer names are gone", async () => {
+  const files = { "docs/decisions.md": `${TABLE}| D-12 | Mode | fast | superseded by D-2 | - |\n` };
+  const renamed = { ...PROFILE, decisions: { ...PROFILE.decisions, id: "D-1" } };
+  const { decisions } = await guard(({ swap, put }) => { swap("docs/decisions.md", "| D-12 | Mode | fast | superseded by D-2 |", "| D-12 | Mode | fast | active |"); put("docaxioms.json", JSON.stringify(renamed)); }, { files, profile: renamed });
+  assert.deepEqual(decisions.codes.sort(), [...Array(5).fill("decision-deleted"), "decision-status-moved"]);
+  assert.match(decisions.messages.find((one) => one.startsWith("D-2:")), /the decisions file or its id prefix changed/);
+});
+
+test("a status that is not valid, in a row with no landing cell, is the status check's to report", async () => {
+  const files = { "docs/decisions.md": TABLE.replace("| D-4 | Port default | 9090 | withdrawn | - |", "| D-4 | Port default | 9090 | dropped | - |") };
+  const { decisions, landing } = await guard(({ swap }) => swap("docs/decisions.md", "| D-4 | Port default | 9090 | dropped | - |", "| D-4 | Port default | 9090 | typo |"), { files });
+  assert.deepEqual(decisions.codes, []);
+  assert.ok(landing.codes.includes("decision-status"));
+});
+
+test("a row now above the landed section with the same status cell is no status move", async () => {
+  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "## Now", "## Earlier\n\nText.\n\n## Now"), { profile: { ...PROFILE, decisions: { ...PROFILE.decisions, landedSection: "## Later" } }, notes: true });
+  assert.deepEqual(decisions.codes, []);
+});
+
+test("in a first onboarding or with an unusable base profile, the base's rows are read with the current settings", async () => {
+  for (const profileText of [undefined, "{ broken"]) {
+    const { decisions } = await guard(({ swap, put }) => { swap("docs/decisions.md", "| Cache |", "| Storage |"); put("docaxioms.json", JSON.stringify(PROFILE)); }, {
+      files: { "docaxioms.json": profileText ?? "" }, notes: true,
+    });
+    assert.deepEqual(decisions.codes, ["decision-rewritten"]);
+  }
+});
+
+test("a base with no decision rows where the current table has some says so", async () => {
+  const files = { "docs/decisions.md": "# Decisions\n" };
+  const { decisions } = await guard(({ put }) => put("docs/decisions.md", TABLE), { files, notes: true });
+  assert.deepEqual(decisions.codes, []);
+  assert.match(decisions.notes.join("\n"), /no decision rows in docs\/decisions\.md/);
+});
+
+test("a reference link whose label changed, or whose definition is elsewhere, is a link target change", async () => {
+  const files = { "docs/decisions.md": TABLE.replace("| 8080 |", "| 8080, see [port][p] |").concat("\n[p]: design.md#port\n") };
+  const relabeled = await guard(({ swap }) => { swap("docs/decisions.md", "[port][p]", "[port][q]"); swap("docs/decisions.md", "[p]: design.md#port", "[q]: arch.md#port"); }, { files });
+  assert.deepEqual(relabeled.decisions.codes, []);
+  const text = await guard(({ swap }) => swap("docs/decisions.md", "[port][p]", "[harbour][p]"), { files });
+  assert.deepEqual(text.decisions.codes, ["decision-rewritten"]);
+});
+
+test("a cell is read as table text: what would start a block alone is compared as written", async () => {
+  const files = { "docs/decisions.md": TABLE.replace("| 8080 |", "| [policy]: old |") };
+  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "[policy]: old", "[policy]: new"), { files });
+  assert.deepEqual(decisions.codes, ["decision-rewritten"]);
 });
 
 test("CRLF line endings are no change", async () => {
@@ -177,7 +240,7 @@ test("CRLF line endings are no change", async () => {
 
 test("without a baseline both guards say so in a note and pass", async () => {
   const profile = { ...PROFILE, history: { ...PROFILE.history, base: "origin/main" } };
-  const { decisions, log } = await guard(({ swap }) => { swap("docs/decisions.md", "| Cache |", "| Storage |"); swap("docs/log.md", "built the cache", "built a cache"); }, { profile });
+  const { decisions, log } = await guard(({ swap }) => { swap("docs/decisions.md", "| Cache |", "| Storage |"); swap("docs/log.md", "built the cache", "built a cache"); }, { profile, notes: true });
   assert.deepEqual(decisions.codes, []);
   assert.match(decisions.notes.join("\n"), /no baseline/);
   assert.deepEqual(log.codes, []);
@@ -201,10 +264,14 @@ for (const [name, edit, rewritten] of [
   });
 }
 
-test("a log without a dated heading is all records: it may only grow at its end, and a first dated heading put before them is reported", async () => {
+test("a log without a dated heading is all records, kept first or last; a first dated heading put after its title moves the title into the head", async () => {
   const files = { "docs/log.md": "# Log\n\n- 2026-12-01: built it\n" };
   const grown = await guard(({ put }) => put("docs/log.md", "# Log\n\n- 2026-12-01: built it\n- 2026-12-02: ran it\n"), { files });
   assert.deepEqual(grown.log.codes, []);
+  const dated = await guard(({ put }) => put("docs/log.md", "# Log\n\n- 2026-12-01: built it\n\n## 2026-12-02\n\n- ran it\n"), { files });
+  assert.deepEqual(dated.log.codes, []);
+  const before = await guard(({ put }) => put("docs/log.md", "- 2026-12-02: ran it\n\n# Log\n\n- 2026-12-01: built it\n"), { files });
+  assert.deepEqual(before.log.codes, []);
   // Its title was a record of the base and is now in the head, so the base's records are no longer whole (AD-22).
   const first = await guard(({ put }) => put("docs/log.md", "# Log\n\n## 2026-12-02\n\n- ran it\n\n- 2026-12-01: built it\n"), { files });
   assert.deepEqual(first.log.codes, ["log-rewritten"]);
@@ -233,4 +300,29 @@ test("a log that the base does not have is not compared", async () => {
   const { log } = await guard(({ put }) => put("docs/log-2.md", "# Log 2\n"), { profile });
   assert.deepEqual(log.codes, []);
   assert.equal(log.checked, 1);
+});
+
+for (const [name, base, now] of [
+  ["a last line that ends in spaces, then a new record", "# Log\n\n## 2026-12-01\n\n- built the cache  \n", "# Log\n\n## 2026-12-01\n\n- built the cache  \n\n## 2026-12-02\n\n- ran it\n"],
+  ["a blank line before the records, and a new record at the end", "# Log\n\nIntro.\n\n## 2026-12-01\n\n- one\n", "# Log\n\nIntro.\n\n\n## 2026-12-01\n\n- one\n\n## 2026-12-02\n\n- two\n"],
+  ["records in a quote, and a new one first", "# Log\n\n> ## 2026-12-01\n>\n> - one\n", "# Log\n\n> ## 2026-12-02\n>\n> - two\n>\n> ## 2026-12-01\n>\n> - one\n"],
+  ["a setext dated heading, and a new record at the end", "# Log\n\n2026-12-01\n----------\n\n- one\n", "# Log\n\n2026-12-01\n----------\n\n- one\n\n2026-12-02\n----------\n\n- two\n"],
+  ["a byte order mark added", "# Log\n\n## 2026-12-01\n\n- one\n", "\uFEFF# Log\n\n## 2026-12-01\n\n- one\n"],
+  ["a reference relabeled in a record", "# Log\n\n## 2026-12-01\n\n- see [notes][a]\n\n[a]: a.md\n", "# Log\n\n## 2026-12-01\n\n- see [notes][b]\n\n[b]: b.md\n"],
+]) {
+  test(`a log with ${name} passes`, async () => {
+    const { log } = await guard(({ put }) => put("docs/log.md", now), { files: { "docs/log.md": base } });
+    assert.deepEqual(log.codes, []);
+  });
+}
+
+test("a log of the base that is deleted or moved is reported; each log a glob matches is compared", async () => {
+  const deleted = await guard(({ git }) => git("rm", "-q", "docs/log.md"));
+  assert.deepEqual(deleted.log.codes, ["log-deleted"]);
+  const moved = await guard(({ git }) => git("mv", "docs/log.md", "docs/log-old.md"), { profile: { ...PROFILE, log: "docs/log*.md" } });
+  assert.deepEqual(moved.log.codes, ["log-deleted"]);
+  const files = { "docs/log-2025.md": "# 2025\n\n## 2025-12-01\n\n- old\n" };
+  const several = await guard(({ swap }) => swap("docs/log-2025.md", "- old", "- older"), { files, profile: { ...PROFILE, log: "docs/log*.md" } });
+  assert.deepEqual(several.log.codes, ["log-rewritten"]);
+  assert.equal(several.log.checked, 2);
 });

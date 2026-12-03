@@ -334,6 +334,9 @@ ALLOWED.push(
 ALLOWED.push(
   ["a heading inside a list item does not end the open items", (p) => { p.swap("docs/todo.md", "- wind:", "- note\n\n  ## Done\n\n- wind:"); p.add("docs/todo.md", "\n## Done\n\n- rain\n"); }, { ...PROFILE, research: { ...PROFILE.research, openUntil: "## Done" } }],
 );
+ALLOWED.push(
+  ["a history file's reference link relabeled, its definition with it", ({ swap }) => { swap("docs/old/refs.md", "[Plan][p]", "[Plan][plan]"); swap("docs/old/refs.md", "[p]: ../todo.md", "[plan]: ../todo.md"); }],
+);
 for (const [name, change, profile] of ALLOWED) test(`allowed: ${name}`, async () => assert.deepEqual(await failing(change, rows(profile)), []));
 
 test("B1 regression: pin --write inside indented list and blockquote HTML blocks preserves markdown intact", async () => {
