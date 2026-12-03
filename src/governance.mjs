@@ -46,8 +46,9 @@ const shown = (path) => (path.some((key) => String(key).includes(".")) ? JSON.st
  */
 function unchanged(path, before, after, had, has) {
   if (SETS.includes(path.join("."))) return canonical(normal(path, before)) === canonical(normal(path, after));
+  // The checks' own lists read absent as empty; a project's own `x-` setting is read by its check, as it is written.
   const empty = (value) => value === undefined || (Array.isArray(value) && !value.length);
-  if (empty(before) && empty(after)) return true;
+  if (!path.some((key) => String(key).startsWith("x-")) && empty(before) && empty(after)) return true;
   return had === has && canonical(before) === canonical(after);
 }
 
@@ -141,6 +142,17 @@ function made(p, base, invalid) {
       for (const one of list(against.codeExtensions).filter((ext) => !list(current.codeExtensions).includes(ext))) {
         lines.push({ set: "codeExtensions", from: one, now: null, looser: true, path: ["codeExtensions"] });
       }
+      // A list that both gained and lost names this batch, or a budget rule whose exemptions did, may cover more or
+      // less than before: which, its members alone cannot tell, so none of its lines is judged looser.
+      const at = (profile, path) => path.reduce((one, key) => one?.[key], profile);
+      const both = (before, after) => before.some((one) => !after.includes(one)) && after.some((one) => !before.includes(one));
+      const exempt = (profile, files) => list(list(profile.budgets).find((rule) => list(rule.files).includes(files))?.exempt);
+      for (const line of lines) {
+        const path = line.set.split(".");
+        const twoWay = line.set === "budgets.exempt" ? both(exempt(against, line.files), exempt(current, line.files))
+          : [...SETS, "codeExtensions"].includes(line.set) && both(list(normal(path, at(against, path))), list(normal(path, at(current, path))));
+        if (twoWay) line.looser = false;
+      }
       // Every other change, looser or not: what the comparison with the template cannot judge is still shown.
       const was = new Map(leaves(against).map(([path, value]) => [JSON.stringify(path), value]));
       const is = new Map(leaves(current).map(([path, value]) => [JSON.stringify(path), value]));
@@ -160,8 +172,12 @@ function made(p, base, invalid) {
   if (base.state === "profile") {
     const was = base.profile.core ?? {};
     const is = p.profile.core ?? {};
-    for (const key of ["dir", "source", "version", "commit"].filter((one) => !unread(["core", one]))) {
-      if (canonical(was[key] ?? null) !== canonical(is[key] ?? null)) core.push({ set: `core.${key}`, from: was[key] ?? null, now: is[key] ?? null });
+    // The core's own fields, and a project's own `x-` setting in it, compared whole.
+    const keys = [...new Set(["dir", "source", "version", "commit", ...[...Object.keys(was), ...Object.keys(is)].filter((one) => one.startsWith("x-"))])];
+    for (const key of keys.filter((one) => !unread(["core", one]))) {
+      if ((key in was) !== (key in is) || canonical(was[key]) !== canonical(is[key])) {
+        core.push({ set: shown(["core", key]), ...(key in was && { from: was[key] ?? null }), ...(key in is && { now: is[key] ?? null }) });
+      }
     }
     if (!unread(["core", "files"])) for (const name of [...new Set([...Object.keys(was.files ?? {}), ...Object.keys(is.files ?? {})])].sort()) {
       if (was.files?.[name] !== is.files?.[name]) core.push({ set: "core.files", files: name, from: was.files?.[name] ?? null, now: is.files?.[name] ?? null });
@@ -177,9 +193,13 @@ function made(p, base, invalid) {
   else if (is) decisions = changedRows(base.decisionRows(), decisionRows(p));
   // Same batch: which checks a changed setting reaches cannot be told one setting at a time, so the base's files this
   // batch changed are named once beside the settings that changed. A path listed as gone is exempt.
-  // The core's folder is a setting too: what is under it is not a current document, also in a first onboarding.
-  // A core folder not set is none to the checks, in the template too.
-  const moved = against && !unread(["core", "dir"]) && (against.core?.dir ?? null) !== (p.profile.core?.dir ?? null) ? [{ set: "core.dir" }] : [];
+  // The core's folder is a setting too: what is under it is not a current document, also in a first onboarding (a
+  // folder not set is none, in the template too). So is a pinned copy added or removed, which is not a document the
+  // checks read, and a project's own setting in the core; a new hash for a pinned copy is not.
+  const moved = [
+    ...(against && !unread(["core", "dir"]) && (against.core?.dir ?? null) !== (p.profile.core?.dir ?? null) ? [{ set: "core.dir" }] : []),
+    ...core.filter((line) => line.set.startsWith("core.x-") || line.set.startsWith('["core"') || (line.set === "core.files" && (line.from === null || line.now === null))),
+  ];
   const sets = [...new Set([...compared.filter((line) => line.set !== "gonePaths"), ...moved].map((line) => line.set))];
   const paths = sets.length ? touchedFiles(p, base).filter((file) => file !== PROFILE) : [];
   const sameBatch = paths.length ? { sets, paths } : null;

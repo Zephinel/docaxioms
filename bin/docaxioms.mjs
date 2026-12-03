@@ -202,7 +202,7 @@ try {
         ...lines.map(({ looser, ...one }) => `${looser ? "looser" : "changed"}: ${shown(one)}`),
         ...core.map((one) => `core, listed and not judged: ${shown(one)}`),
         ...decisions.map((one) => `decision row changed: ${shown(one)}`),
-        ...(sameBatch ? [`base files this batch changed while ${sameBatch.sets.join(", ")} changed: ${sameBatch.paths.join(", ")}`] : []),
+        ...(sameBatch ? [`base files this batch changed while ${shown(sameBatch.sets)} changed: ${shown(sameBatch.paths)}`] : []),
       ];
       const against = { first: "the template", profile: "the base" }[baseline];
       const nothing = baseline === "first" ? ": nothing looser than the template" : ": nothing changed";
