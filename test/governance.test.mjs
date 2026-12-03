@@ -361,7 +361,8 @@ test("an invalid core field leaves the other core fields compared", () => {
   const given = { ...PROFILE, core: { ...PROFILE.core, dir: "manual", version: 7 } };
   const out = report(({ put }) => { put("manual/a.md", "# B\n"); return given; }, { files: { "manual/a.md": "# A\n" }, invalid: invalidSettings(given) });
   assert.deepEqual(out.core.map((one) => one.set), ["core.dir"]);
-  assert.deepEqual(out.sameBatch, { sets: ["core.dir"], paths: ["manual/a.md"] });
+  // The invalid field may have changed too, so it is named beside the folder.
+  assert.deepEqual(out.sameBatch, { sets: ["core.dir", "core.version"], paths: ["manual/a.md"] });
 });
 
 test("an empty object or an empty set of names reads as none", () => {
@@ -540,4 +541,46 @@ test("a budget rule over more files, or a card with a new cap, is a change; an e
   assert.deepEqual(added.lines.filter((one) => one.set === "budgets.exempt").map((one) => one.looser), [true]);
   const raised = report(() => ({ ...PROFILE, budgets: [{ files: "docs/*.md", maxLines: 100, maxChars: 900 }] }), { files: { "docaxioms.json": JSON.stringify({ ...PROFILE, budgets: [{ files: "docs/*.md", maxLines: 100, maxChars: 500 }] }) } });
   assert.deepEqual(raised.lines.filter((one) => one.set === "budgets.maxChars").map((one) => one.looser), [true]);
+});
+
+test("an invalid budget rule beside a valid one still names the files this batch changed", async () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-governance-"));
+  try {
+    const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+    const base = { entries: ["README.md"], history: { dir: "docs/old", banner: "OLD", erratum: "## E ", base: "main" }, budgets: [{ files: "docs/*.md", maxLines: 100 }, { files: "notes/*.md", maxLines: 100 }] };
+    mkdirSync(join(root, "docs"));
+    writeFileSync(join(root, "README.md"), "# p\n");
+    writeFileSync(join(root, "docs/a.md"), "# A\n");
+    writeFileSync(join(root, "docaxioms.json"), JSON.stringify(base));
+    git("init", "-q", "-b", "main");
+    git("add", "-A");
+    git("commit", "-qm", "base");
+    git("switch", "-qc", "work");
+    writeFileSync(join(root, "docs/a.md"), "# A\n\nmore\n");
+    const given = { ...base, budgets: [{ files: "docs/*.md", maxLines: 200 }, { files: "notes/*.md", maxLines: "100" }] };
+    writeFileSync(join(root, "docaxioms.json"), JSON.stringify(given));
+    const out = (await onboard(root, given)).governance;
+    assert.deepEqual(out.sameBatch, { sets: ["budgets"], paths: ["docs/a.md"] }, JSON.stringify(out));
+    assert.equal(out.complete, false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("an exemption pattern written as its default is no change", () => {
+  const out = report(() => ({ ...PROFILE, pathExempt: "^$", codeDocExempt: "^$", decisions: { ...PROFILE.decisions, citeExempt: "^$" } }));
+  assert.deepEqual(out.lines, []);
+});
+
+test("a budget rule narrowed to fewer files, or a card moved, beside a raised cap is a change", () => {
+  const was = { ...PROFILE, budgets: [{ files: ["docs/*.md", "notes/*.md"], maxLines: 100 }], card: { file: "CURRENT.md", maxLines: 100 } };
+  const out = report(() => ({ ...PROFILE, budgets: [{ files: "docs/*.md", maxLines: 200 }], card: { file: "STAGE.md", maxLines: 200 } }), { files: { "docaxioms.json": JSON.stringify(was) } });
+  const caps = out.lines.filter((one) => one.set === "budgets.maxLines" || one.set === "card.maxLines");
+  assert.ok(caps.length && caps.every((one) => !one.looser), JSON.stringify(out.lines));
+  const card = report(() => ({ ...PROFILE, card: { file: "CURRENT.md", maxLines: 200 } }), { files: { "docaxioms.json": JSON.stringify({ ...PROFILE, card: { file: "CURRENT.md", maxLines: 100 } }) } });
+  assert.deepEqual(card.lines, [{ set: "card.maxLines", from: 100, now: 200, looser: true }]);
+});
+
+test("a profile that stops naming its decisions file says so", () => {
+  const { decisions, ...bare } = PROFILE;
+  const out = report(() => bare);
+  assert.ok(out.notes.some((one) => /names no decisions file now/.test(one)), JSON.stringify(out.notes));
 });

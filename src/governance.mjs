@@ -53,6 +53,8 @@ const shown = (path) => (path.some((key) => String(key).includes(".")) ? JSON.st
  */
 function unchanged(path, before, after, had, has) {
   if ([...SETS, "budgets"].includes(path.join("."))) return canonical(normal(path, before)) === canonical(normal(path, after));
+  // An exemption pattern not set is "^$", which exempts nothing.
+  if (PATTERNS.includes(path.join("."))) return (before ?? "^$") === (after ?? "^$");
   // The checks' own lists read absent as empty; a project's own `x-` setting is read by its check, as it is written.
   const empty = (value) => value === undefined || (Array.isArray(value) && !value.length);
   if (!path.some((key) => String(key).startsWith("x-")) && empty(before) && empty(after)) return true;
@@ -148,6 +150,7 @@ function made(p, base, invalid) {
     // A name added or removed only in its spelling (a log's `./`, a gone folder's `/`) is the same to the checks.
     const respelt = (line) => {
       const path = line.set.split(".");
+      if (PATTERNS.includes(line.set)) return (at(against, path) ?? "^$") === (at(current, path) ?? "^$");
       if (!SETS.includes(line.set)) return false;
       const [before, after] = [normal(path, at(against, path)), normal(path, at(current, path))];
       const one = (value) => normal(path, value)[0];
@@ -172,8 +175,8 @@ function made(p, base, invalid) {
       }
     }
   }
-  // A list that both gained and lost names this batch, or a budget pattern whose rule got stricter in any part (or that
-  // more than one rule names), may cover more or less than before: which, its members alone cannot tell, so none of its lines is
+  // A list that both gained and lost names this batch, a budget pattern that more than one rule names, or a rule of
+  // several parts that did not go one way (below), may cover more or less than before: which, its members alone cannot tell, so none of its lines is
   // judged looser. The same in a first onboarding, against the template.
   if (against) {
     const both = (before, after) => before.some((one) => !after.includes(one)) && after.some((one) => !before.includes(one));
@@ -222,7 +225,8 @@ function made(p, base, invalid) {
   let decisions = [];
   if (unread(["decisions", "file"]) || unread(["decisions", "id"])) unknown("the decisions setting is not valid, so the old decision rows were not compared");
   else if (was && is && (was.file !== is.file || was.id !== is.id)) unknown("the decisions file or its id prefix changed, so the old decision rows were not compared here");
-  else if (was && (!is || !p.isFile(is.file))) unknown("there is no decisions file now, so the old decision rows were not compared here");
+  else if (was && !is) unknown("the profile names no decisions file now, so the old decision rows were not compared here");
+  else if (was && !p.isFile(is.file)) unknown("there is no decisions file now, so the old decision rows were not compared here");
   else if (is && base.state === "profile" && !base.profile.decisions) unknown("the base profile sets no decisions file, so the old decision rows were not compared here");
   else if (is) decisions = changedRows(base.decisionRows(), decisionRows(p));
   // Same batch: which checks a changed setting reaches cannot be told one setting at a time, so the base's files this
@@ -241,7 +245,8 @@ function made(p, base, invalid) {
       && ((key in before) !== (key in after) || canonical(before[key]) !== canonical(after[key]))).map((key) => shown(["core", key])),
   ].map((set) => ({ set }));
   // A path listed as gone is exempt from the same-batch rule: a batch that changed nothing else has no same-batch list.
-  const changed = [...new Set([...compared, ...moved].map((line) => line.set))].sort();
+  // A setting that is not valid may have changed too: its lines are unknown, but the files this batch changed are named.
+  const changed = [...new Set([...compared, ...moved].map((line) => line.set).concat(invalid.map(shown)))].sort();
   const sets = changed.some((set) => set !== "gonePaths") ? changed : [];
   const paths = sets.length ? touchedFiles(p, base).filter((file) => file !== PROFILE) : [];
   const sameBatch = paths.length ? { sets, paths } : null;
