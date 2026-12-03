@@ -1,0 +1,20 @@
+# Review brief: W2, reading the baseline (docaxioms, branch w2-baseline, round 4)
+
+You are a read-only reviewer. Your tools cannot write: do not build, run tests or create temporary folders; read the code and compute in your head. Say what you checked and what you could not check. If you wait on anything, say so in one line.
+
+Repo: /Users/rexxin/Development/docaxioms, branch w2-baseline, commit ac9f29d on top of main 71acf09. Spec, scope and consumers as in research/design/w2-review2.md (its "Spec" section). The whole W2 diff of src and test is in /private/tmp/claude-501/-Users-rexxin-Development-docaxioms/3c897a8d-0581-4a92-b548-9162ad49212c/scratchpad/w2-diff-all.patch; the round-3 fixes alone (src, test, the W2 note in research/design/modes-impl.md) are in /private/tmp/claude-501/-Users-rexxin-Development-docaxioms/3c897a8d-0581-4a92-b548-9162ad49212c/scratchpad/w2-diff-r3fix.patch. Read those files instead of running git. Earlier rounds: research/design/pi-w2-1.md, codex-w2-2.md, pi-w2-2.md, codex-w2-3.md, pi-w2-3.md; the round-3 brief research/design/w2-review3.md lists what round 2 changed.
+
+## Round 3 and what was done (ac9f29d)
+- codex P1 (shallow: an older usable version found before the edge while a newer one is past it) and codex P2 (the repository-wide shallow flag fires for an unrelated shallow branch): one rule. When the base's own profile is not usable, `cutShort` reads the shallow file (`git rev-parse --git-path shallow`) and asks whether any edge commit is the base or an ancestor of it (`git merge-base --is-ancestor`). If so, no search is made: `state` "unusable", no profile, `degraded` names `git fetch --unshallow`, no note. Tests: depth-2 merge where the newer version is past the edge (shallow degraded, full finds it); an unrelated branch fetched with depth 1 (ordinary note, not degraded).
+- Pi P2 (`gonePaths` allows "src/legacy/", and `has` threw on it): one trailing "/" names a folder; only a folder is found there, so `has` is false and `read` undefined; other spellings still throw.
+- codex/Pi P3: a folder at docaxioms.json has its own test now. Pi P3 (git older than 2.15 lacks `--is-shallow-repository`): no longer used. Wording in the note fixed (`./docaxioms.json`, the path rule, the shallow consequence).
+Not acted on, with reasons:
+- Pi P2 (a shallow clone deep enough to cover every profile commit should give the plain note): a clone cannot know there is no usable version past its edge (for example a profile deleted and later re-added broken, as in the existing test "a version that deleted it is skipped too"), so the search is incomplete and reported as degraded; the note says `check --require-base` then needs the whole history. This is stricter than section 3's "一份都没有只出 note", which is read as applying to a complete search.
+- Pi P3 (mode 100664): git writes such entries as 100644, even through `git mktree` (checked), so it cannot arise from current git.
+- Pi P3 (a repository-root path in a subproject answers false): the contract is "from the project's root", stated in the doc comment and the note; consumers in check.mjs already work with project-root paths.
+
+## What to look for
+First verify the round-3 fixes: right and complete, nothing new broken (for example: `cutShort` in a linked worktree, a shallow file with grafted commits that are not objects any more, `--git-path` output that is absolute or relative, the trailing-slash rule against `has`/`read`/`decisionRows` callers, the decisions note when the search is skipped). Then look for new P0/P1 anywhere in W2. Do not report again what earlier rounds found unless the fix is wrong or incomplete; items not acted on may be argued only with a concrete wrong result in ordinary use that the reason above does not cover.
+
+## Severity and output
+P0 data loss or security; P1 wrong behaviour in ordinary use; P2 rare or minor; P3 wording. For each finding: severity, file:line, the concrete input and the wrong result, and a fix. End with one line: "P1 or worse: N".
