@@ -425,7 +425,9 @@ test("in a first onboarding a list changed both ways is not looser, and a pinned
   const now = { ...template, history: { ...template.history, base: "main" }, entries: ["docs/README.md", "docs/guide.md"], core: { files: { "docs/a.md": HASH("f") } }, init: { docs: "docs" } };
   const out = report(({ swap }) => { swap("docs/a.md", "A", "B"); return now; }, { files: { "docaxioms.json": undefined } });
   assert.equal(out.baseline, "first");
-  assert.ok(out.lines.filter((one) => one.set === "entries").every((one) => !one.looser), JSON.stringify(out.lines));
+  assert.deepEqual(out.lines.filter((one) => one.set === "entries").map(({ from, now, looser }) => [from, now, looser]).sort(), [
+    ["AGENTS.md", null, false], ["README.md", null, false], [null, "docs/guide.md", false],
+  ].sort(), JSON.stringify(out.lines));
   assert.ok(out.sameBatch?.sets.includes("core.files") && out.sameBatch.paths.includes("docs/a.md"), JSON.stringify(out));
 });
 
@@ -434,11 +436,52 @@ test("two base rules over one pattern leave its exemptions unjudged, in either o
     const rules = [{ files: "docs/*.md", maxLines: 100, exempt: ["docs/a.md"] }, { files: "docs/*.md", maxLines: 100, exempt: ["docs/*.md"] }];
     const was = { ...PROFILE, budgets: order.map((one) => rules[one]) };
     const out = report(() => ({ ...PROFILE, budgets: [rules[0]] }), { files: { "docaxioms.json": JSON.stringify(was) } });
-    assert.ok(out.lines.every((one) => one.set !== "budgets.exempt" || !one.looser), JSON.stringify(out.lines));
+    const exempt = out.lines.filter((one) => one.set === "budgets.exempt");
+    assert.ok(exempt.length && exempt.every((one) => !one.looser), JSON.stringify(out.lines));
   }
 });
 
 test("a gone path changed beside another setting is named with it", () => {
   const out = report(({ swap }) => { swap("vendor/v.md", "V", "W"); return { ...PROFILE, ignore: ["build", "vendor"], gonePaths: ["src/older"] }; });
   assert.deepEqual(out.sameBatch, { sets: ["gonePaths", "ignore"], paths: ["vendor/v.md"] });
+});
+
+test("an invalid history setting leaves the base unknown, and nothing is compared", () => {
+  const given = { ...PROFILE, history: { ...PROFILE.history, banner: 7 }, card: { maxLines: 60 } };
+  const out = report(() => given, { invalid: invalidSettings(given) });
+  assert.equal(out.baseline, "none");
+  assert.deepEqual([out.lines, out.complete], [[], false]);
+  assert.match(out.notes[0], /history setting is not valid/);
+});
+
+test("in a first onboarding with an invalid documents folder, the template is not known", () => {
+  const given = { ...PROFILE, init: { docs: 7 } };
+  const out = report(() => given, { files: { "docaxioms.json": undefined }, invalid: invalidSettings(given) });
+  assert.equal(out.baseline, "first");
+  assert.deepEqual([out.lines, out.complete], [[], false]);
+  assert.ok(out.notes.some((one) => /which template to compare with is not known/.test(one)), JSON.stringify(out.notes));
+});
+
+test("a history role added compares its base with origin/main", () => {
+  const { history, ...bare } = PROFILE;
+  const out = report(() => PROFILE, { files: { "docaxioms.json": JSON.stringify(bare) } });
+  assert.ok(out.lines.some((one) => one.set === "history.base" && one.from === "origin/main" && one.now === "main"), JSON.stringify(out.lines));
+});
+
+test("a pin named like an object's own property is compared as a pin", () => {
+  const was = { ...PROFILE, core: { ...PROFILE.core, files: {} } };
+  const out = report(() => ({ ...PROFILE, core: { ...PROFILE.core, files: { toString: HASH("a") } } }), { files: { "docaxioms.json": JSON.stringify(was) } });
+  assert.deepEqual(out.core, [{ set: "core.files", files: "toString", from: null, now: HASH("a") }]);
+});
+
+test("a base profile without decisions leaves the old rows uncompared, and says so", () => {
+  const { decisions, ...bare } = PROFILE;
+  const out = report(({ swap }) => { swap("docs/decisions.md", "| active |", "| withdrawn |"); return PROFILE; }, { files: { "docaxioms.json": JSON.stringify(bare) } });
+  assert.equal(out.complete, false);
+  assert.ok(out.notes.some((one) => /base profile sets no decisions file/.test(one)), JSON.stringify(out.notes));
+});
+
+test("a budget rule written another way the checks read the same is no change", () => {
+  const out = report(({ swap }) => { swap("docs/a.md", "A", "B"); return { ...PROFILE, budgets: [{ files: ["docs/*.md"], maxLines: 100, exempt: [] }] }; });
+  assert.deepEqual([out.lines, out.sameBatch], [[], null]);
 });
