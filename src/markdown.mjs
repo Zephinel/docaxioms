@@ -365,37 +365,29 @@ export function clash(declarations) {
 // is written twice, so no text reads as a mark.
 const MARK = { link: "\u0001[", image: "\u0001!", title: "\u0001\"", end: "\u0001]", definition: "\u0001:", autolink: "\u0001<", footnote: "\u0001^" };
 const escapeMarks = (text) => text.replaceAll("\u0001", "\u0001\u0001");
-// Text a mark carries (a title, a footnote) holds no line break, so that it never reads as a break in the text.
+// Text a mark carries (a title) holds no line break, so that it never reads as a break in the text.
 const carried = (text) => escapeMarks(text).replaceAll("\n", "\u0001n").replaceAll("\r", "\u0001r");
 // How a reference label finds its definition: case and runs of white space do not count.
-/** A footnote's text as the reader sees it, white space runs as one space: what a call to it shows. */
-export function footnoteText(node) {
-  return toString(node).replace(/\s+/g, " ").trim();
-}
-
 /**
  * What of `text` is a link's target rather than what it shows, as [start, end, mark] in order, from the parser's own
  * tokens. A link or an image (inline, or a reference in any form, `[a][p]`, `[a][]` or `[a]`) keeps its text; the rest
  * of it (the brackets, the destination, the reference label) becomes marks that carry its title as the parser read it,
- * wherever and however it is written. A footnote call becomes a mark that carries the text of its footnote. A link
- * definition, an autolink `<...>` (not one inside an image's text, which is alternative text) and the label of a
- * footnote definition are wholly targets. A link or footnote call that does not resolve is text, and stays as written.
+ * wherever and however it is written. A link definition, an autolink `<...>` (not one inside an image's text, which is
+ * alternative text) and the label of a footnote call or definition are wholly targets: a footnote call is a reference,
+ * and its footnote is compared where it is written. A link or footnote call that does not resolve is text, and stays as written.
  * A bare address is visible prose, so it is not a target here.
  */
 export function linkTargetRanges(text) {
   const entered = tokensOf(text);
-  // What the reader sees of a link's target, as the parser resolved it: by where the link or the footnote call starts.
+  // The title the reader sees of a link, as the parser resolved it: by where the link starts.
   const shown = new Map();
   const titles = new Map();
-  const notes = new Map();
   const tree = treeOf(text);
   visit(tree, "definition", (node) => { if (!titles.has(node.identifier)) titles.set(node.identifier, node.title ?? ""); });
-  visit(tree, "footnoteDefinition", (node) => { if (!notes.has(node.identifier)) notes.set(node.identifier, footnoteText(node)); });
   visit(tree, (node) => {
     const at = node.position?.start.offset;
     if (node.type === "link" || node.type === "image") shown.set(at, node.title ?? "");
     else if (node.type === "linkReference" || node.type === "imageReference") shown.set(at, titles.get(node.identifier) ?? "");
-    else if (node.type === "footnoteReference") shown.set(at, notes.get(node.identifier) ?? "");
   });
   const ranges = [];
   const imageTexts = [];
@@ -410,8 +402,7 @@ export function linkTargetRanges(text) {
       if (waiting.type === "image") imageTexts.push(token);
       waiting = undefined;
     } else if (type === "definition") ranges.push([token.start, token.end, MARK.definition]);
-    else if (type === "gfmFootnoteCall") ranges.push([token.start, token.end, `${MARK.footnote}${carried(shown.get(token.start) ?? "")}${MARK.end}`]);
-    else if (type === "gfmFootnoteDefinitionLabel") ranges.push([token.start, token.end, MARK.footnote]);
+    else if (type === "gfmFootnoteCall" || type === "gfmFootnoteDefinitionLabel") ranges.push([token.start, token.end, MARK.footnote]);
     else if (type === "autolink") ranges.push([token.start, token.end, MARK.autolink]);
   }
   const inImageText = (range) => range[2] === MARK.autolink && imageTexts.some((one) => range[0] >= one.start && range[1] <= one.end);

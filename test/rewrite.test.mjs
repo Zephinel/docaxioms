@@ -529,10 +529,12 @@ test("a reference finds its definition as the parser does: a no-break space is p
   assert.deepEqual(decisions.codes, ["decision-rewritten"]);
 });
 
-test("a footnote call pointed at another footnote is a change", async () => {
-  const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [^disk] |")}\n[^disk]: kept on disk\n[^mem]: kept in memory\n` };
-  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "[^disk] |", "[^mem] |"), { files });
-  assert.deepEqual(decisions.codes, ["decision-rewritten"]);
+test("a footnote call is a reference: pointed at another footnote it reads the same, as its footnotes are compared where they are", async () => {
+  const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [^disk] |")}\n[^disk]: kept on <https://old.example/>\n[^mem]: kept in memory\n` };
+  const repointed = await guard(({ swap }) => swap("docs/decisions.md", "[^disk] |", "[^mem] |"), { files });
+  assert.deepEqual(repointed.decisions.codes, []);
+  const logged = await guard(({ put }) => put("docs/log.md", "# Log\n\n## 2026-12-01\n\n- see [^s]\n\n[^s]: at <https://new.example/>\n"), { files: { "docs/log.md": "# Log\n\n## 2026-12-01\n\n- see [^s]\n\n[^s]: at <https://old.example/>\n" } });
+  assert.deepEqual(logged.log.codes, []);
 });
 
 test("a link at a file the base's profile did not name as its decisions file is no lost decisions file", async () => {
@@ -544,21 +546,20 @@ test("a link at a file the base's profile did not name as its decisions file is 
   assert.deepEqual(decisions.codes, []);
 });
 
-test("a submodule is found whatever case the profile spells its folder in, on a volume that ignores case", async (t) => {
+test("a decisions file the profile spells in another case than git does is not the repository's own file", async (t) => {
   const probe = mkdtempSync(join(tmpdir(), "docaxioms-case-"));
   writeFileSync(join(probe, "a"), "");
   const ignoresCase = existsSync(join(probe, "A"));
   rmSync(probe, { recursive: true, force: true });
   if (!ignoresCase) return t.skip("this volume tells case apart");
   const spelled = { ...PROFILE, decisions: { ...PROFILE.decisions, file: "Docs/decisions.md" } };
-  const { decisions } = await guard(({ git, root, put }) => {
-    put("docaxioms.json", JSON.stringify(spelled));
-    git("rm", "-r", "-q", "--cached", "docs");
-    const sub = (...args) => execFileSync("git", ["-C", join(root, "docs"), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
-    sub("init", "-q");
-    sub("add", "-A");
-    sub("commit", "-qm", "docs");
-    git("add", "docs");
-  }, { profile: spelled, notes: true });
+  const { decisions } = await guard(({ put }) => put("docaxioms.json", JSON.stringify(spelled)), { profile: spelled, notes: true });
   assert.deepEqual(decisions.codes, ["decision-file-linked"]);
+});
+
+test("a decisions file git has stays the repository's own when .gitignore names it, and is not once git no longer has it", async () => {
+  const { decisions } = await guard(({ put }) => put(".gitignore", "docs/decisions.md\n"));
+  assert.deepEqual(decisions.codes, []);
+  const untracked = await guard(({ put, git }) => { put(".gitignore", "docs/decisions.md\n"); git("rm", "-q", "--cached", "docs/decisions.md"); });
+  assert.deepEqual(untracked.decisions.codes, ["decision-file-linked"]);
 });
