@@ -123,7 +123,7 @@ test("a decision row of the base changed or removed is listed; a new row is not"
 test("a first onboarding is compared with the template, and says so", () => {
   const out = report(() => ({ ...PROFILE, init: { docs: "docs" } }), { files: { "docaxioms.json": undefined } });
   assert.equal(out.baseline, "first");
-  assert.ok(out.notes.some((one) => /first onboarding: compared with the template/.test(one)));
+  assert.ok(out.notes.some((one) => /first onboarding: settings compared with the template/.test(one)));
   assert.ok(out.lines.some((one) => one.set === "ignore" && one.now === "build"));
 });
 
@@ -526,4 +526,18 @@ test("a budget cap raised while its rule lost an exemption is a change, not a lo
 test("a valid first onboarding compares its settings with the template", () => {
   const out = report(() => ({ ...PROFILE, init: { docs: "docs" } }), { files: { "docaxioms.json": undefined } });
   assert.equal(out.compared, "template");
+});
+
+test("a budget rule over more files, or a card with a new cap, is a change; an exemption added alone is looser", () => {
+  const out = report(({ put }) => {
+    put("notes/final.md", "# F2\n");
+    return { ...PROFILE, budgets: [{ files: ["docs/*.md", "notes/*.md"], maxLines: 100, exempt: "notes/draft.md" }], card: { file: "CURRENT.md", maxLines: 200, maxChars: 90 } };
+  }, { files: { "notes/final.md": "# F\n", "docaxioms.json": JSON.stringify({ ...PROFILE, card: { file: "CURRENT.md", maxLines: 100 } }) } });
+  assert.ok(out.lines.some((one) => one.set === "budgets.exempt") && out.lines.some((one) => one.set === "card.maxLines"), JSON.stringify(out.lines));
+  assert.ok(out.lines.every((one) => !/^(budgets|card)\./.test(one.set) || !one.looser), JSON.stringify(out.lines));
+  assert.ok(out.sameBatch?.paths.includes("notes/final.md"), JSON.stringify(out.sameBatch));
+  const added = report(() => ({ ...PROFILE, budgets: [{ files: "docs/*.md", maxLines: 100, exempt: ["docs/a.md"] }] }));
+  assert.deepEqual(added.lines.filter((one) => one.set === "budgets.exempt").map((one) => one.looser), [true]);
+  const raised = report(() => ({ ...PROFILE, budgets: [{ files: "docs/*.md", maxLines: 100, maxChars: 900 }] }), { files: { "docaxioms.json": JSON.stringify({ ...PROFILE, budgets: [{ files: "docs/*.md", maxLines: 100, maxChars: 500 }] }) } });
+  assert.deepEqual(raised.lines.filter((one) => one.set === "budgets.maxChars").map((one) => one.looser), [true]);
 });
