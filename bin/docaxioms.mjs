@@ -197,15 +197,15 @@ try {
     // Read only: what this batch changed in what governs the checks. Not lines to copy into a docaxioms-allow block.
     if (governance) {
       const shown = (one) => JSON.stringify(one);
-      const { baseline, lines, core, decisions, sameBatch, notes: why, complete } = governance;
+      const { compared, lines, core, decisions, sameBatch, notes: why, complete } = governance;
       const said = [
         ...lines.map(({ looser, ...one }) => `${looser ? "looser" : "changed"}: ${shown(one)}`),
         ...core.map((one) => `core, listed and not judged: ${shown(one)}`),
         ...decisions.map((one) => `decision row changed: ${shown(one)}`),
         ...(sameBatch ? [`base files this batch changed while ${shown(sameBatch.sets)} changed: ${shown(sameBatch.paths)}`] : []),
       ];
-      const against = { first: "the template", profile: "the base" }[baseline];
-      const nothing = baseline === "first" ? ": nothing looser than the template" : ": nothing changed";
+      const against = { template: "the template", base: "the base" }[compared];
+      const nothing = compared === "template" ? ": nothing looser than the template" : ": nothing changed";
       console.log(`governance report, read only${against ? ` (against ${against}; from is its value)` : ""}${!said.length && complete ? nothing : ""}`);
       for (const line of [...said, ...why.map((one) => `note ${one}`)]) console.log(`  ${line}`);
     }

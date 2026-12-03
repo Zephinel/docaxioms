@@ -7,14 +7,14 @@ import { baseline as templateOf, canonical, differences } from "./relaxations.mj
 
 const list = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
 const NO_BASELINE = "there is no baseline, so what this batch changed cannot be told";
-const EMPTY = { lines: [], core: [], decisions: [], sameBatch: null, complete: false };
+const EMPTY = { compared: null, lines: [], core: [], decisions: [], sameBatch: null, complete: false };
 const PROFILE = "docaxioms.json";
 // The core is listed in a section of its own; a code extension added only adds checks, and one removed is a line.
 const OWN = (path) => path[0] === "core" || path[0] === "codeExtensions";
 // Settings that are a set of names however they are written: one name or a list, in any order.
 const SETS = ["ignore", "gonePaths", "entries", "pathPrefixes", "log", "garden.exempt"];
 // What `differences()` reports with no way to tell looser from stricter: a scope, or where a role is.
-const UNJUDGED = /^(reachable|log|decisions\.(file|id|landedSection)|research\.(dir|items)|history\.|card\.file)/;
+const UNJUDGED = /^(reachable|log|entries$|decisions\.(file|id|landedSection)|research\.(dir|items)|history\.|card\.file)/;
 // An exemption written as one pattern: a new one lets more through, another one in its place may let less.
 const PATTERNS = ["pathExempt", "codeDocExempt", "decisions.citeExempt"];
 // One setting inside another, either way round, as onboard reads an invalid one.
@@ -129,7 +129,7 @@ function made(p, base, invalid) {
   const notes = [...(base.degraded ? [base.degraded] : []), ...base.notes];
   let complete = !base.degraded;
   const unknown = (note) => { notes.push(note); complete = false; };
-  if (base.state === "first") notes.push("the base has no docaxioms.json, a first onboarding: compared with the template");
+
   if (base.state === "unusable") unknown("the base has no usable docaxioms.json, so what this batch changed in it cannot be told");
   // A setting the checks drop as invalid is unknown, not absent (A6): nothing under it is compared, and it is named.
   const unread = (path) => invalid.some((one) => covers(one, path));
@@ -137,10 +137,12 @@ function made(p, base, invalid) {
   // A first onboarding is compared with the template of the documents folder init recorded; when that record is not
   // valid, which template is not known.
   const folderUnknown = base.state === "first" && unread(["init", "docs"]);
+  if (base.state === "first" && !folderUnknown) notes.push("the base has no docaxioms.json, a first onboarding: compared with the template");
   if (folderUnknown) unknown("the documents folder init recorded is not valid, so which template to compare with is not known");
   const against = base.state === "profile" ? effective(base.profile, p.profile)
     : base.state === "first" && !folderUnknown ? templateOf(p).template : undefined;
-  const current = base.state === "profile" ? effective(p.profile, base.profile) : p.profile;
+  // The default base is filled on the side compared with only, so that a role the batch removed stays absent.
+  const current = base.state === "profile" ? effective(p.profile) : p.profile;
   const lines = [];
   if (against) {
     // A name added or removed only in its spelling (a log's `./`, a gone folder's `/`) is the same to the checks.
@@ -232,11 +234,13 @@ function made(p, base, invalid) {
   const sets = changed.some((set) => set !== "gonePaths") ? changed : [];
   const paths = sets.length ? touchedFiles(p, base).filter((file) => file !== PROFILE) : [];
   const sameBatch = paths.length ? { sets, paths } : null;
-  return { baseline: base.state, lines: compared, core, decisions, sameBatch, notes, complete };
+  const with_ = base.state === "profile" ? "base" : against ? "template" : null;
+  return { baseline: base.state, compared: with_, lines: compared, core, decisions, sameBatch, notes, complete };
 }
 
 /**
- * { baseline, lines, core, decisions, sameBatch, notes, complete } for project `p`; `invalid` holds the settings of
+ * { baseline, compared, lines, core, decisions, sameBatch, notes, complete } for project `p`; `compared` is what the
+ * settings were compared with: "base", "template", or null; `invalid` holds the settings of
  * the profile the checks drop as invalid, as paths of keys (`invalidSettings`). `lines` are the settings that changed
  * against what they are compared with (the base's profile, or the template in a first onboarding, where only what is
  * looser is shown), with `from` and `now` (a side where the setting is absent is left out of a line that only

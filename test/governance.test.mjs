@@ -460,6 +460,8 @@ test("in a first onboarding with an invalid documents folder, the template is no
   assert.equal(out.baseline, "first");
   assert.deepEqual([out.lines, out.complete], [[], false]);
   assert.ok(out.notes.some((one) => /which template to compare with is not known/.test(one)), JSON.stringify(out.notes));
+  assert.equal(out.compared, null);
+  assert.ok(!out.notes.some((one) => /compared with the template/.test(one)), JSON.stringify(out.notes));
 });
 
 test("a history role added compares its base with origin/main", () => {
@@ -484,4 +486,29 @@ test("a base profile without decisions leaves the old rows uncompared, and says 
 test("a budget rule written another way the checks read the same is no change", () => {
   const out = report(({ swap }) => { swap("docs/a.md", "A", "B"); return { ...PROFILE, budgets: [{ files: ["docs/*.md"], maxLines: 100, exempt: [] }] }; });
   assert.deepEqual([out.lines, out.sameBatch], [[], null]);
+});
+
+test("a history role removed is one looser line, and the record this batch rewrote is named", () => {
+  // Without the role the base is origin/main, which this repository has.
+  const out = report(({ swap, git }) => { git("update-ref", "refs/remotes/origin/main", "main"); swap("docs/old/h.md", "OLD", "NEW"); const { history, ...bare } = PROFILE; return bare; }, { files: { "docs/old/h.md": "# OLD\n" } });
+  assert.deepEqual(out.lines.map(({ set, now, looser }) => [set, now, looser]), [["history", null, true]], JSON.stringify(out.lines));
+  assert.deepEqual(out.sameBatch, { sets: ["history"], paths: ["docs/old/h.md"] });
+});
+
+test("an entry removed is a change, not a looser line", () => {
+  const was = { ...PROFILE, entries: ["README.md", "docs/a.md"] };
+  const out = report(() => PROFILE, { files: { "docaxioms.json": JSON.stringify(was) } });
+  assert.deepEqual(out.lines, [{ set: "entries", from: "docs/a.md", now: null, looser: false }]);
+});
+
+test("a pin named like an object's own property, removed, is compared as a pin", () => {
+  const was = { ...PROFILE, core: { ...PROFILE.core, files: { toString: HASH("a") } } };
+  const out = report(() => ({ ...PROFILE, core: { ...PROFILE.core, files: {} } }), { files: { "docaxioms.json": JSON.stringify(was) } });
+  assert.deepEqual(out.core, [{ set: "core.files", files: "toString", from: HASH("a"), now: null }]);
+});
+
+test("an invalid history.base alone leaves the base unknown", () => {
+  const given = { ...PROFILE, history: { ...PROFILE.history, base: 7 } };
+  const out = report(() => given, { invalid: invalidSettings(given) });
+  assert.deepEqual([out.baseline, out.compared, out.complete], ["none", null, false]);
 });
