@@ -555,3 +555,30 @@ inRepo("an edge of a shallow clone is not taken as the commit that changed the p
   assert.equal(cut.profile, undefined);
   assert.match(cut.degraded, /a version past its edge could be the latest usable one/);
 });
+
+inRepo("an edge only on HEAD's side does not stop the search back from the base", ({ dir, root, write, commit, push, git }) => {
+  write("README.md", "r\n");
+  commit("R");
+  git("switch", "-q", "-c", "topic");
+  write("t0.md", "t0\n");
+  commit("T0");
+  write("t.md", "t\n");
+  const topicTip = commit("T");
+  git("switch", "-q", "main");
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  const good = commit("G");
+  write("docaxioms.json", "{ broken");
+  const tip = commit("B");
+  push();
+  git("switch", "-q", "-c", "pr");
+  git("merge", "-q", "--no-edit", "topic");
+  git("push", "-q", "origin", "pr");
+  const clone = join(dir, "clone");
+  execFileSync("git", ["clone", "-q", "--no-single-branch", `file://${join(dir, "origin.git")}`, clone]);
+  execFileSync("git", ["-C", clone, "switch", "-q", "pr"]);
+  writeFileSync(join(clone, ".git", "shallow"), `${topicTip}\n`);
+  const baseline = readBaseline(clone, PROFILE);
+  assert.equal(baseline.base, tip);
+  assert.equal(baseline.profileCommit, good);
+  assert.equal(baseline.degraded, null);
+});
