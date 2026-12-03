@@ -2,7 +2,7 @@
 // AD-21 and AD-22 decided.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -529,7 +529,7 @@ test("a reference finds its definition as the parser does: a no-break space is p
   assert.deepEqual(decisions.codes, ["decision-rewritten"]);
 });
 
-test("a footnote call is a reference: pointed at another footnote it reads the same, as its footnotes are compared where they are", async () => {
+test("a footnote call is a reference: pointed at another footnote it reads the same; a footnote outside the rows is outside the decisions gate, one in a log is compared there", async () => {
   const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [^disk] |")}\n[^disk]: kept on <https://old.example/>\n[^mem]: kept in memory\n` };
   const repointed = await guard(({ swap }) => swap("docs/decisions.md", "[^disk] |", "[^mem] |"), { files });
   assert.deepEqual(repointed.decisions.codes, []);
@@ -568,4 +568,16 @@ test("a multi-line title is the same title with other line endings", async () =>
   const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [Guide][p] |")}\n[p]: guide.md "A\ntitle"\n` };
   const { decisions } = await guard(({ put }) => put("docs/decisions.md", files["docs/decisions.md"].replace(/\n/g, "\r\n")), { files });
   assert.deepEqual(decisions.codes, []);
+});
+
+test("a folder on the way renamed and replaced by a link, not yet staged, is reported", async () => {
+  const { decisions, log } = await guard(({ root, link }) => { renameSync(join(root, "docs"), join(root, "archive")); link("docs", "archive"); });
+  assert.deepEqual(decisions.codes, ["decision-file-linked"]);
+  assert.deepEqual(log.codes, ["log-deleted"]);
+});
+
+test("a landed row's status made invalid is reported once, by the status check", async () => {
+  const { decisions, landing } = await guard(({ swap }) => swap("docs/decisions.md", "| on disk, see [design](design.md#cache) | active |", "| on disk, see [design](design.md#cache) | typo |"));
+  assert.deepEqual(decisions.codes, []);
+  assert.ok(landing.codes.includes("decision-status"));
 });

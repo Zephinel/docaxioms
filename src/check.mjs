@@ -168,14 +168,15 @@ export function project(root, given) {
     ? listed.split("\0").filter((file) => file && isLink(file) && !ignoredPath(file))
     : walked;
 
-  // Whether a file that is there is not this repository's own: a link, or not a file git lists under exactly that name
-  // (one under a folder that is a link or a submodule, one git ignores, or one spelled in another case on a volume that
-  // ignores case). The base reads only a repository's own files, so such a file is lost to the next comparison.
+  // Whether a file that is there is not this repository's own: it or a folder on its way is a link (staged or not), or
+  // git does not list it under exactly that name (under a submodule, ignored, or spelled in another case on a volume
+  // that ignores case). The base reads only a repository's own files, so such a file is lost to the next comparison.
   let own;
   const notOwnFile = (file) => {
     if (!has(file)) return false;
+    if (file.split("/").some((_, index, parts) => isLink(parts.slice(0, index + 1).join("/")))) return true;
     own ??= new Set(listed === undefined ? [] : listed.split("\0"));
-    return isLink(file) || (listed !== undefined && !own.has(file));
+    return listed !== undefined && !own.has(file);
   };
 
   const inHistory = (file) => Boolean(profile.history) && file.startsWith(`${profile.history.dir}/`);

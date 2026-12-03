@@ -219,7 +219,9 @@ export function rewrittenRows(before, after, id, idAfter = id) {
     const cell = (one, index) => one.bare[index] ?? "";
     const compared = row.landed ? [1, 2] : [...Array(Math.max(row.cells.length, now.cells.length)).keys()];
     if (compared.some((index) => cell(row, index) !== cell(now, index))) return [{ row, now, change: "cells" }];
-    if (row.landed && cell(row, 3) !== cell(now, 3) && !statusMoves(row.status, now.statusText, id, idAfter)) return [{ row, now, change: "status" }];
+    // A status that is not valid where the status check reads it is that check's to report.
+    const unread = now.landed && !statusForm(now.statusText ?? "", idAfter);
+    if (row.landed && cell(row, 3) !== cell(now, 3) && !unread && !statusMoves(row.status, now.statusText, id, idAfter)) return [{ row, now, change: "status" }];
     if (row.landed && !now.landed) return [{ row, now, change: "unlanded" }];
     return [];
   });
