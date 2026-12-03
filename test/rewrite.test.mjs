@@ -2,7 +2,7 @@
 // AD-21 and AD-22 decided.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -210,7 +210,7 @@ test("a status that is not valid, in a row with no landing cell, is the status c
 test("rows now above the landed section are one finding, not a status move each", async () => {
   const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "## Now", "## Earlier\n\nText.\n\n## Now"), { profile: { ...PROFILE, decisions: { ...PROFILE.decisions, landedSection: "## Later" } }, notes: true });
   assert.deepEqual(decisions.codes, ["decision-unlanded"]);
-  assert.match(decisions.messages[0], /these rows were from ## Later on in the base/);
+  assert.match(decisions.messages[0], /these rows were in the landed section in the base \(from ## Now on\) and are not now \(from ## Later on\)/);
 });
 
 test("in a first onboarding or with an unusable base profile, the base's rows are read with the current settings", async () => {
@@ -510,4 +510,55 @@ test("an inline link keeps its own title, not that of a definition its text happ
   const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [design](design.md) |")}\n[design]: other.md "T"\n` };
   const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "[design](design.md)", '[design](design.md "T")'), { files });
   assert.deepEqual(decisions.codes, ["decision-rewritten"]);
+});
+
+test("a title compares as it reads: character references and escapes are read once, wherever it is written", async () => {
+  const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", '| 8080, see [Guide](u.md "R&amp;D") |')}\n[p]: u.md "R&amp;D"\n[q]: u.md "A&#10;&#10;B"\n` };
+  const moved = await guard(({ swap }) => swap("docs/decisions.md", '[Guide](u.md "R&amp;D")', "[Guide][p]"), { files });
+  assert.deepEqual(moved.decisions.codes, []);
+  const literal = await guard(({ swap }) => swap("docs/decisions.md", '[Guide](u.md "R&amp;D")', '[Guide](u.md "R\\&amp;D")'), { files });
+  assert.deepEqual(literal.decisions.codes, ["decision-rewritten"]);
+  const lines = { "docs/decisions.md": files["docs/decisions.md"].replace('[Guide](u.md "R&amp;D")', "[Guide][q]") };
+  const changed = await guard(({ swap }) => swap("docs/decisions.md", "A&#10;&#10;B", "A&#10;&#10;C"), { files: lines });
+  assert.deepEqual(changed.decisions.codes, ["decision-rewritten"]);
+});
+
+test("a reference finds its definition as the parser does: a no-break space is part of a label", async () => {
+  const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [Guide][p] |")}\n[p]: u.md "First"\n[ p]: u.md "Second"\n` };
+  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "[Guide][p]", "[Guide][ p]"), { files });
+  assert.deepEqual(decisions.codes, ["decision-rewritten"]);
+});
+
+test("a footnote call pointed at another footnote is a change", async () => {
+  const files = { "docs/decisions.md": `${TABLE.replace("| 8080 |", "| 8080, see [^disk] |")}\n[^disk]: kept on disk\n[^mem]: kept in memory\n` };
+  const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "[^disk] |", "[^mem] |"), { files });
+  assert.deepEqual(decisions.codes, ["decision-rewritten"]);
+});
+
+test("a link at a file the base's profile did not name as its decisions file is no lost decisions file", async () => {
+  const { decisions: _, ...without } = PROFILE;
+  const named = { ...PROFILE, decisions: { ...PROFILE.decisions, file: "docs/adr.md" } };
+  const { decisions } = await guard(({ git, link, put }) => { git("mv", "docs/adr.md", "docs/adr-text.md"); link("docs/adr.md", "adr-text.md"); put("docaxioms.json", JSON.stringify(named)); }, {
+    files: { "docaxioms.json": JSON.stringify(without), "docs/adr.md": TABLE }, profile: named, notes: true,
+  });
+  assert.deepEqual(decisions.codes, []);
+});
+
+test("a submodule is found whatever case the profile spells its folder in, on a volume that ignores case", async (t) => {
+  const probe = mkdtempSync(join(tmpdir(), "docaxioms-case-"));
+  writeFileSync(join(probe, "a"), "");
+  const ignoresCase = existsSync(join(probe, "A"));
+  rmSync(probe, { recursive: true, force: true });
+  if (!ignoresCase) return t.skip("this volume tells case apart");
+  const spelled = { ...PROFILE, decisions: { ...PROFILE.decisions, file: "Docs/decisions.md" } };
+  const { decisions } = await guard(({ git, root, put }) => {
+    put("docaxioms.json", JSON.stringify(spelled));
+    git("rm", "-r", "-q", "--cached", "docs");
+    const sub = (...args) => execFileSync("git", ["-C", join(root, "docs"), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+    sub("init", "-q");
+    sub("add", "-A");
+    sub("commit", "-qm", "docs");
+    git("add", "docs");
+  }, { profile: spelled, notes: true });
+  assert.deepEqual(decisions.codes, ["decision-file-linked"]);
 });

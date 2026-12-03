@@ -365,26 +365,40 @@ export function clash(declarations) {
 // is written twice, so no text reads as a mark.
 const MARK = { link: "\u0001[", image: "\u0001!", title: "\u0001\"", end: "\u0001]", definition: "\u0001:", autolink: "\u0001<", footnote: "\u0001^" };
 const escapeMarks = (text) => text.replaceAll("\u0001", "\u0001\u0001");
+// Text a mark carries (a title, a footnote) holds no line break, so that it never reads as a break in the text.
+const carried = (text) => escapeMarks(text).replaceAll("\n", "\u0001n").replaceAll("\r", "\u0001r");
 // How a reference label finds its definition: case and runs of white space do not count.
-// A title as it reads: a backslash before punctuation only escapes it, whatever the quotes around it.
-const unescapeTitle = (title) => title.replace(/\\([!-/:-@[-`{-~])/g, "$1");
-const labelId = (label) => label.replace(/[\t\n\r ]+/g, " ").trim().toLowerCase().toUpperCase();
+/** A footnote's text as the reader sees it, white space runs as one space: what a call to it shows. */
+export function footnoteText(node) {
+  return toString(node).replace(/\s+/g, " ").trim();
+}
 
 /**
  * What of `text` is a link's target rather than what it shows, as [start, end, mark] in order, from the parser's own
  * tokens. A link or an image (inline, or a reference in any form, `[a][p]`, `[a][]` or `[a]`) keeps its text; the rest
- * of it (the brackets, the destination, the reference label) becomes marks that carry its title, wherever the title is
- * written, as the reader sees it. A link definition, an autolink `<...>` (not one inside an image's text, which is
- * alternative text) and the label of a footnote call or definition are wholly targets. A link or footnote call that
- * does not resolve is text, and stays as written. A bare address is visible prose, so it is not a target here.
+ * of it (the brackets, the destination, the reference label) becomes marks that carry its title as the parser read it,
+ * wherever and however it is written. A footnote call becomes a mark that carries the text of its footnote. A link
+ * definition, an autolink `<...>` (not one inside an image's text, which is alternative text) and the label of a
+ * footnote definition are wholly targets. A link or footnote call that does not resolve is text, and stays as written.
+ * A bare address is visible prose, so it is not a target here.
  */
 export function linkTargetRanges(text) {
   const entered = tokensOf(text);
+  // What the reader sees of a link's target, as the parser resolved it: by where the link or the footnote call starts.
+  const shown = new Map();
+  const titles = new Map();
+  const notes = new Map();
+  const tree = treeOf(text);
+  visit(tree, "definition", (node) => { if (!titles.has(node.identifier)) titles.set(node.identifier, node.title ?? ""); });
+  visit(tree, "footnoteDefinition", (node) => { if (!notes.has(node.identifier)) notes.set(node.identifier, footnoteText(node)); });
+  visit(tree, (node) => {
+    const at = node.position?.start.offset;
+    if (node.type === "link" || node.type === "image") shown.set(at, node.title ?? "");
+    else if (node.type === "linkReference" || node.type === "imageReference") shown.set(at, titles.get(node.identifier) ?? "");
+    else if (node.type === "footnoteReference") shown.set(at, notes.get(node.identifier) ?? "");
+  });
   const ranges = [];
-  const ends = [];
   const imageTexts = [];
-  const definitions = [];
-  const parts = [];
   let waiting;
   for (const token of entered) {
     const { type } = token;
@@ -392,40 +406,13 @@ export function linkTargetRanges(text) {
     else if (type === "labelText" && waiting) {
       // A link's own text comes first in it, before any link inside that text.
       ranges.push([waiting.start, token.start, MARK[waiting.type]]);
-      ends.push({ start: token.end, end: waiting.end, label: text.slice(token.start, token.end) });
+      ranges.push([token.end, waiting.end, `${MARK.title}${carried(shown.get(waiting.start) ?? "")}${MARK.end}`]);
       if (waiting.type === "image") imageTexts.push(token);
       waiting = undefined;
-    } else if (type === "definition") {
-      definitions.push({ title: "" });
-      ranges.push([token.start, token.end, MARK.definition]);
-    } else if (type === "definitionLabelString") definitions.at(-1).id ??= labelId(text.slice(token.start, token.end));
-    else if (type === "definitionTitleString") definitions.at(-1).title = text.slice(token.start, token.end);
-    else if (type === "resource" || type === "resourceTitleString" || type === "referenceString") parts.push(token);
-    else if (type === "gfmFootnoteCall" || type === "gfmFootnoteDefinitionLabel") ranges.push([token.start, token.end, MARK.footnote]);
+    } else if (type === "definition") ranges.push([token.start, token.end, MARK.definition]);
+    else if (type === "gfmFootnoteCall") ranges.push([token.start, token.end, `${MARK.footnote}${carried(shown.get(token.start) ?? "")}${MARK.end}`]);
+    else if (type === "gfmFootnoteDefinitionLabel") ranges.push([token.start, token.end, MARK.footnote]);
     else if (type === "autolink") ranges.push([token.start, token.end, MARK.autolink]);
-  }
-  const titles = new Map();
-  for (const { id, title } of definitions) if (!titles.has(id)) titles.set(id, title);
-  // The ends of links do not overlap (a link inside another is inside its text), so each part is in one of them.
-  ends.sort((a, b) => a.start - b.start);
-  const owner = (token) => {
-    let low = 0;
-    let high = ends.length - 1;
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2);
-      if (ends[middle].start <= token.start) low = middle; else high = middle - 1;
-    }
-    return ends[low];
-  };
-  for (const token of parts) {
-    const end = owner(token);
-    if (token.type === "resource") end.inline = true;
-    else end[token.type === "referenceString" ? "reference" : "title"] = text.slice(token.start, token.end);
-  }
-  for (const end of ends) {
-    // An inline link has its own title or none; a reference has its definition's.
-    const title = unescapeTitle(end.inline ? end.title ?? "" : titles.get(labelId(end.reference ?? end.label)) ?? "");
-    ranges.push([end.start, end.end, `${MARK.title}${escapeMarks(title)}${MARK.end}`]);
   }
   const inImageText = (range) => range[2] === MARK.autolink && imageTexts.some((one) => range[0] >= one.start && range[1] <= one.end);
   const sorted = ranges.filter((range) => !inImageText(range)).sort((a, b) => a[0] - b[0]);
