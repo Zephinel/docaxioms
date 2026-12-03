@@ -110,7 +110,7 @@ Record the ones the owner allows. Do this only after the owner said yes. (A0)
 
 `onboard` compares the values. A setting that changes again needs a new confirmation. `onboard` reads what the repository says; it cannot tell who approved. (A6)
 
-`onboard` also prints a governance report: what this batch changed in the settings, the core and the old decision rows, against the base (the template in a first onboarding; nothing can be told without a base), with `from` for the value compared with, and, when a setting changed, the base's files this batch changed. `looser` marks a change known to let more through, `changed` one that cannot be judged that way. It does not fail, and its lines are not for a `docaxioms-allow` block. Show it to the owner. (A6)
+`onboard` also prints a governance report: what this batch changed in the settings, the core and the old decision rows, against the base (the template in a first onboarding; nothing can be told without a base), with `from` for the value compared with, and, when a setting changed, the base's files this batch changed. `looser` marks a change that lets more through, `changed` any other change: stricter, or one whose direction cannot be told. It does not fail, and its lines are not for a `docaxioms-allow` block. Show it to the owner. (A6)
 
 ## 8. Report to the owner
 
