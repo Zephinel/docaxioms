@@ -153,9 +153,10 @@ export function project(root, given) {
     }
     return out;
   };
-  const isLink = (file) => {
-    try { return lstatSync(at(file)).isSymbolicLink(); } catch { return false; }
-  };
+  // Whether the file, or a folder on its way from the project's root, is a symbolic link.
+  const isLink = (file) => file.split("/").some((_, index, parts) => {
+    try { return lstatSync(at(parts.slice(0, index + 1).join("/"))).isSymbolicLink(); } catch { return false; }
+  });
   // What git ignores is not part of the project; without git, the profile's `ignore` is what there is.
   const listed = inGitRepo(root) ? git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).out : undefined;
   const all = listed !== undefined
@@ -739,11 +740,15 @@ const CHECKS = [
       const settings = p.profile.decisions;
       // A decisions path that is there but is no file is reported by the decision numbers check; it holds no rows to
       // compare, which is not the same as rows deleted.
-      if (settings && p.isLink(settings.file)) {
-        return { findings: [found("decision-file-linked", `${settings.file}: the decisions file is a link now; keep it a file where it was, so that its rows stay comparable with the base`, settings.file)], notes, checked: 0 };
+      // A decisions file the base held that is a link now, or under one, would hold no rows once this is the base.
+      if (settings && p.isLink(settings.file) && baseline.has(settings.file)) {
+        return { findings: [found("decision-file-linked", `${settings.file}: the decisions file, or a folder on its way, is a link now; keep it a file where it was, so that its rows stay comparable with the base`, settings.file)], notes, checked: 0 };
       }
       if (settings && (!p.inside(settings.file) || (p.has(settings.file) && !p.isFile(settings.file)))) return { findings: [], notes, checked: 0 };
       const before = baseline.decisionRows();
+      if (settings && !p.has(settings.file) && before.length && !(baseline.profile?.decisions && baseline.profile.decisions.file !== settings.file)) {
+        return { findings: [found("decision-file-deleted", `${settings.file}: the decisions file of the base, with its ${before.length} rows, is gone; put it back, as rows are never deleted`, settings.file)], notes, checked: before.length };
+      }
       if (!settings && before.length) {
         return { findings: [found("decisions-unset", `docaxioms.json no longer names a decisions file (or its setting is not valid), while the base has ${before.length} decision rows; keep naming the file, so that its rows stay comparable with the base`, "docaxioms.json")], notes, checked: before.length };
       }
@@ -867,12 +872,13 @@ const CHECKS = [
       const baseline = readBaseline(p.root, p.profile);
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
       // The base's files the project does not ignore; a log named by a file the base has is that file only.
-      const files = baseline.files().filter((file) => !p.ignoredPath(file));
-      const there = new Set(files);
+      const all = baseline.files();
+      const there = new Set(all);
+      const files = all.filter((file) => !p.ignoredPath(file));
       const isLog = logFiles(p, (one) => there.has(one) || p.has(one));
       const compared = files.filter(isLog);
       const findings = compared.flatMap((file) => {
-        if (p.isLink(file)) return [found("log-deleted", `${file}: this log of the base is a link now; keep it a file where it was, and its records with it`, file)];
+        if (p.isLink(file)) return [found("log-deleted", `${file}: this log of the base, or a folder on its way, is a link now; keep it a file where it was, and its records with it`, file)];
         if (!p.isFile(file)) return [found("log-deleted", `${file}: this log of the base is gone (deleted or moved); keep it where it was, and its records with it`, file)];
         const before = logParts(baseline.read(file));
         const now = logParts(p.read(file));
