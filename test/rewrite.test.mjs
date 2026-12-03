@@ -393,7 +393,9 @@ test("a row moved above the landed section is reported; its status is read as th
   const emphasis = await guard(above("**withdrawn**"));
   assert.deepEqual(emphasis.decisions.codes, ["decision-unlanded"]);
   const typo = await guard(above("typo"));
-  assert.deepEqual(typo.decisions.codes, ["decision-status-moved"]);
+  assert.deepEqual(typo.decisions.codes, ["decision-unlanded"]);
+  const back = await guard(above("superseded by D-1"));
+  assert.deepEqual(back.decisions.codes, ["decision-unlanded"]);
 });
 
 test("the status check names a landed row with no status cell as such", async () => {
