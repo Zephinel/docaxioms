@@ -9,6 +9,7 @@ import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
+import { resolveBase } from "./baseline.mjs";
 import { citing, decisionRows } from "./decisions.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { clash, isAddress, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
@@ -78,20 +79,6 @@ export function makeMatcher(patterns) {
   const list = asArray(patterns);
   if (!list.length) return () => false;
   return picomatch(list, { dot: true });
-}
-
-/** The commit to compare with: the merge base with `wantedBase`, else HEAD; any fallback is reported (A6). */
-function resolveBase(root, wantedBase) {
-  const target = wantedBase ?? "origin/main";
-  const none = { base: null, degraded: "there is no commit to compare with (this is not a git repository, or it has no commits yet), so nothing was compared" };
-  if (!inGitRepo(root)) return none;
-  const head = commitOf(root, "HEAD");
-  if (!head) return none;
-  const fallback = { base: head, degraded: `base "${target}" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so HEAD was used instead (committed changes were not compared)` };
-  if (!commitOf(root, target)) return fallback;
-  // Exit code 1: the two share no history. Anything else is a failure.
-  const merged = git(root, ["merge-base", target, "HEAD"], [0, 1]);
-  return merged.status ? fallback : { base: merged.out.trim(), degraded: null };
 }
 
 /** Changed files relative to base (including untracked files in working tree), reporting any fallback (A6). */
