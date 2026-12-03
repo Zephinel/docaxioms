@@ -213,7 +213,7 @@ inRepo("a baseline profile from an earlier commit whose decisions file is not in
   const baseline = readBaseline(root, PROFILE);
   assert.equal(baseline.state, "profile");
   assert.deepEqual(baseline.decisionRows(), []);
-  assert.match(baseline.notes.join("\n"), /names docs\/decisions\.md as the decisions file, which is not in the base tree/);
+  assert.match(baseline.notes.join("\n"), /names docs\/decisions\.md as the decisions file, which is not a file in the base tree/);
 });
 
 inRepo("only files are in the base tree: a folder is not, and an empty file reads as empty", ({ root, write, commit, push }) => {
@@ -418,7 +418,7 @@ inRepo("in a shallow clone, a usable version found before the edge is not taken:
   const cut = readBaseline(shallow, PROFILE);
   assert.equal(cut.state, "unusable");
   assert.equal(cut.profile, undefined);
-  assert.match(cut.degraded, /could not be searched/);
+  assert.match(cut.degraded, /a version past its edge could be the latest usable one/);
 });
 
 inRepo("a shallow fetch of an unrelated branch does not cut the base's history short", ({ dir, root, write, commit, push, git }) => {
@@ -465,7 +465,7 @@ inRepo("in a shallow clone whose edge may hide a later meeting point of HEAD and
   execFileSync("git", ["-C", shallow, "switch", "-q", "topic"]);
   const cut = readBaseline(shallow, PROFILE);
   assert.equal(cut.state, "none");
-  assert.match(cut.degraded, /where they meet may be past its edge/);
+  assert.match(cut.degraded, /where they meet may be past an edge/);
 });
 
 inRepo("in a shallow clone, a usable version that every edge is below is the latest one", ({ dir, root, write, commit, push }) => {
@@ -504,5 +504,54 @@ inRepo("a usable base profile whose decisions file is not in the base tree says 
   push();
   const baseline = readBaseline(root, PROFILE);
   assert.deepEqual(baseline.decisionRows(), []);
-  assert.match(baseline.notes.join("\n"), /^the baseline profile names docs\/decisions\.md as the decisions file, which is not in the base tree/);
+  assert.match(baseline.notes.join("\n"), /^the baseline profile names docs\/decisions\.md as the decisions file, which is not a file in the base tree/);
+});
+
+inRepo("a merge base that is one of the tips is the merge base, whatever a shallow clone has cut on the other side", ({ dir, root, write, commit, push, git }) => {
+  write("README.md", "r\n");
+  commit("R");
+  git("switch", "-q", "-c", "topic");
+  write("t0.md", "t0\n");
+  commit("T0");
+  write("t.md", "t\n");
+  commit("T");
+  git("switch", "-q", "main");
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  write(PROFILE.decisions.file, TABLE);
+  const tip = commit("B");
+  push();
+  git("switch", "-q", "-c", "pr");
+  git("merge", "-q", "--no-edit", "topic");
+  git("push", "-q", "origin", "pr");
+  const shallow = join(dir, "shallow");
+  execFileSync("git", ["clone", "-q", "--depth", "2", "--no-single-branch", `file://${join(dir, "origin.git")}`, shallow]);
+  execFileSync("git", ["-C", shallow, "switch", "-q", "pr"]);
+  const baseline = readBaseline(shallow, PROFILE);
+  assert.equal(baseline.base, tip);
+  assert.equal(baseline.state, "profile");
+  assert.equal(baseline.degraded, null);
+});
+
+inRepo("an edge of a shallow clone is not taken as the commit that changed the profile", ({ dir, root, write, git, push }) => {
+  write("docaxioms.json", JSON.stringify({ card: { file: "NOW.md", maxLines: 40 } }));
+  dated(root, 1, "A");
+  git("switch", "-q", "-c", "side");
+  write("docaxioms.json", JSON.stringify({ card: { file: "NOW.md", maxLines: 20 } }));
+  dated(root, 2, "G");
+  git("switch", "-q", "main");
+  write("README.md", "e\n");
+  const edge = dated(root, 3, "E");
+  git("merge", "-q", "--no-commit", "side");
+  write("docaxioms.json", "{ broken");
+  dated(root, 4, "M");
+  push();
+  assert.equal(readBaseline(root, PROFILE).profile.card.maxLines, 20);
+  const clone = join(dir, "clone");
+  execFileSync("git", ["clone", "-q", `file://${join(dir, "origin.git")}`, clone]);
+  // E alone is an edge: its parent A is still reached through G.
+  writeFileSync(join(clone, ".git", "shallow"), `${edge}\n`);
+  const cut = readBaseline(clone, PROFILE);
+  assert.equal(cut.state, "unusable");
+  assert.equal(cut.profile, undefined);
+  assert.match(cut.degraded, /a version past its edge could be the latest usable one/);
 });

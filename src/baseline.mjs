@@ -78,8 +78,8 @@ function usable(text) {
  * HEAD and the base ref), `state` is "none", `base` is null and `degraded` says why: HEAD is not used as a baseline, and reading the base tree throws. Otherwise `state` is "first" when
  * nothing is at docaxioms.json in the base tree (a first onboarding, or one deleted by the base), "profile" when there
  * is a usable version, or "unusable" when none is (a note, and no fallback to the template; `degraded` instead, and
- * no version taken, when the clone is shallow and a version past its edge could be the latest usable one: some edge
- * is not below the version found, or none was found). The usable one is the base's own (a regular
+ * no version taken, when the base's own version is not usable, the clone is shallow and a version past an edge could
+ * be the latest usable one: some edge the base reaches is not strictly below the version found, or none was found). The usable one is the base's own (a regular
  * file) or else the latest usable one in `git rev-list --full-history <base> -- docaxioms.json` order (`profileCommit`,
  * with a note); `profile` is what it sets and nothing else. `has` and `read` look at the files of the base tree, as
  * stored (CRLF is not changed); `decisionRows` reads the decisions file there, with the baseline profile's
@@ -91,13 +91,15 @@ function usable(text) {
 export function readBaseline(root, profile) {
   const { base, ref, degraded: missing } = resolveBase(root, profile?.history?.base);
   // In a shallow clone, the merge base git finds may be an older meeting point than the real one, which can be past an
-  // edge: it is the merge base only when every edge that HEAD or the base ref reaches is below it.
+  // edge. It is the merge base when it is one of the two tips (every common ancestor is below a tip that is one), or
+  // when every edge that HEAD or the base ref reaches is below it.
   const edges = missing ? [] : edgesBelow(root, ["HEAD", ref]);
-  const unsure = edges.some((edge) => !isAncestor(root, edge, base));
+  const unsure = edges.length > 0 && ![commitOf(root, "HEAD"), commitOf(root, ref)].includes(base)
+    && edges.some((edge) => !isAncestor(root, edge, base));
   if (missing || unsure) {
     const none = () => { throw new Error(`there is no baseline: ${reason}`); };
     const reason = unsure
-      ? `this clone does not have all of the history of HEAD and "${ref}", so where they meet may be past its edge and there is no baseline (fetch the whole history, for example with git fetch --unshallow)`
+      ? `this clone does not have all of the history of HEAD and "${ref}", so where they meet may be past an edge and there is no baseline (fetch the whole history, for example with git fetch --unshallow)`
       : base
         ? `base "${ref}" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one`
         : missing;
@@ -119,13 +121,17 @@ export function readBaseline(root, profile) {
       found = usableAt(root, commit);
       if (found) { profileCommit = commit; break; }
     }
-    // In a shallow clone, a version past an edge comes before the one found (or there is none) unless every edge is
-    // below the one found: then it is the latest usable one; otherwise none is taken, and that is degraded.
-    const cut = edges.length > 0 && !(found && edges.every((edge) => isAncestor(root, edge, profileCommit)));
+    // In a shallow clone, the search back is trusted only for a version that every edge the base reaches is strictly
+    // below: then what is past the edges is older, and the version is a real change (its parents are here), so it is
+    // the latest usable one. An edge itself may look like a change only because its parents are missing. Otherwise
+    // no version is taken, and that is degraded. The base's own version needs no search.
+    const below = edges.filter((edge) => isAncestor(root, edge, base));
+    const cut = profileCommit !== base && below.length > 0
+      && !(found && below.every((edge) => edge !== profileCommit && isAncestor(root, edge, profileCommit)));
     if (cut) { found = undefined; profileCommit = undefined; }
     state = found ? "profile" : "unusable";
     if (cut) {
-      degraded = `${PROFILE} at the base is not usable, and this clone does not have all of the base's history, so its earlier versions could not be searched for a usable one (fetch the whole history, for example with git fetch --unshallow)`;
+      degraded = `${PROFILE} at the base is not usable, and this clone does not have all of the base's history, so a version past its edge could be the latest usable one and no version was taken (fetch the whole history, for example with git fetch --unshallow)`;
     } else if (profileCommit !== base) {
       notes.push(found
         ? `${PROFILE} at the base is not usable, so its last usable version, in ${profileCommit.slice(0, 12)}, is the baseline profile`
@@ -134,7 +140,7 @@ export function readBaseline(root, profile) {
   }
   const settings = (found ?? profile)?.decisions;
   if (found && settings && !inTree(root, base, settings.file)) {
-    notes.push(`the baseline profile${profileCommit === base ? "" : `, from ${profileCommit.slice(0, 12)},`} names ${settings.file} as the decisions file, which is not in the base tree, so the base has no decision rows`);
+    notes.push(`the baseline profile${profileCommit === base ? "" : `, from ${profileCommit.slice(0, 12)},`} names ${settings.file} as the decisions file, which is not a file in the base tree, so the base has no decision rows`);
   }
   return {
     state,
