@@ -363,51 +363,84 @@ export function clash(declarations) {
 
 // Marks for what a link is made of besides its text. Each is the character U+0001 and one more; a U+0001 in the text
 // is written twice, so no text reads as a mark.
-const MARK = { link: "\u0001[", image: "\u0001!", end: "\u0001]", definition: "\u0001:", autolink: "\u0001<" };
+const MARK = { link: "\u0001[", image: "\u0001!", title: "\u0001\"", end: "\u0001]", definition: "\u0001:", autolink: "\u0001<", footnote: "\u0001^" };
+const escapeMarks = (text) => text.replaceAll("\u0001", "\u0001\u0001");
+// How a reference label finds its definition: case and runs of white space do not count.
+// A title as it reads: a backslash before punctuation only escapes it, whatever the quotes around it.
+const unescapeTitle = (title) => title.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+const labelId = (label) => label.replace(/[\t\n\r ]+/g, " ").trim().toLowerCase().toUpperCase();
 
 /**
  * What of `text` is a link's target rather than what it shows, as [start, end, mark] in order, from the parser's own
- * tokens. Of a link or an image (inline, or a reference in any form, `[a][p]`, `[a][]` or `[a]`) all but its text and
- * title is: the brackets, the destination or the reference label, so a link keeps what it shows and stays a link. Of a
- * link definition all but its title is; an autolink `<...>` is wholly (one inside an image's text is part of its
- * alternative text, so it is not).
- * A bare address is visible prose, so it is not a target here.
+ * tokens. A link or an image (inline, or a reference in any form, `[a][p]`, `[a][]` or `[a]`) keeps its text; the rest
+ * of it (the brackets, the destination, the reference label) becomes marks that carry its title, wherever the title is
+ * written, as the reader sees it. A link definition, an autolink `<...>` (not one inside an image's text, which is
+ * alternative text) and the label of a footnote call or definition are wholly targets. A link or footnote call that
+ * does not resolve is text, and stays as written. A bare address is visible prose, so it is not a target here.
  */
 export function linkTargetRanges(text) {
   const entered = tokensOf(text);
   const ranges = [];
+  const ends = [];
   const imageTexts = [];
-  const titles = entered.filter((token) => token.type === "resourceTitleString" || token.type === "definitionTitleString");
-  // A range, less the title in it, which is shown.
-  const push = (start, end, mark) => {
-    const title = titles.find((one) => one.start >= start && one.end <= end);
-    ranges.push(title ? [start, title.start, mark] : [start, end, mark]);
-    if (title) ranges.push([title.end, end, mark]);
-  };
-  entered.forEach((token, index) => {
-    if (token.type === "link" || token.type === "image") {
-      const shown = entered.slice(index + 1).find((one) => one.type === "labelText");
-      ranges.push([token.start, shown.start, MARK[token.type]]);
-      push(shown.end, token.end, MARK.end);
-      if (token.type === "image") imageTexts.push([shown.start, shown.end]);
+  const definitions = [];
+  const parts = [];
+  let waiting;
+  for (const token of entered) {
+    const { type } = token;
+    if (type === "link" || type === "image") waiting = token;
+    else if (type === "labelText" && waiting) {
+      // A link's own text comes first in it, before any link inside that text.
+      ranges.push([waiting.start, token.start, MARK[waiting.type]]);
+      ends.push({ start: token.end, end: waiting.end, label: text.slice(token.start, token.end) });
+      if (waiting.type === "image") imageTexts.push(token);
+      waiting = undefined;
+    } else if (type === "definition") {
+      definitions.push({ title: "" });
+      ranges.push([token.start, token.end, MARK.definition]);
+    } else if (type === "definitionLabelString") definitions.at(-1).id ??= labelId(text.slice(token.start, token.end));
+    else if (type === "definitionTitleString") definitions.at(-1).title = text.slice(token.start, token.end);
+    else if (type === "resource" || type === "resourceTitleString" || type === "referenceString") parts.push(token);
+    else if (type === "gfmFootnoteCall" || type === "gfmFootnoteDefinitionLabel") ranges.push([token.start, token.end, MARK.footnote]);
+    else if (type === "autolink") ranges.push([token.start, token.end, MARK.autolink]);
+  }
+  const titles = new Map();
+  for (const { id, title } of definitions) if (!titles.has(id)) titles.set(id, title);
+  // The ends of links do not overlap (a link inside another is inside its text), so each part is in one of them.
+  ends.sort((a, b) => a.start - b.start);
+  const owner = (token) => {
+    let low = 0;
+    let high = ends.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (ends[middle].start <= token.start) low = middle; else high = middle - 1;
     }
-    if (token.type === "definition") push(token.start, token.end, MARK.definition);
-  });
-  const inImageText = (token) => imageTexts.some(([start, end]) => token.start >= start && token.end <= end);
-  for (const token of entered) if (token.type === "autolink" && !inImageText(token)) ranges.push([token.start, token.end, MARK.autolink]);
-  ranges.sort((a, b) => a[0] - b[0]);
+    return ends[low];
+  };
+  for (const token of parts) {
+    const end = owner(token);
+    if (token.type === "resource") end.inline = true;
+    else end[token.type === "referenceString" ? "reference" : "title"] = text.slice(token.start, token.end);
+  }
+  for (const end of ends) {
+    // An inline link has its own title or none; a reference has its definition's.
+    const title = unescapeTitle(end.inline ? end.title ?? "" : titles.get(labelId(end.reference ?? end.label)) ?? "");
+    ranges.push([end.start, end.end, `${MARK.title}${escapeMarks(title)}${MARK.end}`]);
+  }
+  const inImageText = (range) => range[2] === MARK.autolink && imageTexts.some((one) => range[0] >= one.start && range[1] <= one.end);
+  const sorted = ranges.filter((range) => !inImageText(range)).sort((a, b) => a[0] - b[0]);
   const kept = [];
-  for (const range of ranges) if (!kept.length || range[0] >= kept.at(-1)[1]) kept.push(range);
+  for (const range of sorted) if (!kept.length || range[0] >= kept.at(-1)[1]) kept.push(range);
   return kept;
 }
 
 /**
  * `text` from `from` to `to` (all of it by default) with each link target in `ranges` (`linkTargetRanges` of the whole
  * text) replaced by its mark. A link whose target changed reads the same; a link made into text that looks like it
- * (`[a][p]` into `[a][]` or `[a]` with no definition), or text made into a link, does not.
+ * (`[a][p]` into `[a][]` or `[a]` with no definition), text made into a link, or a link whose title changed does not.
  */
 export function withoutLinkTargets(text, ranges = linkTargetRanges(text), from = 0, to = text.length) {
-  const kept = (start, end) => text.slice(start, end).replaceAll("\u0001", "\u0001\u0001");
+  const kept = (start, end) => escapeMarks(text.slice(start, end));
   let out = "";
   let cursor = from;
   for (const [start, end, mark] of ranges) {

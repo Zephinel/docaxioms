@@ -153,10 +153,9 @@ export function project(root, given) {
     }
     return out;
   };
-  // Whether the file, or a folder on its way from the project's root, is a symbolic link.
-  const isLink = (file) => file.split("/").some((_, index, parts) => {
-    try { return lstatSync(at(parts.slice(0, index + 1).join("/"))).isSymbolicLink(); } catch { return false; }
-  });
+  const isLink = (file) => {
+    try { return lstatSync(at(file)).isSymbolicLink(); } catch { return false; }
+  };
   // What git ignores is not part of the project; without git, the profile's `ignore` is what there is.
   const listed = inGitRepo(root) ? git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).out : undefined;
   const all = listed !== undefined
@@ -168,6 +167,16 @@ export function project(root, given) {
   const linked = listed !== undefined
     ? listed.split("\0").filter((file) => file && isLink(file) && !ignoredPath(file))
     : walked;
+
+  // Whether a file is not this repository's own: a link, or in a folder on its way that is a link or a submodule. The
+  // base reads only a repository's own files, so such a file is lost to the next comparison.
+  let submodules;
+  const notOwnFile = (file) => file.split("/").some((_, index, parts) => {
+    const path = parts.slice(0, index + 1).join("/");
+    submodules ??= new Set(listed === undefined ? [] : git(root, ["ls-files", "-s", "-z"]).out.split("\0")
+      .filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1)));
+    return isLink(path) || (index < parts.length - 1 && submodules.has(path));
+  });
 
   const inHistory = (file) => Boolean(profile.history) && file.startsWith(`${profile.history.dir}/`);
   // The core's content is its own repository's to check; here it only has to be the pinned version.
@@ -224,6 +233,7 @@ export function project(root, given) {
     isFile,
     isFolder,
     isLink,
+    notOwnFile,
     ignoredPath,
     all,
     linked,
@@ -740,11 +750,13 @@ const CHECKS = [
       const settings = p.profile.decisions;
       // A decisions path that is there but is no file is reported by the decision numbers check; it holds no rows to
       // compare, which is not the same as rows deleted.
-      // A decisions file the base held that is a link now, or under one, would hold no rows once this is the base.
-      if (settings && p.isLink(settings.file) && baseline.has(settings.file)) {
-        return { findings: [found("decision-file-linked", `${settings.file}: the decisions file, or a folder on its way, is a link now; keep it a file where it was, so that its rows stay comparable with the base`, settings.file)], notes, checked: 0 };
-      }
       if (settings && (!p.inside(settings.file) || (p.has(settings.file) && !p.isFile(settings.file)))) return { findings: [], notes, checked: 0 };
+      // The base's decisions file, if it was a file there, made into a link or put in a submodule, at its place or
+      // another: once this is the base, it holds no rows to compare.
+      const held = baseline.profile?.decisions?.file ?? settings?.file;
+      if (settings && p.notOwnFile(settings.file) && held && baseline.has(held)) {
+        return { findings: [found("decision-file-linked", `${settings.file}: the decisions file is a link now, or in a folder that is a link or a submodule; keep it a file of this repository, so that its rows stay comparable with the base`, settings.file)], notes, checked: 0 };
+      }
       const before = baseline.decisionRows();
       if (settings && !p.has(settings.file) && before.length && !(baseline.profile?.decisions && baseline.profile.decisions.file !== settings.file)) {
         return { findings: [found("decision-file-deleted", `${settings.file}: the decisions file of the base, with its ${before.length} rows, is gone; put it back, as rows are never deleted`, settings.file)], notes, checked: before.length };
@@ -758,7 +770,10 @@ const CHECKS = [
       if (!before.length && after.length) notes.push(`the base tree has no decision rows in ${was?.file}, so no row was compared with the base`);
       // Where the decisions file or the id prefix changed, a row of the base can be gone only by that.
       const moved = Boolean(was && settings && (was.file !== settings.file || was.id !== settings.id));
-      const findings = rewrittenRows(before, after, was?.id, settings?.id).map(({ row, now, change }) => {
+      const rewritten = rewrittenRows(before, after, was?.id, settings?.id);
+      // Rows now above the landed section are one finding, as one heading or setting moves them all.
+      const unlanded = rewritten.filter(({ change }) => change === "unlanded");
+      const findings = rewritten.filter(({ change }) => change !== "unlanded").map(({ row, now, change }) => {
         if (change === "gone") {
           return found("decision-deleted", moved
             ? `${row.name}: this row of the base is not in ${table} with the id prefix ${settings.id}; the decisions file or its id prefix changed since the base, and every row must keep its id: move all the rows, and keep their ids`
@@ -774,6 +789,9 @@ const CHECKS = [
           ? `${row.name}: what was asked or what was decided changed since the base; put them back as they were, and record a change as a new decision${statusForm(now.status ?? "", settings.id)?.kind === "active" ? " that supersedes this one" : ""}`
           : `${row.name}: this row from before the landed section changed since the base; put it back as it was (only its link targets may change), and record a change as a new decision`, table, now.line);
       });
+      if (unlanded.length) {
+        findings.push(found("decision-unlanded", `${unlanded.map(({ row }) => row.name).join(", ")}: ${unlanded.length === 1 ? "this row was" : "these rows were"} from ${settings.landedSection ?? "the landed section"} on in the base and ${unlanded.length === 1 ? "is" : "are"} above it now, where neither status nor landing is checked; keep ${unlanded.length === 1 ? "it" : "them"} there (or the landedSection setting and its heading as they were)`, table, unlanded[0].now.line));
+      }
       return { findings, notes, checked: before.length };
     },
   },
@@ -878,7 +896,7 @@ const CHECKS = [
       const isLog = logFiles(p, (one) => there.has(one) || p.has(one));
       const compared = files.filter(isLog);
       const findings = compared.flatMap((file) => {
-        if (p.isLink(file)) return [found("log-deleted", `${file}: this log of the base, or a folder on its way, is a link now; keep it a file where it was, and its records with it`, file)];
+        if (p.notOwnFile(file)) return [found("log-deleted", `${file}: this log of the base is a link now, or in a folder that is a link or a submodule; keep it a file of this repository where it was, and its records with it`, file)];
         if (!p.isFile(file)) return [found("log-deleted", `${file}: this log of the base is gone (deleted or moved); keep it where it was, and its records with it`, file)];
         const before = logParts(baseline.read(file));
         const now = logParts(p.read(file));
