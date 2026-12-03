@@ -1,5 +1,7 @@
 // The baseline a change is compared with: the merge base of HEAD with the profile's `history.base`, and the profile,
 // files and decision rows in that commit's tree, read from the project's own folder.
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseDecisionRows } from "./decisions.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { parseMarkdown } from "./markdown.mjs";
@@ -23,15 +25,25 @@ export function resolveBase(root, wantedBase) {
 
 /**
  * The mode of the entry at `path` (from the project's root) in the tree of `commit`, or undefined when there is none.
- * `path` is written the way the checks compare paths (as a profile's paths are): not empty, no leading or trailing
- * "/", no "." or ".." part; any other spelling is a mistake of the caller and throws.
+ * `path` is written the way the checks compare paths (as a profile's paths are): from the project's root, not the
+ * repository's, with no empty, "." or ".." part, so not empty and no leading "/"; one trailing "/" names a folder (as
+ * in `gonePaths`), and only a folder is found there. Any other spelling is a mistake of the caller and throws.
  */
 function modeAt(root, commit, path) {
-  if (typeof path !== "string" || path.includes("\0") || !path.split("/").every((part) => part !== "" && part !== "." && part !== "..")) {
+  const name = typeof path === "string" ? path.replace(/\/$/, "") : path;
+  if (typeof name !== "string" || name.includes("\0") || !name.split("/").every((part) => part !== "" && part !== "." && part !== "..")) {
     throw new Error(`not a path from the project's root: ${JSON.stringify(path)}`);
   }
-  const entry = git(root, ["ls-tree", "-z", commit, "--", `./${path}`]).out.split("\0").find((one) => one.slice(one.indexOf("\t") + 1) === path);
-  return entry?.split(" ")[0];
+  const entry = git(root, ["ls-tree", "-z", commit, "--", `./${name}`]).out.split("\0").find((one) => one.slice(one.indexOf("\t") + 1) === name);
+  const mode = entry?.split(" ")[0];
+  return name === path || mode === "040000" ? mode : undefined;
+}
+
+/** Whether the history of `base` is cut short in this clone: a shallow clone whose edge is `base` or one of its ancestors. */
+function cutShort(root, base) {
+  const file = resolve(root, git(root, ["rev-parse", "--git-path", "shallow"]).out.trim());
+  if (!existsSync(file)) return false;
+  return readFileSync(file, "utf8").split("\n").filter(Boolean).some((edge) => git(root, ["merge-base", "--is-ancestor", edge, base], [0, 1]).status === 0);
 }
 
 /** Whether `path` is a file in the tree of `commit`: a regular or executable file, not a folder, a symbolic link or a submodule. */
@@ -59,8 +71,9 @@ function usable(text) {
  * no shared history, a shallow clone that does not reach the base), `state` is "none", `base` is null and `degraded`
  * says why: HEAD is not used as a baseline, and reading the base tree throws. Otherwise `state` is "first" when
  * nothing is at docaxioms.json in the base tree (a first onboarding, or one deleted by the base), "profile" when there
- * is a usable version, or "unusable" when none is (a note, and no fallback to the template; `degraded` instead when the
- * clone is shallow, since its earlier versions could not be searched). The usable one is the base's own (a regular
+ * is a usable version, or "unusable" when none is (a note, and no fallback to the template; `degraded` instead, with
+ * no search, when the base's own version is not usable and the clone is shallow at the base or below it, since a
+ * version past the edge could be the latest usable one). The usable one is the base's own (a regular
  * file) or else the latest usable one in `git rev-list --full-history <base> -- docaxioms.json` order (`profileCommit`,
  * with a note); `profile` is what it sets and nothing else. `has` and `read` look at the files of the base tree, as
  * stored (CRLF is not changed); `decisionRows` reads the decisions file there, with the baseline profile's
@@ -87,16 +100,19 @@ export function readBaseline(root, profile) {
     // Something is at docaxioms.json (a file, or a link or folder in its place): the base's own version, else the
     // latest usable one in the history of that path. Plumbing, so that no log setting (signatures, renames) changes
     // what is listed; every merge is followed, so a version that a merge replaced is not skipped.
+    // In a clone whose history of the base is cut short, a version past the edge may be the latest usable one, found
+    // or not: the search is not made, and that is degraded.
     found = usableAt(root, base);
     profileCommit = found && base;
-    const older = found ? "" : git(root, ["rev-list", "--full-history", base, "--", `./${PROFILE}`]).out;
+    const cut = !found && cutShort(root, base);
+    const older = found || cut ? "" : git(root, ["rev-list", "--full-history", base, "--", `./${PROFILE}`]).out;
     for (const commit of older.split("\n").filter((one) => one && one !== base)) {
       found = usableAt(root, commit);
       if (found) { profileCommit = commit; break; }
     }
     state = found ? "profile" : "unusable";
-    if (!found && git(root, ["rev-parse", "--is-shallow-repository"]).out.trim() === "true") {
-      degraded = `${PROFILE} at the base is not usable, and this clone is shallow, so its earlier versions could not be searched for a usable one (fetch the history of "${ref}")`;
+    if (cut) {
+      degraded = `${PROFILE} at the base is not usable, and this clone does not have all of the base's history, so its earlier versions could not be searched for a usable one (fetch the whole history, for example with git fetch --unshallow)`;
     } else if (profileCommit !== base) {
       notes.push(found
         ? `${PROFILE} at the base is not usable, so its last usable version, in ${profileCommit.slice(0, 12)}, is the baseline profile`

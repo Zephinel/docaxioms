@@ -252,7 +252,7 @@ inRepo("in a shallow clone at the base, a profile that is not usable there is de
   execFileSync("git", ["clone", "-q", "--depth", "1", `file://${join(dir, "origin.git")}`, shallow]);
   const cut = readBaseline(shallow, PROFILE);
   assert.equal(cut.state, "unusable");
-  assert.match(cut.degraded, /this clone is shallow/);
+  assert.match(cut.degraded, /does not have all of the base's history/);
   assert.deepEqual(cut.notes, []);
   const full = readBaseline(root, PROFILE);
   assert.equal(full.profileCommit, good);
@@ -334,7 +334,10 @@ inRepo("a path is looked up as written: exact names only, and a path not written
   assert.equal(baseline.read("run.sh"), "#!/bin/sh\n");
   assert.equal(baseline.has("link.md"), false);
   assert.equal(baseline.has("sub"), false);
-  for (const path of ["", "docs/", "./-x", "docs/../-x", "../shared.md", "/x"]) assert.throws(() => baseline.has(path), /not a path from the project's root/);
+  assert.equal(baseline.has("docs/"), false);
+  assert.equal(baseline.read("docs/"), undefined);
+  assert.equal(baseline.has("-x/"), false);
+  for (const path of ["", "/", "docs//", "./-x", "docs/../-x", "../shared.md", "/x"]) assert.throws(() => baseline.has(path), /not a path from the project's root/);
 });
 
 inRepo("the base is where the branches meet, not either tip; a file deleted since is still read there", ({ root, write, commit, push, git }) => {
@@ -379,4 +382,58 @@ inRepo("decision settings: the current ones only without a usable baseline profi
   commit();
   push();
   assert.deepEqual(readBaseline(root, PROFILE).decisionRows(), []);
+});
+
+inRepo("a folder at docaxioms.json in the base is not a first onboarding either", ({ root, write, commit, push, git }) => {
+  write("docaxioms.json", JSON.stringify(PROFILE));
+  const good = commit();
+  git("rm", "-q", "docaxioms.json");
+  write("docaxioms.json/x", "x\n");
+  commit();
+  push();
+  const baseline = readBaseline(root, PROFILE);
+  assert.equal(baseline.state, "profile");
+  assert.equal(baseline.profileCommit, good);
+});
+
+inRepo("in a shallow clone, a usable version found before the edge is not taken: a newer one may be past it", ({ dir, root, write, git, push }) => {
+  write("README.md", "r\n");
+  dated(root, 1, "root");
+  git("switch", "-q", "-c", "side");
+  write("docaxioms.json", JSON.stringify({ card: { file: "NOW.md", maxLines: 40 } }));
+  dated(root, 2, "forty");
+  git("switch", "-q", "main");
+  write("docaxioms.json", JSON.stringify({ card: { file: "NOW.md", maxLines: 20 } }));
+  dated(root, 3, "twenty");
+  write("docaxioms.json", "{ broken");
+  dated(root, 4, "broken");
+  git("merge", "-q", "--no-commit", "-s", "ours", "side");
+  dated(root, 5, "merge");
+  push();
+  assert.equal(readBaseline(root, PROFILE).profile.card.maxLines, 20);
+  const shallow = join(dir, "shallow");
+  execFileSync("git", ["clone", "-q", "--depth", "2", `file://${join(dir, "origin.git")}`, shallow]);
+  const cut = readBaseline(shallow, PROFILE);
+  assert.equal(cut.state, "unusable");
+  assert.equal(cut.profile, undefined);
+  assert.match(cut.degraded, /could not be searched/);
+});
+
+inRepo("a shallow fetch of an unrelated branch does not cut the base's history short", ({ dir, root, write, commit, push, git }) => {
+  write("docaxioms.json", "[]");
+  commit();
+  push();
+  git("switch", "-q", "--orphan", "other");
+  write("a.md", "a\n");
+  commit();
+  write("b.md", "b\n");
+  commit();
+  git("push", "-q", "origin", "other");
+  const clone = join(dir, "clone");
+  execFileSync("git", ["clone", "-q", "--single-branch", "--branch", "main", `file://${join(dir, "origin.git")}`, clone]);
+  execFileSync("git", ["-C", clone, "fetch", "-q", "--depth", "1", "origin", "other"]);
+  const baseline = readBaseline(clone, PROFILE);
+  assert.equal(baseline.state, "unusable");
+  assert.equal(baseline.degraded, null);
+  assert.equal(baseline.notes.length, 1);
 });
