@@ -334,3 +334,31 @@ test("the invalid-setting note writes a key holding a dot as a list", () => {
   const out = report(() => given, { invalid: invalidSettings(given) });
   assert.ok(out.notes.some((one) => one.includes('invalid setting (["decisions.id"])')), JSON.stringify(out.notes));
 });
+
+test("a budget whose pattern changed while a rule is left is a change, not a looser line", () => {
+  const out = report(() => ({ ...PROFILE, budgets: [{ files: "**/*.md", maxLines: 100 }] }));
+  assert.ok(out.lines.every((one) => !(one.set === "budgets" && one.looser)), JSON.stringify(out.lines));
+  const none = report(() => ({ ...PROFILE, budgets: [] }));
+  assert.ok(none.lines.some((one) => one.set === "budgets" && one.looser && one.now === null), JSON.stringify(none.lines));
+});
+
+test("a core folder set in a first onboarding counts for the same batch", () => {
+  const { template } = templateOf({ profile: { init: { docs: "docs" } } });
+  const now = { ...template, history: { ...template.history, base: "main" }, core: { ...template.core, dir: "manual" }, init: { docs: "docs" } };
+  const out = report(({ put }) => { put("manual/a.md", "# B\n"); return now; }, { files: { "docaxioms.json": undefined, "manual/a.md": "# A\n" } });
+  assert.equal(out.baseline, "first");
+  assert.ok(out.sameBatch?.sets.includes("core.dir") && out.sameBatch.paths.includes("manual/a.md"), JSON.stringify(out));
+});
+
+test("an invalid core field leaves the other core fields compared", () => {
+  const given = { ...PROFILE, core: { ...PROFILE.core, dir: "manual", version: 7 } };
+  const out = report(({ put }) => { put("manual/a.md", "# B\n"); return given; }, { files: { "manual/a.md": "# A\n" }, invalid: invalidSettings(given) });
+  assert.deepEqual(out.core.map((one) => one.set), ["core.dir"]);
+  assert.deepEqual(out.sameBatch, { sets: ["core.dir"], paths: ["manual/a.md"] });
+});
+
+test("an empty object or an empty set of names reads as none", () => {
+  const was = { ...PROFILE, garden: {}, gonePaths: [] };
+  const out = report(() => ({ ...PROFILE, garden: { exempt: ["docs/b.md"] } }), { files: { "docaxioms.json": JSON.stringify(was) } });
+  assert.deepEqual(out.lines, [{ set: "garden.exempt", from: null, now: "docs/b.md", looser: true }]);
+});

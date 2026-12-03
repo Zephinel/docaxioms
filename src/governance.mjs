@@ -24,7 +24,7 @@ const covers = (one, other) => one.every((key, at) => at >= other.length || othe
  * Each setting of a profile as [path of keys, value]: a plain object is opened, anything else is one value; a project's
  * own `x-` setting is one value, since its check reads it whole.
  */
-const leaves = (value, path = []) => (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length
+const leaves = (value, path = []) => (value && typeof value === "object" && !Array.isArray(value)
   && !(path.length === 1 && path[0].startsWith("x-"))
   ? Object.entries(value).flatMap(([key, one]) => leaves(one, [...path, key]))
   : path.length ? [[path, value]] : []);
@@ -48,13 +48,15 @@ const effective = (profile) => ({
 });
 
 /** A line of the report: the setting, the value compared with as `from` and the current one as `now`. */
-function reported({ template, ...line }, against) {
+function reported({ template, ...line }, against, current) {
   const scalar = ["pathExempt", "codeDocExempt", "decisions.citeExempt", "decisions.landedSection"];
   const before = scalar.includes(line.set) ? line.set.split(".").reduce((one, key) => one?.[key], against) : undefined;
   const { now, ...rest } = line;
   // A budget's rules that replace the template's cannot be told looser or stricter, nor can a scope or a role's place.
   const from = template !== undefined ? template : before ?? null;
-  const looser = !UNJUDGED.test(line.set) && !(line.set === "budgets" && now !== null) && !(PATTERNS.includes(line.set) && from !== null);
+  // A budget pattern no rule names now is looser only when no rule is left: another pattern may still cover its files.
+  const budget = line.set === "budgets" && (now !== null || list(current.budgets).length > 0);
+  const looser = !UNJUDGED.test(line.set) && !budget && !(PATTERNS.includes(line.set) && from !== null);
   return { ...rest, from, now, looser, path: line.set.split(".") };
 }
 
@@ -110,7 +112,7 @@ function made(p, base, invalid) {
   const current = base.state === "profile" ? effective(p.profile) : p.profile;
   const lines = [];
   if (against) {
-    lines.push(...differences(against, current).map((line) => reported(line, against)));
+    lines.push(...differences(against, current).map((line) => reported(line, against, current)));
     if (base.state === "profile") {
       for (const one of list(against.codeExtensions).filter((ext) => !list(current.codeExtensions).includes(ext))) {
         lines.push({ set: "codeExtensions", from: one, now: null, looser: true, path: ["codeExtensions"] });
@@ -121,7 +123,9 @@ function made(p, base, invalid) {
       for (const key of [...new Set([...was.keys(), ...is.keys()])].sort()) {
         const path = JSON.parse(key);
         const [before, after] = [was.get(key), is.get(key)];
-        if (OWN(path) || (was.has(key) === is.has(key) && canonical(normal(path, before)) === canonical(normal(path, after)))) continue;
+        // A set of names absent reads as an empty one to the checks; elsewhere absent and null differ.
+        const present = SETS.includes(path.join(".")) || was.has(key) === is.has(key);
+        if (OWN(path) || (present && canonical(normal(path, before)) === canonical(normal(path, after)))) continue;
         if (explained(path, before, after, lines)) continue;
         // A side where the setting is absent is left out, so that it reads apart from one set to null.
         lines.push({ set: shown(path), ...(was.has(key) && { from: before }), ...(is.has(key) && { now: after }), looser: false, path });
@@ -131,13 +135,13 @@ function made(p, base, invalid) {
   const compared = lines.filter((line) => !unread(line.path)).map(({ path, ...line }) => line);
   // The core is listed, not judged against the base: update changes its hashes as a matter of course.
   const core = [];
-  if (base.state === "profile" && !unread(["core"])) {
+  if (base.state === "profile") {
     const was = base.profile.core ?? {};
     const is = p.profile.core ?? {};
-    for (const key of ["dir", "source", "version", "commit"]) {
+    for (const key of ["dir", "source", "version", "commit"].filter((one) => !unread(["core", one]))) {
       if (canonical(was[key] ?? null) !== canonical(is[key] ?? null)) core.push({ set: `core.${key}`, from: was[key] ?? null, now: is[key] ?? null });
     }
-    for (const name of [...new Set([...Object.keys(was.files ?? {}), ...Object.keys(is.files ?? {})])].sort()) {
+    if (!unread(["core", "files"])) for (const name of [...new Set([...Object.keys(was.files ?? {}), ...Object.keys(is.files ?? {})])].sort()) {
       if (was.files?.[name] !== is.files?.[name]) core.push({ set: "core.files", files: name, from: was.files?.[name] ?? null, now: is.files?.[name] ?? null });
     }
   }
@@ -151,8 +155,10 @@ function made(p, base, invalid) {
   else if (is) decisions = changedRows(base.decisionRows(), decisionRows(p));
   // Same batch: which checks a changed setting reaches cannot be told one setting at a time, so the base's files this
   // batch changed are named once beside the settings that changed. A path listed as gone is exempt.
-  // The core's folder is a setting too: what is under it is not a current document.
-  const sets = [...new Set([...compared.filter((line) => line.set !== "gonePaths"), ...core.filter((line) => line.set === "core.dir")].map((line) => line.set))];
+  // The core's folder is a setting too: what is under it is not a current document, also in a first onboarding.
+  const folder = (profile) => profile?.core?.dir ?? "docaxioms";
+  const moved = against && !unread(["core", "dir"]) && folder(against) !== folder(p.profile) ? [{ set: "core.dir" }] : [];
+  const sets = [...new Set([...compared.filter((line) => line.set !== "gonePaths"), ...moved].map((line) => line.set))];
   const paths = sets.length ? touchedFiles(p, base).filter((file) => file !== PROFILE) : [];
   const sameBatch = paths.length ? { sets, paths } : null;
   return { baseline: base.state, lines: compared, core, decisions, sameBatch, notes, complete };
