@@ -199,7 +199,7 @@ try {
       const shown = (one) => JSON.stringify(one);
       const { compared, lines, core, decisions, sameBatch, notes: why, complete } = governance;
       const said = [
-        ...lines.map(({ looser, ...one }) => `${looser ? "looser" : "changed"}: ${shown(one)}`),
+        ...lines.map((one) => `${compared === "template" ? "looser than the template" : "changed"}: ${shown(one)}`),
         ...core.map((one) => `core, listed and not judged: ${shown(one)}`),
         ...decisions.map((one) => `decision row changed: ${shown(one)}`),
         ...(sameBatch ? [`base files this batch changed while ${shown(sameBatch.sets)} changed: ${shown(sameBatch.paths)}`] : []),
