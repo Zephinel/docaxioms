@@ -147,9 +147,10 @@ function allowLines(document, anchor, name, target) {
 
 /**
  * The lines a row of the base recorded in the base tree: those under its landing there, read as `allowLines` reads
- * them, from the base's decisions file; none when it was not active. A set of canonical lines.
+ * them, from the base's decisions file; none when it was not active. A set of canonical lines. `atBase` reads a
+ * document of the base tree.
  */
-function heldAtBase(p, baseline, row) {
+function heldAtBase(p, baseline, row, atBase) {
   const held = new Set();
   const file = (baseline.profile ?? p.profile).decisions?.file;
   if (!file || row.status !== "active") return held;
@@ -159,7 +160,7 @@ function heldAtBase(p, baseline, row) {
     const path = address.split("?")[0];
     const where = path ? resolveTarget(file, path) : { path: file };
     if (!anchor || where.outside || !where.path.endsWith(".md") || where.path.includes("\0") || !baseline.has(where.path)) continue;
-    for (const { key } of allowLines(parseMarkdown(baseline.read(where.path)), anchor, row.name, target).lines) held.add(key);
+    for (const { key } of allowLines(atBase(where.path), anchor, row.name, target).lines) held.add(key);
   }
   return held;
 }
@@ -167,9 +168,10 @@ function heldAtBase(p, baseline, row) {
 /**
  * The lines that the project's decisions record: those in a `docaxioms-allow` block under the heading an active
  * decision links to, before the next heading, in a current document; that stretch mentions the decision. A row the
- * base has (paired by id) records only the lines it recorded at the base, wherever it lands now; a line new under its
- * landing gets a note, said before a landing still to retire or not current is passed over (mode-agreed §8). Paths
- * are compared as `identity` gives them. Returns { lines: canonical line -> ids, notes }.
+ * base has (paired by id) records only the lines it recorded at the base, wherever it lands now; a line under its
+ * landing that it did not hold there gets a note when no row records it, also where the landing is still to retire or
+ * not current (mode-agreed §2, §8). Paths are compared as `identity` gives them. Returns
+ * { lines: canonical line -> ids, notes }.
  */
 export function recorded(p, moving, identity) {
   const lines = new Map();
@@ -180,19 +182,20 @@ export function recorded(p, moving, identity) {
   const rows = decisionRows(p);
   const baseline = p.baseline();
   const paired = baseline.state === "none" ? new Map() : pairs(baseline.decisionRows(), rows);
+  const parsed = new Map();
+  const atBase = (path) => parsed.get(path) ?? parsed.set(path, parseMarkdown(baseline.read(path))).get(path);
+  // A line under the landing of a row of the base that it did not hold there: { name, target, lines }.
+  const unheld = [];
   for (const row of rows) {
     const { name, status, landingTargets = [] } = row;
     if (status !== "active") continue;
-    const held = paired.has(row) ? heldAtBase(p, baseline, paired.get(row)) : undefined;
+    const held = paired.has(row) ? heldAtBase(p, baseline, paired.get(row), atBase) : undefined;
     for (const target of landingTargets) {
       const where = p.targetOf(decisions.file, target);
       if (!where?.anchor || where.outside || !where.path.endsWith(".md") || !p.isFile(where.path)) continue;
       const path = identity(where.path);
       const found = allowLines(p.markdown(where.path), where.anchor, name, target);
-      const fresh = held ? [...new Set(found.lines.filter(({ key }) => !held.has(key)).map(({ written }) => written))] : [];
-      if (fresh.length) {
-        notes.push(`${name}: a row of the base records only the lines its landing held at the base, and under ${target} ${fresh.length === 1 ? "this line is" : "these lines are"} new: ${fresh.join(" ")}; record ${fresh.length === 1 ? "it" : "them"} with a new decision row, or take ${fresh.length === 1 ? "it" : "them"} out of this block`);
-      }
+      if (held) unheld.push({ name, target, lines: found.lines.filter(({ key }) => !held.has(key)) });
       if (!current.has(path) || moving.has(path)) continue;
       notes.push(...found.notes);
       for (const { key } of found.lines) {
@@ -200,6 +203,12 @@ export function recorded(p, moving, identity) {
         lines.set(key, (lines.get(key) ?? new Set()).add(name));
       }
     }
+  }
+  for (const { name, target, lines: under } of unheld) {
+    const left = [...new Set(under.filter(({ key }) => !lines.has(key)).map(({ written }) => written))];
+    if (!left.length) continue;
+    const [one, it] = left.length === 1 ? ["this line is not one", "it"] : ["these lines are not ones", "them"];
+    notes.push(`${name}: a row of the base records only the lines its landing held at the base, and under ${target} ${one} it held there: ${left.join(" ")}; record ${it} with a new decision row, or take ${it} out of this block`);
   }
   return { lines, notes };
 }

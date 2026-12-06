@@ -23,7 +23,7 @@ const pick = (results, name) => {
   assert.ok(one, `a check named "${name}"`);
   assert.deepEqual(one.errors, []);
   assert.equal(one.level, "aid");
-  return { codes: one.findings.map((finding) => `${finding.code} ${finding.file}`), notes: one.notes, messages: one.findings.map((finding) => finding.message) };
+  return { codes: one.findings.map((finding) => `${finding.code} ${finding.file}`), notes: one.notes, messages: one.findings.map((finding) => finding.message), checked: one.checked };
 };
 
 // --- The wiring aid -----------------------------------------------------------------------------------------------
@@ -60,11 +60,17 @@ test("a description with neither a pin nor a codeToDocs mapping is named, withou
   assert.match(messages[0], /does not say it is out of date/);
 });
 
-test("a pin or a codeToDocs mapping, by glob, wires a description", async () => {
+test("a pin, or a codeToDocs mapping that names the document, wires a description", async () => {
   const pinned = await wiring({ ...DOCS, "docs/design.md": "# Design\n\n<!-- pin: src/a.mjs@0000000000 -->\nHow it works.\n" }, { entries: ["README.md"], codeExtensions: [".mjs"] });
   assert.deepEqual(pinned.codes, []);
-  const mapped = await wiring(DOCS, { entries: ["README.md"], codeExtensions: [".mjs"], codeToDocs: [{ code: "src/**", docs: "docs/*.md" }] });
+  const mapped = await wiring(DOCS, { entries: ["README.md"], codeExtensions: [".mjs"], codeToDocs: [{ code: "src/**", docs: ["docs/design.md"] }] });
   assert.deepEqual(mapped.codes, []);
+  // docs names documents, as the code-changed aid and the garden read it: [1] is part of the name, and * is no glob.
+  const bracket = { "README.md": "# p\n\n[d](<docs/design[1].md>)\n", "docs/design[1].md": "# Design\n", "src/a.mjs": "export const a = 1;\n" };
+  const named = await wiring(bracket, { entries: ["README.md"], codeExtensions: [".mjs"], codeToDocs: [{ code: "src/**", docs: "docs/design[1].md" }] });
+  assert.deepEqual(named.codes, []);
+  const glob = await wiring(DOCS, { entries: ["README.md"], codeExtensions: [".mjs"], codeToDocs: [{ code: "src/**", docs: "docs/*.md" }] });
+  assert.deepEqual(glob.codes, ["doc-unwired docs/design.md"]);
 });
 
 test("agent files at any depth, init's transition files, roles, entries and garden.exempt are not descriptions here", async () => {
@@ -107,6 +113,26 @@ test("an invalid setting the wiring reads leaves it unknown, not a finding", asy
   const extensions = await wiring(DOCS, { entries: ["README.md"], codeExtensions: "mjs" });
   assert.ok(!extensions.codes.includes("code-extensions-empty docaxioms.json"));
   assert.ok(extensions.notes.some((one) => /codeExtensions/.test(one) && /not valid/.test(one)));
+  // Not "no source code": with codeExtensions unknown, source in a language SOURCE lacks is not known to be absent.
+  const solidity = await wiring({ "README.md": "# p\n", "docs/design.md": "# Design\n", "src/c.sol": "contract C {}\n" }, { entries: ["README.md"], codeExtensions: ".sol" });
+  assert.deepEqual(solidity.codes, []);
+  assert.ok(!solidity.notes.some((one) => /no source code/.test(one)));
+  assert.ok(solidity.notes.some((one) => /codeExtensions/.test(one) && /not valid/.test(one)));
+});
+
+test("an invalid ignore, history or core leaves which files are there unknown: a note, no finding", async () => {
+  const files = { ...DOCS, "docs/old/retired.md": "# Retired\n\nOLD\n", "vendor/lib.js": "x\n", "vendor/guide.md": "# Guide\n" };
+  const valid = { entries: ["README.md"], codeExtensions: [".mjs"], ignore: ["vendor"], history: { dir: "docs/old", banner: "OLD", erratum: "## Erratum " }, codeToDocs: [{ code: "src/**", docs: "docs/design.md" }] };
+  assert.deepEqual((await wiring(files, valid)).codes, []);
+  for (const [setting, profile] of [
+    ["history", { ...valid, history: { dir: "docs/old" } }],
+    ["ignore", { ...valid, ignore: "vendor", codeExtensions: undefined }],
+    ["core", { ...valid, core: { dir: 7 } }],
+  ]) {
+    const { codes, notes } = await wiring(files, profile);
+    assert.deepEqual(codes, [], setting);
+    assert.ok(notes.some((one) => one.includes(setting) && /not valid/.test(one)), setting);
+  }
 });
 
 // --- N and the rows of the base -----------------------------------------------------------------------------------
@@ -193,6 +219,29 @@ test("a row of the base does not record a line new under its landing: the line s
   assert.equal(onboardNotes.filter((one) => one.includes("D-1:") && one.includes('"now":"tmp"')).length, 1);
 });
 
+test("a line a new row records under the landing of a row of the base gets no note", async () => {
+  const { n, pending } = await batch(({ put }) => {
+    put("docs/decisions.md", TABLE + row("D-1", "d-1") + row("D-2", "d-1"));
+    put("docs/allow.md", `# Allow\n\n## D-1\n\nD-1 leaves vendor out; D-2 leaves tmp out.\n\n${block(VENDOR, TMP)}`);
+    return { ...PROFILE, ignore: ["vendor", "tmp"] };
+  });
+  assert.deepEqual(n.codes, []);
+  assert.ok(!pending.includes(TMP));
+  assert.ok(!n.notes.some((one) => one.startsWith("D-1:")), n.notes.join("\n"));
+});
+
+test("a line moved from one row of the base to another is not one the second held at the base", async () => {
+  const both = { ...PROFILE, ignore: ["vendor", "tmp"] };
+  const { n, pending } = await batch(({ put }) => {
+    put("docs/allow.md", `# Allow\n\n## D-1\n\nD-1 leaves vendor out.\n\n${block(VENDOR, TMP)}\n## D-2\n\nD-2 leaves tmp out.\n`);
+  }, { base: both, files: { "docs/decisions.md": TABLE + row("D-1", "d-1") + row("D-2", "d-2"), "docs/allow.md": `# Allow\n\n## D-1\n\nD-1 leaves vendor out.\n\n${block(VENDOR)}\n## D-2\n\nD-2 leaves tmp out.\n\n${block(TMP)}` } });
+  assert.ok(pending.includes(TMP));
+  const note = n.notes.find((one) => one.startsWith("D-1:"));
+  assert.ok(note, n.notes.join("\n"));
+  assert.match(note, /held at the base/);
+  assert.doesNotMatch(note, /\bnew:/);
+});
+
 test("a row of the base whose status or landing changed still records what its landing held at the base", async () => {
   const { n, pending } = await batch(({ put }) => {
     put("docs/decisions.md", TABLE + row("D-1", "moved"));
@@ -216,12 +265,29 @@ test("a first onboarding, no base, or an invalid setting it compares: N is not w
   const first = await batch(() => ({ ...PROFILE, ignore: ["vendor", "tmp"] }), { base: undefined });
   assert.deepEqual(first.n.codes, []);
   assert.ok(first.n.notes.some((one) => /first onboarding/.test(one)));
+  // The rows the base tree had still record only what they held there, and check says so too, as onboard does.
+  const firstOld = await batch(({ put }) => {
+    put("docs/allow.md", `# Allow\n\n## D-1\n\nD-1 leaves vendor out.\n\n${block(VENDOR, TMP)}`);
+    return { ...PROFILE, ignore: ["vendor", "tmp"] };
+  }, { base: undefined });
+  assert.ok(firstOld.n.notes.some((one) => one.startsWith("D-1:") && one.includes('"now":"tmp"')), firstOld.n.notes.join("\n"));
+  assert.equal(firstOld.onboardNotes.filter((one) => one.includes("D-1:") && one.includes('"now":"tmp"')).length, 1);
   const none = await batch(() => ({ ...PROFILE, ignore: ["vendor", "tmp"] }), { git: false });
   assert.deepEqual(none.n.codes, []);
   assert.ok(none.n.notes.length);
   const invalid = await batch(() => ({ ...PROFILE, ignore: "tmp" }));
   assert.deepEqual(invalid.n.codes, []);
   assert.ok(invalid.n.notes.some((one) => /ignore/.test(one) && /not valid/.test(one)));
+  const blank = await batch(() => ({ ...PROFILE, "": 1 }));
+  assert.ok(blank.n.notes.some((one) => one.startsWith('"" is not valid')), blank.n.notes.join("\n"));
+});
+
+test("N counts the differences it compared, and leaves the base's decisions file to the check of old rows", async () => {
+  const { n } = await batch(() => {}, { base: { ...PROFILE, ignore: ["vendor", "tmp"] } });
+  assert.deepEqual(n.codes, []);
+  assert.ok(n.checked >= 2, `checked ${n.checked}`);
+  const gone = await batch(() => PROFILE, { base: { ...PROFILE, decisions: { file: "docs/gone.md", id: "D-" } } });
+  assert.ok(!gone.n.notes.some((one) => one.includes("docs/gone.md")), gone.n.notes.join("\n"));
 });
 
 test("the note on a row of the base is said even where its landing is not a current document, which records nothing", async () => {
