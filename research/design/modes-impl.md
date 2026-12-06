@@ -47,23 +47,28 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 
 **W5 不变量 A 与版本。** 完整实现 mode-agreed 第 3 节“不变量 A”（aid；`retire` 落地后升 gate，在依赖图第 4 步），以及“基线已有 `core.version` 时不删、不降”（aid，SemVer 含预发布段）。实现（2026-12-06）：`check` 里两个新的 aid，拿不到基线时只出说明（W8 汇总）。
 
-- 与基线比的检查共用两样（第 1、2 轮的根因：各检查自己读基线、自己猜设置是否有效）：
-  - `project()` 的 `baseRef()` 给出要比的分支（`history.base`，缺省 `origin/main`）；`history.base` 无效时为未知，凡与基线比的检查（W3 的决策表与日志、history 文件、`codeToDocs`、W5 两项）都只出说明，不退回 `origin/main`。`baseline()` 用它读一次基线，供读基线 profile 或文件的检查共用；`governance.mjs` 仍自己读，它另有同样的判断。
+- 与基线比的检查共用两样：
+  - `project()` 的 `baseRef()` 给出要比的分支（`history.base`，缺省 `origin/main`）。`history.base` 无效时为未知，凡与基线比的检查（W3 的决策表与日志、history 文件、`codeToDocs`、W5 两项）都只出说明，不退回 `origin/main`。`baseline()` 用它读一次基线，供决策表、日志与 W5 两项共用；history 文件与 `codeToDocs` 仍用 `resolveBase` 自己选提交，`governance.mjs` 仍自己读基线（见下面的待办）。
   - `unknown(path)` 由 `invalidSettings()` 给出：检查读到的设置无效时按 A6 算未知，只出说明，点名那项设置。`invalidSettings()` 把列表里坏的一项记成整个列表（`budgets[0]` 记成 `budgets`），W5 读的设置都不是列表，暂不影响。
-  - `readBaseline` 的说明分两种：`notes` 是每个读基线的检查都要带的（用了哪一版基线 profile），`decisionNotes` 只给读决策行的。
-- 不变量 A（“a current document of the base is still read, or retired into history”）：
-  - 基线的现行文档＝基线树里的 .md，不在 history 与核心文件夹下，不被 `ignore` 排除（`baseDocuments()`，与 `project()` 共用 `ignoredBy()`）。用基线 profile 判；首次接入或基线 profile 不可用时用当前 profile（负责人 2026-12-06 定）。这时 `ignore`、`core.dir` 无效就不比；`init.replaced` 无效也不比。
-  - 先按路径判，再认领。原路径（或 `init.replaced` 给的新名字）上的普通文件，按磁盘上的文件实体（不按路径的写法，只改字母大小写的别名是同一个文件）是检查在读的现行文档或 history 文件，或是工具照样加载的 agent 链接，就算还被读。原路径上有东西而读不到的（被 `ignore` 或 git 忽略、落进核心文件夹、变成链接或文件夹、链到仓库外），是 `current-doc-unread`，不再去找改名或退役；`init` 改过名的，消息里写出新名字。
-  - 原路径上什么都没有的，才认领本批新加的文件，每个新文件只认领一份：先认领 history 里同名、检查读得到的 Markdown 文件，在 history 的哪一层都行（退役；负责人 2026-12-06 定：“按路径判”取同名，因 GUIDE 只说移进 history、没规定路径；基线时就有的 history 文件不算，哪怕同名，但它不妨碍本批另加的同名文件）；再认领文字相同（换行统一后比）的现行文档（改名，出一条说明写明改到哪里；负责人 2026-12-06 定），空文件不按文字认领。都认领不到的是 `current-doc-deleted`，消息里说明改名又改了内容时把旧路径退役。删根目录的 `CLAUDE.md` 在认领之前就豁免，不占别的文档的文件。
-  - profile 没有 history 时只出说明（第 3 节）；`history` 无效时说明写的是它无效。
-- 版本（“the core version of the base is kept and does not go down”）：基线 profile 有 `core.version` 时，当前删了是 `core-version-removed`，按 SemVer 2.0 优先级降了、或不是 SemVer，是 `core-version-lowered`；构建元数据不参与比较。基线没有版本时不比；当前的 `core.version` 或整个 `core` 无效时按 A6 算未知，说明点名无效的那一项；写成 `null` 等于没写，是删除。
+  - `readBaseline` 的说明分两种：`notes` 说用了哪一版基线 profile，读基线 profile 的检查（W5 两项、决策表、治理报告）都带；`decisionNotes` 只给读决策行的。日志检查只读基线的文件，只带 `degraded`。
+- 不变量 A（“a current document of the base is still read, or retired into history”），只按路径判（第 3 节“按路径判”）：
+  - 基线的现行文档＝基线树里的 .md，不在 history 与核心文件夹下，不被 `ignore` 排除（`baseDocuments()`，与 `project()` 共用 `ignoredBy()`）。用基线 profile 判；首次接入或基线 profile 不可用时用当前 profile，说明里写明（负责人 2026-12-06 定）。当前的 `ignore`、`core.dir`、`init.replaced` 无效时不比。
+  - 还被读：原路径（或 `init.replaced` 给的新名字）上是普通文件，且检查把它当现行文档或 history 文件读；工具照样加载的 agent 链接也算。原路径上有东西而读不到的（被 `ignore` 或 git 忽略、落进核心文件夹、变成链接或文件夹、链到仓库外）是 `current-doc-unread`；`init` 改过名的，消息里写出新名字。
+  - 原路径上什么都没有的，须已退役：本批往 history 里加了一个同名、检查读得到的 Markdown 文件，在 history 的哪一层都行；`README.md` 按接入指南退役成 `README.project.md` 也算（负责人 2026-12-06 定：“按路径判”取同名，因 GUIDE 只说移进 history、没规定路径）。否则 `current-doc-deleted`；改名也照报，消息里说明这时把旧路径退役。
+  - 根目录的 `CLAUDE.md` 只指向 `AGENTS.md`，不算文档，删了、换成文件夹或链接都不报。profile 没有 history 时只出说明（第 3 节）；`history` 无效时说明写的是它无效。
+  - 第 1 轮曾加“文字相同算改名”、第 2 轮曾按磁盘文件实体（dev/inode）判断“还被读”。第 3 轮两方在这两处又各报出新错例（同名文件认领错、按指南退役的 `README.project.md` 被误报、硬链接、不报 inode 的磁盘），都是规格之外的推断，负责人 2026-12-06 定去掉，只按路径判。
+  - 已知的边界：一个退役文件按名字算，能同时盖住几份同名文档；只改字母大小写的改名，在不分大小写的磁盘上报 `current-doc-unread`、在分的磁盘上报 `current-doc-deleted`；本批在 history 里挪动一个旧记录，它在新路径上算本批新加的（history 文件检查会报旧路径被删）。都只是 aid，留到 `retire` 落地、升 gate 时再看。
+- 版本（“the core version of the base is kept and does not go down”）：基线 profile 有 `core.version` 时，当前删了是 `core-version-removed`，按 SemVer 2.0 优先级降了、或不是 SemVer，是 `core-version-lowered`；构建元数据不参与比较。基线没有版本时不比；首次接入时说明里写明；当前的 `core.version` 或整个 `core` 无效时按 A6 算未知，说明点名无效的那一项；写成 `null` 等于没写，是删除。
 - 本仓库没有 history 角色，自检里不变量 A 只出说明。
+- 审查中报出、不是 W5 引入的两件，负责人 2026-12-06 定另开包：
+  - 没暂存的文件夹占了一个已跟踪文件的路径时，`project()` 的 `all` 仍列出它，读它的检查抛 `EISDIR`，整个 `check` 失败（main 上就有）。另开一个小修复包：`all` 只收普通文件，子模块另收。
+  - 浅克隆里 history 文件检查与 `codeToDocs` 用 `resolveBase` 自己选提交，可能用了 `readBaseline` 已拒绝的合并基，或退回 HEAD。放进 W8，由 `baseline()` 统一选提交。
 
 **W6 连线、N 与旧行归属。** 完整实现 principle-agreed 第 2 节第 3、8、9 条与 balanced-agreed 第 3 节 N 的定义（此阶段 N 三种模式一律 aid）；`recorded()` 改为未改动的基线旧行（含只改状态或落点的行）不认领本批新塞进落点的允许行，出 note；这条 note 的判定位置照 mode-agreed 第 8 节实现注（先于跳过 moving 文档与不在 currentDocs 的落点）。
 
 **W7 底线的“削弱看得见”。** 完整实现 principle-agreed 第 2 节第 10 条（底线 2 相对基线、底线 3 由 N 覆盖、底线 4、5、6、7、8 各条及其例外），底线 6 的枚举与临时 GIT_DIR 判定照 mode-agreed 第 3 节第 6 条与第 8 节实现注。本包只做报告那一半，三种模式都作 aid；底线 6 等的 gate 分支在 W12。每条测试至少一个真阳性、一个合法调整（迁移目录、源码退役）照报 aid 而不失败、一个首次接入不把初值算变动；`update` 前进版本只更新非公理 core 文件的哈希与 commit 时，只进治理报告，不出底线 7 的 aid。direct 分支只出 aid 与 note（principle-agreed 第 1 节）：用存量 direct 的夹具断言普通 `check` 与 `onboard` 的退出码不变。
 
-**W8 `check --require-base`。** 完整实现 mode-agreed 第 4 节 `--require-base` 一条：汇总 W2–W7 所有需要基线的检查的 degraded。放在消费者之后，测试才能在旧代码上失败。
+**W8 `check --require-base`。** 完整实现 mode-agreed 第 4 节 `--require-base` 一条：汇总 W2–W7 所有需要基线的检查的 degraded。放在消费者之后，测试才能在旧代码上失败。另：history 文件检查与 `codeToDocs` 改用 `baseline()` 选的提交，不再自己 `resolveBase`（W5 审查报出，见 W5 待办）。
 
 **W9 在 Dex 副本上各报出一次。** 合入前每个新检查在真实项目上报出一次；自然出现不了的（如公理哈希变），在副本上临时改动造出来，并记下是造的。
 
