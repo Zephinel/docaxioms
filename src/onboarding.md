@@ -108,7 +108,7 @@ Record the ones the owner allows. Do this only after the owner said yes. (A0)
 
 2. Add a row to the decisions table: the id, what was asked, what the owner decided in the owner's words, the status `active`, and a link to that heading by its anchor.
 
-`onboard` compares the values. A setting that changes again needs a new confirmation. `onboard` reads what the repository says; it cannot tell who approved. (A6)
+`onboard` compares the values. A setting that changes again needs a new confirmation. A row the base already had records only the lines its section held at the base, so a line added under it needs a new row; a note names the row and the line. Once the base has a profile, `check` also names, as a review aid, each difference that is new since the base's profile and that no decision records. `onboard` reads what the repository says; it cannot tell who approved. (A6)
 
 `onboard` also prints a governance report: every setting this batch changed against the base's profile, with `from` (the base's value) and `now` (a side where the setting is absent is left out); the core's changes, listed and not judged; the base's old decision rows this batch changed; and, when a setting other than the paths listed as gone changed or is not valid, the base's files this batch changed. It does not say whether a change is looser: read each one. In a first onboarding it lists the settings looser than the template instead; without a base, or without a usable base profile, it says what it could not tell. An added code extension only adds checks and is not listed. It does not fail, and its lines are not for a `docaxioms-allow` block. Show it to the owner. (A6)
 

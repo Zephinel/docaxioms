@@ -56,6 +56,8 @@ const PROFILE = {
   budgets: [{ files: "README.md", maxLines: 20, maxChars: 1000 }],
   codeToDocs: [{ code: "weather/**", docs: ["docs/design.md"], base: "main" }],
   evolutionary: { phrases: ["used to", "was replaced by"], exempt: ["README.md"] },
+  // The index only links: it describes no code.
+  garden: { exempt: ["docs/index.md"] },
 };
 
 async function runFixture(change, profile = PROFILE) {
