@@ -114,6 +114,8 @@ test("each check of its own says how many objects it looked at", async () => {
     "documents with a size budget stay within it": 1,
     "a history file changes only in link targets, or grows by a dated erratum": 1,
     "a log keeps its head and its earlier records, adding new ones after or before them": 0,
+    "a current document of the base is still read, or retired into history": 0,
+    "the core version of the base is kept and does not go down": 0,
     "code changed, but the documents mapped to it did not": 1,
     "current descriptions narrate past changes": 3,
     own: undefined,
