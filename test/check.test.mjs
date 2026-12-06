@@ -85,6 +85,27 @@ test("a project in order passes (gates and aids)", async () => {
   assert.deepEqual(await failing(() => {}, PROFILE, { includeAids: true }), []);
 });
 
+test("a tracked file whose path is a folder now, not staged, is not read as a file and no check errors", async () => {
+  const folder = (file) => ({ drop, put }) => { drop(file); put(`${file}/inside.txt`, "x\n"); };
+  for (const file of ["docs/todo.md", "weather/empty.py", "law/LAW.md"]) await failing(folder(file));
+  let all;
+  await runFixture((fixture) => { folder("docs/todo.md")(fixture); all = project(fixture.root, PROFILE).all; });
+  assert.ok(!all.includes("docs/todo.md"));
+});
+
+test("a submodule is listed as a path of the project: one in the core folder is not a core file", async () => {
+  let all;
+  const results = await runFixture(({ root, put }) => {
+    put("law/vendor/x.md", "x\n");
+    const head = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    execFileSync("git", ["-C", root, "update-index", "--add", "--cacheinfo", `160000,${head},law/vendor`]);
+    all = project(root, PROFILE).all;
+  });
+  assert.ok(all.includes("law/vendor"));
+  assert.ok(!all.includes("law/vendor/x.md"));
+  assert.deepEqual(results.find((one) => one.name === "core files are the pinned version").findings.map((one) => one.code), ["core-extra"]);
+});
+
 const FAULTS = [
   ["core files", ({ add }) => add("law/LAW.md", "x")],
   ["core files", ({ drop }) => drop("law/LAW.md")],
