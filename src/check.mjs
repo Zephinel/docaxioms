@@ -1115,7 +1115,7 @@ const CHECKS = [
         findings.push(found("code-extensions-empty", `docaxioms.json: codeExtensions is empty, while ${looksLikeSource.length} ${looksLikeSource.length === 1 ? "file looks" : "files look"} like source code (${sample(looksLikeSource)}); set codeExtensions, so that the checks read code`, "docaxioms.json"));
       }
       if (!p.code.length && !looksLikeSource.length) {
-        return { findings, notes: ["there is no source code in the repository, so whether descriptions are wired to code was not looked at"], checked: 0 };
+        return { findings, notes: ["there is no source code the checks read (none at all, or all of it left out by ignore or git), so whether descriptions are wired to code was not looked at"], checked: 0 };
       }
       // Not descriptions here: agent files at any depth, the files init renamed, the roles (descriptionDocs leaves out
       // the rest), the entries and what garden.exempt lists (principle-agreed §2, item 3).
@@ -1133,7 +1133,8 @@ const CHECKS = [
         if (pinned || mapped.has(file)) continue;
         findings.push(found("doc-unwired", `${file}: has no code pin and is in no codeToDocs mapping, so no mechanical dependency on code is registered (this does not say it is out of date); pin the code it describes, map it in codeToDocs, or list it in garden.exempt when it describes no code`, file));
       }
-      return { findings, notes: [], checked: docs.length };
+      // The setting codeExtensions is one thing looked at, and each description another.
+      return { findings, notes: [], checked: docs.length + 1 };
     },
   },
 
@@ -1143,19 +1144,20 @@ const CHECKS = [
     level: "aid",
     run: (p) => {
       const baseline = p.baseline();
-      if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
+      const said = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+      // What the comparison with the template and what decisions record read, as onboard's comparison reads them: one
+      // not valid leaves both unknown (A6).
+      const invalid = invalidSettings(p.given).filter((path) => !notCompared(path));
+      if (invalid.length) return { findings: [], notes: [...said, `${invalid.map(settingName).join(", ")} is not valid, so the differences from the template were not compared`], checked: 0 };
       const identity = (path) => actualPath(p.root, path) ?? path;
-      // A file init renamed that is still to retire records nothing, as onboard has it. What the rows of the base
-      // record is said in every state that has a base, a first onboarding too, as onboard says it (the base's
-      // decisions file is the old rows' check to note).
+      // A file init renamed that is still to retire records nothing, as onboard has it. What decisions record is said in
+      // every state, as onboard says it (the base's decisions file is the old rows' check to note).
       const moving = new Set(Object.values(p.profile.init?.replaced ?? {}).filter((to) => p.present(to) && !p.inHistory(to)).map(identity));
       const record = recorded(p, moving, identity);
-      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes, ...record.notes];
+      const notes = [...said, ...record.notes];
+      if (baseline.state === "none") return { findings: [], notes, checked: 0 };
       if (baseline.state === "first") return { findings: [], notes: [...notes, "the base has no docaxioms.json, a first onboarding, so no difference from the template is new since a base profile; onboard lists the ones still to confirm"], checked: 0 };
       if (!baseline.profile) return { findings: [], notes: [...notes, "the base has no usable docaxioms.json, so which differences from the template are new was not worked out; onboard lists the ones still to confirm"], checked: 0 };
-      // What the comparison with the template reads, as onboard's comparison reads it.
-      const invalid = invalidSettings(p.given).filter((path) => !notCompared(path));
-      if (invalid.length) return { findings: [], notes: [...notes, `${invalid.map(settingName).join(", ")} is not valid, so the differences from the template were not compared`], checked: 0 };
       // N (balanced-agreed §3): the differences now less those the base's profile had, against one template.
       const { template } = templateOf(p);
       const before = new Set(differences(template, baseline.profile).map(canonical));

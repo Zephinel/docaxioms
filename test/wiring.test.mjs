@@ -120,6 +120,16 @@ test("an invalid setting the wiring reads leaves it unknown, not a finding", asy
   assert.ok(solidity.notes.some((one) => /codeExtensions/.test(one) && /not valid/.test(one)));
 });
 
+test("source the checks do not read is not called no source code; a finding on the setting counts as looked at", async () => {
+  const left = await wiring(DOCS, { entries: ["README.md"], codeExtensions: [".mjs"], ignore: ["src"] });
+  assert.deepEqual(left.codes, []);
+  assert.ok(left.notes.some((one) => /no source code the checks read/.test(one)), left.notes.join("\n"));
+  assert.ok(!left.notes.some((one) => /in the repository/.test(one)));
+  const empty = await wiring({ "README.md": "# p\n", "src/a.mjs": "export const a = 1;\n" }, { entries: ["README.md"] });
+  assert.deepEqual(empty.codes, ["code-extensions-empty docaxioms.json"]);
+  assert.ok(empty.checked >= 1, `checked ${empty.checked}`);
+});
+
 test("an invalid ignore, history or core leaves which files are there unknown: a note, no finding", async () => {
   const files = { ...DOCS, "docs/old/retired.md": "# Retired\n\nOLD\n", "vendor/lib.js": "x\n", "vendor/guide.md": "# Guide\n" };
   const valid = { entries: ["README.md"], codeExtensions: [".mjs"], ignore: ["vendor"], history: { dir: "docs/old", banner: "OLD", erratum: "## Erratum " }, codeToDocs: [{ code: "src/**", docs: "docs/design.md" }] };
@@ -238,8 +248,17 @@ test("a line moved from one row of the base to another is not one the second hel
   assert.ok(pending.includes(TMP));
   const note = n.notes.find((one) => one.startsWith("D-1:"));
   assert.ok(note, n.notes.join("\n"));
-  assert.match(note, /held at the base/);
+  assert.match(note, /not one it recorded at the base/);
   assert.doesNotMatch(note, /\bnew:/);
+});
+
+test("a row that links one heading twice gets its note once", async () => {
+  const { n } = await batch(({ put }) => {
+    put("docs/decisions.md", TABLE + row("D-1", "d-1").replace(" |\n", " [again](allow.md#d-1) |\n"));
+    put("docs/allow.md", `# Allow\n\n## D-1\n\nD-1 leaves vendor out.\n\n${block(VENDOR, TMP)}`);
+    return { ...PROFILE, ignore: ["vendor", "tmp"] };
+  });
+  assert.equal(n.notes.filter((one) => one.startsWith("D-1:")).length, 1, n.notes.join("\n"));
 });
 
 test("a row of the base whose status or landing changed still records what its landing held at the base", async () => {
@@ -278,6 +297,21 @@ test("a first onboarding, no base, or an invalid setting it compares: N is not w
   const invalid = await batch(() => ({ ...PROFILE, ignore: "tmp" }));
   assert.deepEqual(invalid.n.codes, []);
   assert.ok(invalid.n.notes.some((one) => /ignore/.test(one) && /not valid/.test(one)));
+  // Without a base, the notes on how decisions record are said too, as onboard says them.
+  const unmentioned = await batch(({ put }) => {
+    put("docs/decisions.md", TABLE + row("D-1", "vendor"));
+    put("docs/allow.md", `# Allow\n\n## Vendor\n\nLeaves vendor out.\n\n${block(VENDOR)}`);
+  }, { git: false });
+  assert.ok(unmentioned.n.notes.some((one) => one.startsWith("D-1:") && /mention D-1/.test(one)), unmentioned.n.notes.join("\n"));
+  // A setting that says which documents are current, not valid: nothing is read for what decisions record, as in onboard.
+  for (const base of [PROFILE, undefined]) {
+    const unknown = await batch(({ put }) => {
+      put("docs/allow.md", `# Allow\n\n## D-1\n\nD-1 leaves vendor out.\n\n${block(VENDOR, TMP)}`);
+      return { ...PROFILE, ignore: "vendor" };
+    }, { base });
+    assert.ok(!unknown.n.notes.some((one) => one.startsWith("D-1:")), unknown.n.notes.join("\n"));
+    assert.ok(unknown.n.notes.some((one) => /ignore/.test(one) && /not valid/.test(one)));
+  }
   const blank = await batch(() => ({ ...PROFILE, "": 1 }));
   assert.ok(blank.n.notes.some((one) => one.startsWith('"" is not valid')), blank.n.notes.join("\n"));
 });

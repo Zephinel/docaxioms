@@ -147,10 +147,10 @@ function allowLines(document, anchor, name, target) {
 
 /**
  * The lines a row of the base recorded in the base tree: those under its landing there, read as `allowLines` reads
- * them, from the base's decisions file; none when it was not active. A set of canonical lines. `atBase` reads a
- * document of the base tree.
+ * them, from the base's decisions file; none when it was not active. A set of canonical lines. `inBase` tells whether
+ * a document is in the base tree, and `atBase` reads it.
  */
-function heldAtBase(p, baseline, row, atBase) {
+function heldAtBase(p, baseline, row, atBase, inBase) {
   const held = new Set();
   const file = (baseline.profile ?? p.profile).decisions?.file;
   if (!file || row.status !== "active") return held;
@@ -159,7 +159,7 @@ function heldAtBase(p, baseline, row, atBase) {
     const [address, anchor] = target.split("#");
     const path = address.split("?")[0];
     const where = path ? resolveTarget(file, path) : { path: file };
-    if (!anchor || where.outside || !where.path.endsWith(".md") || where.path.includes("\0") || !baseline.has(where.path)) continue;
+    if (!anchor || where.outside || !where.path.endsWith(".md") || where.path.includes("\0") || !inBase(where.path)) continue;
     for (const { key } of allowLines(atBase(where.path), anchor, row.name, target).lines) held.add(key);
   }
   return held;
@@ -184,12 +184,14 @@ export function recorded(p, moving, identity) {
   const paired = baseline.state === "none" ? new Map() : pairs(baseline.decisionRows(), rows);
   const parsed = new Map();
   const atBase = (path) => parsed.get(path) ?? parsed.set(path, parseMarkdown(baseline.read(path))).get(path);
+  const there = new Map();
+  const inBase = (path) => there.get(path) ?? there.set(path, baseline.has(path)).get(path);
   // A line under the landing of a row of the base that it did not hold there: { name, target, lines }.
   const unheld = [];
   for (const row of rows) {
     const { name, status, landingTargets = [] } = row;
     if (status !== "active") continue;
-    const held = paired.has(row) ? heldAtBase(p, baseline, paired.get(row), atBase) : undefined;
+    const held = paired.has(row) ? heldAtBase(p, baseline, paired.get(row), atBase, inBase) : undefined;
     for (const target of landingTargets) {
       const where = p.targetOf(decisions.file, target);
       if (!where?.anchor || where.outside || !where.path.endsWith(".md") || !p.isFile(where.path)) continue;
@@ -208,9 +210,10 @@ export function recorded(p, moving, identity) {
     const left = [...new Set(under.filter(({ key }) => !lines.has(key)).map(({ written }) => written))];
     if (!left.length) continue;
     const [one, it] = left.length === 1 ? ["this line is not one", "it"] : ["these lines are not ones", "them"];
-    notes.push(`${name}: a row of the base records only the lines its landing held at the base, and under ${target} ${one} it held there: ${left.join(" ")}; record ${it} with a new decision row, or take ${it} out of this block`);
+    notes.push(`${name}: a row of the base records only the lines its landing held at the base, and under ${target} ${one} it recorded at the base: ${left.join(" ")}; record ${it} with a new decision row, or take ${it} out of this block`);
   }
-  return { lines, notes };
+  // A row that links one heading twice says so once.
+  return { lines, notes: [...new Set(notes)] };
 }
 
 /**
