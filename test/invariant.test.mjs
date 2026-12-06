@@ -171,6 +171,7 @@ test("SemVer precedence follows the specification, pre-release identifiers inclu
     assert.ok(semverOrder(semver(order[index]), semver(order[index - 1])) > 0, `${order[index]} > ${order[index - 1]}`);
   }
   assert.equal(semverOrder(semver("1.0.0+build.1"), semver("1.0.0+build.2")), 0);
+  assert.ok(semverOrder(semver("1.9.0"), semver("1.10.0")) < 0, "numbers, not text");
   for (const bad of ["1.0", "01.0.0", "1.0.0-", "1.0.0-01", "v1.0.0", ""]) assert.equal(semver(bad), undefined, bad);
 });
 
@@ -245,10 +246,10 @@ test("a base profile that is not usable: the current profile says which were cur
 test("notes about the base's decision rows are not this check's", async () => {
   const profile = { ...PROFILE, decisions: { file: "docs/decisions.md", id: "D-" } };
   const { kept, version } = await run(() => profile, { base: profile });
-  assert.deepEqual([kept.notes, version.notes], [[], []]);
+  assert.deepEqual([kept.notes, version.notes], [[], ["the base sets no core.version, so there is no core version to keep"]]);
 });
 
-test("an empty document names no rename, and a document still there is never taken as renamed", async () => {
+test("empty or copied text names no rename: only the path and a history file decide", async () => {
   const empty = await run(({ drop, put }) => { drop("docs/a.md"); put("docs/todo.md", "\n"); }, { files: { "docs/a.md": "" } });
   assert.deepEqual(empty.kept.codes, ["current-doc-deleted docs/a.md"]);
   const copied = await run(({ put }) => { put("docs/copy.md", "# A\n"); return { ...PROFILE, ignore: ["docs/a.md"] }; });
@@ -262,13 +263,22 @@ test("a same-named history file the base had elsewhere does not stop a new one f
 });
 
 test("an agent file made into a link that a tool still loads is still read", async () => {
-  const { kept } = await run(({ drop, root }) => { drop("CLAUDE.md"); symlinkSync("AGENTS.md", join(root, "CLAUDE.md")); });
+  const { kept } = await run(({ drop, root }) => { drop("docs/CLAUDE.md"); symlinkSync("../AGENTS.md", join(root, "docs/CLAUDE.md")); }, { files: { "docs/CLAUDE.md": "# Docs agents\n" } });
   assert.deepEqual(kept.codes, []);
+  // A link that no tool loads is there but not read.
+  const other = await run(({ drop, root }) => { drop("docs/b.md"); symlinkSync("a.md", join(root, "docs/b.md")); });
+  assert.deepEqual(other.kept.codes, ["current-doc-unread docs/b.md"]);
 });
 
 test("a base profile that is not usable is said in the notes of both checks", async () => {
   const { kept, version } = await run(() => PROFILE, { base: undefined, files: { "docaxioms.json": "{ broken" } });
   for (const one of [kept, version]) assert.match(one.notes.join("\n"), /docaxioms\.json at the base is not usable/);
+  assert.match(kept.notes.join("\n"), /the base's docaxioms\.json is not usable, so the current profile says which of its files were current documents/);
+});
+
+test("a base that sets no core.version is said in the note", async () => {
+  const { version } = await run();
+  assert.deepEqual([version.notes, version.checked], [["the base sets no core.version, so there is no core version to keep"], 0]);
 });
 
 test("history.base not valid: the history gate and the code-to-docs aid do not compare with origin/main either", async () => {
