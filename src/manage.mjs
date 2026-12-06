@@ -14,7 +14,9 @@ import { isAddress, rewriteDestinations } from "./markdown.mjs";
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIR = "docaxioms";
 const DOCS = "docs";
-const AXIOMS = "AXIOMS.lock.md";
+export const AXIOMS = "AXIOMS.lock.md";
+/** Where the core comes from, as init and update record it in core.source. */
+export const CORE_SOURCE = "https://github.com/Zephinel/docaxioms";
 // The templates whose place a project's own file of that name gives up: entry, card, index and plan. Its decisions,
 // log and history README are records, and stay.
 const REPLACED = ["AGENTS.md", "CLAUDE.md", "CURRENT.md", `${DOCS}/README.md`, `${DOCS}/plan.md`];
@@ -72,7 +74,7 @@ function folder(project, profile) {
 /** What the profile records of the core this package copies into `dir`. */
 const coreRecord = (dir, commit) => ({
   dir,
-  source: "https://github.com/Zephinel/docaxioms",
+  source: CORE_SOURCE,
   version: packageVersion(),
   ...(commit ? { commit } : {}),
   files: Object.fromEntries(CORE().map((name) => [name, hash(join(HERE, "core", name))])),
