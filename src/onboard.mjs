@@ -1,8 +1,8 @@
 // onboard: whether a project's move to docaxioms passes mechanical acceptance. It writes nothing and keeps no
 // state: everything is read from the repository each time.
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { agentName, check, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { actualPath, agentName, check, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
 import { decisionRows } from "./decisions.mjs";
 import { governanceReport } from "./governance.mjs";
 import { coreFiles } from "./manage.mjs";
@@ -25,17 +25,9 @@ const there = (path) => {
 const realPath = (path) => {
   try { return realpathSync.native(path); } catch { return undefined; }
 };
-const leaves = (path) => path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path);
 
-/**
- * Where `path`, from the project's root or the machine's, really is: through symbolic links, with each name in the
- * case the disk has it. Undefined when nothing is there, or it is outside the project.
- */
-function actual(p, path) {
-  const real = realPath(resolve(p.root, path));
-  const inner = real === undefined ? undefined : relative(realPath(p.root), real);
-  return inner === undefined || leaves(inner) ? undefined : inner.split(sep).join("/");
-}
+/** Where `path` really is in the project (check.mjs, `actualPath`). */
+const actual = (p, path) => actualPath(p.root, path);
 
 /**
  * What a path is compared as. Names from git, the profile, links and imports may spell one file in several ways, so
@@ -460,7 +452,8 @@ export async function onboard(root, given) {
     pending: allowances?.pending ?? null,
     recorded: allowances?.recorded ?? null,
     ...(allowances?.inferred !== undefined && { inferred: allowances.inferred }),
-    notes: [...notes, ...(allowances?.notes ?? [])],
+    // A note the check said already, with the check's name, is not said again.
+    notes: [...notes, ...(allowances?.notes ?? []).filter((one) => !results.some((result) => result.notes?.includes(one)))],
     replaced: replaced === null ? null : given?.init != null ? replaced : undefined,
     failing: [...errors, ...gates, ...stopped, ...failing],
   };

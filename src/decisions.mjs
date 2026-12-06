@@ -201,6 +201,21 @@ export function statusMoves(before, after, id, idAfter = id) {
 }
 
 /**
+ * Each row of `before` (the base) and `after` (now) to the row of the other side it pairs with: by id, in order where
+ * an id is written more than once. A row with no partner is not in the map.
+ */
+export function pairs(before, after) {
+  const waiting = new Map();
+  for (const row of after) waiting.set(row.name, [...(waiting.get(row.name) ?? []), row]);
+  const paired = new Map();
+  for (const row of before) {
+    const now = waiting.get(row.name)?.shift();
+    if (now) paired.set(row, now).set(now, row);
+  }
+  return paired;
+}
+
+/**
  * The rows of the base (`before`) that the current table (`after`) rewrote, each as `{ row, now, change }`: `gone`
  * when no row has its id any more; `cells` when a row from `landedSection` onward changed what was asked or what was
  * decided (the second and third cells), or a row from before it changed anywhere; `status` when its status moved in a
@@ -211,10 +226,9 @@ export function statusMoves(before, after, id, idAfter = id) {
  * status cell that reads the same is no move.
  */
 export function rewrittenRows(before, after, id, idAfter = id) {
-  const waiting = new Map();
-  for (const row of after) waiting.set(row.name, [...(waiting.get(row.name) ?? []), row]);
+  const paired = pairs(before, after);
   return before.flatMap((row) => {
-    const now = waiting.get(row.name)?.shift();
+    const now = paired.get(row);
     if (!now) return [{ row, now, change: "gone" }];
     const cell = (one, index) => one.bare[index] ?? "";
     const compared = row.landed ? [1, 2] : [...Array(Math.max(row.cells.length, now.cells.length)).keys()];
