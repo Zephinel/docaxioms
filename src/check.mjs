@@ -62,6 +62,8 @@ export function ignoredBy(profile) {
   return (file) => file.split("/").some((part, index, parts) => ignored.has(part) || ignored.has(parts.slice(0, index + 1).join("/")));
 }
 
+const BASE_UNKNOWN = "the history setting is not valid, so which base to compare with is not known, and nothing was compared with one";
+
 /** One setting inside another, either way round, as paths of keys. */
 const covers = (one, other) => one.every((key, at) => at >= other.length || other[at] === key);
 
@@ -202,8 +204,7 @@ export function project(root, given) {
   const all = listed !== undefined
     ? listed
       .split("\0")
-      // A file git lists that is a folder now (unstaged), or a link, is not a file the checks read.
-      .filter((file) => file && has(file) && lstatSync(at(file)).isFile() && !ignoredPath(file))
+      .filter((file) => file && has(file) && !lstatSync(at(file)).isSymbolicLink() && !ignoredPath(file))
     : walk();
   // The files that are symbolic links, which `all` leaves out: a tool still loads an agent file that is one.
   const linked = listed !== undefined
@@ -273,11 +274,13 @@ export function project(root, given) {
   // The settings the checks drop as not valid: unknown, not absent (A6). Whether one of them covers `path`.
   const invalid = invalidSettings(given);
   const unknown = (path) => invalid.filter((one) => covers(one, path));
-  // The baseline, read once for every check that compares with it. The base is chosen by history.base: when that
-  // setting is not valid, which base is not known, and nothing is compared.
+  // The branch every check that compares with the base compares with: history.base, else origin/main. When that
+  // setting is not valid, which base is not known, and nothing is compared (A6): undefined.
+  const baseRef = () => (unknown(["history", "base"]).length ? undefined : profile.history?.base ?? "origin/main");
+  // The baseline, read once for every check that reads its profile or files.
   let base;
-  const baseline = () => (base ??= unknown(["history", "base"]).length
-    ? { state: "none", degraded: "the history setting is not valid, so which base to compare with is not known, and nothing was compared with one", notes: [] }
+  const baseline = () => (base ??= baseRef() === undefined
+    ? { state: "none", degraded: BASE_UNKNOWN, notes: [], decisionNotes: [] }
     : readBaseline(root, profile));
 
   return {
@@ -286,6 +289,7 @@ export function project(root, given) {
     profile,
     present,
     unknown,
+    baseRef,
     baseline,
     read,
     bytes,
@@ -806,7 +810,7 @@ const CHECKS = [
     run: (p) => {
       const baseline = p.baseline();
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
-      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes, ...baseline.decisionNotes];
       const settings = p.profile.decisions;
       // A decisions path that is there but is no file is reported by the decision numbers check; it holds no rows to
       // compare, which is not the same as rows deleted.
@@ -911,7 +915,8 @@ const CHECKS = [
     run: (p) => {
       const { history } = p.profile;
       if (!history) return { findings: [], checked: 0 };
-      const { base, degraded } = resolveBase(p.root, history.base);
+      if (p.baseRef() === undefined) return { findings: [], notes: [BASE_UNKNOWN], checked: 0 };
+      const { base, degraded } = resolveBase(p.root, p.baseRef());
       const notes = degraded ? [degraded] : [];
       if (!base) return { findings: [], notes, checked: 0 };
       // Only a link's target may change: titles, code and prose are compared as they are, with CRLF read as LF.
@@ -982,7 +987,7 @@ const CHECKS = [
       if (!p.profile.history) return { findings: [], notes: ["docaxioms.json sets no history, so whether the base's current documents were kept or retired was not compared"], checked: 0 };
       const baseline = p.baseline();
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
-      const notes = baseline.degraded ? [baseline.degraded] : [];
+      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
       // Which files were current documents is read with the base's profile; without a usable one, with the current one.
       const settingsUnknown = [...new Map([...(baseline.profile ? [] : [["ignore"], ["core", "dir"]]), ["init", "replaced"]]
         .flatMap((path) => p.unknown(path)).map((path) => [JSON.stringify(path), path])).values()];
@@ -994,30 +999,50 @@ const CHECKS = [
       const renamed = p.profile.init?.replaced ?? {};
       const read = new Set(p.all);
       const markdownHistory = (file) => p.inHistory(file) && file.endsWith(".md") && read.has(file);
-      const kept = (file) => p.has(file) && (p.currentDocs.includes(file) || markdownHistory(file));
-      // Retired: a Markdown file of the same name that this batch added to history, and that the checks read.
-      const retired = (file) => p.all.some((one) => markdownHistory(one) && !there.has(one) && one.split("/").pop() === file.split("/").pop());
-      // Renamed: a current document this batch added that holds the same text as the base's file.
-      const added = p.currentDocs.filter((file) => !there.has(file));
-      let texts;
-      const movedTo = (file) => {
-        texts ??= new Map(added.map((one) => [one, toLf(p.read(one))]));
-        const text = toLf(baseline.read(file));
-        return added.find((one) => texts.get(one) === text);
+      // A file is known by what the disk says it is, not by how its path is spelt: a name in other letters on a disk
+      // that ignores case is the same file. Links are known as links, so a link to another document is not that one.
+      const node = (file) => {
+        try { const stat = lstatSync(join(p.root, file), { bigint: true }); return stat.isFile() && stat.ino ? `${stat.dev}:${stat.ino}` : undefined; } catch { return undefined; }
       };
-      const findings = documents.flatMap((file) => {
+      const readNodes = new Set([...p.currentDocs, ...p.all.filter(markdownHistory)].map(node).filter(Boolean));
+      // Still read: a regular file the checks read as a current document or a history file, or an agent file a tool
+      // still loads, though it is a link.
+      const stillRead = (file) => readNodes.has(node(file)) || p.agentFiles.includes(file);
+      // First by path: where anything stands, the document is either still read or no longer read. Only a document
+      // with nothing at its path, or at the path init gave it, may have been retired or renamed.
+      const findings = [];
+      const gone = [];
+      for (const file of documents) {
         const names = [file, ...(Object.hasOwn(renamed, file) ? [renamed[file]] : [])];
-        if (names.some(kept) || names.some(retired)) return [];
-        const moved = movedTo(file);
-        if (moved) { notes.push(`${file}: renamed to ${moved}, with the same text`); return []; }
+        if (names.some(stillRead)) continue;
         const where = names.length > 1 ? `${file} (renamed by init to ${names[1]})` : file;
         if (names.some(p.present)) {
-          return [found("current-doc-unread", `${where}: a current document of the base is there, but no longer read by the checks (ignored by docaxioms.json or git, under the core's folder, a link, a folder, or outside the repository); keep it a current document, or retire it into ${p.profile.history.dir}`, file)];
+          findings.push(found("current-doc-unread", `${where}: a current document of the base is there, but no longer read by the checks (ignored by docaxioms.json or git, under the core's folder, a link, a folder, or outside the repository); keep it a current document, or retire it into ${p.profile.history.dir}`, file));
+        } else if (file !== "CLAUDE.md") {
+          // The root CLAUDE.md only points at AGENTS.md: removing it removes no document.
+          gone.push({ file, names, where });
         }
-        // The root CLAUDE.md only points at AGENTS.md: removing it removes no document.
-        if (file === "CLAUDE.md") return [];
-        return [found("current-doc-deleted", `${where}: a current document of the base is no longer at this path, and no file of its name was added to ${p.profile.history.dir}; retire it there with the banner (also when it was renamed and changed), or put it back`, file)];
-      });
+      }
+      // Then each document that is gone takes one file this batch added: a Markdown file of its name in history (retired),
+      // else a current document with its text (renamed). A file added is taken once; an empty text names no document.
+      const taken = new Set();
+      const addedHistory = p.all.filter((one) => markdownHistory(one) && !there.has(one));
+      const addedDocs = p.currentDocs.filter((one) => !there.has(one));
+      let texts;
+      const take = (candidates, fits) => {
+        const one = candidates.find((candidate) => !taken.has(candidate) && fits(candidate));
+        if (one) taken.add(one);
+        return one;
+      };
+      for (const { file, names, where } of gone) {
+        const base = names.map((one) => one.split("/").pop());
+        if (take(addedHistory, (one) => base.includes(one.split("/").pop()))) continue;
+        const text = toLf(baseline.read(file));
+        texts ??= new Map(addedDocs.map((one) => [one, toLf(p.read(one))]));
+        const moved = text.trim() ? take(addedDocs, (one) => texts.get(one) === text) : undefined;
+        if (moved) { notes.push(`${file}: renamed to ${moved}, with the same text`); continue; }
+        findings.push(found("current-doc-deleted", `${where}: a current document of the base is no longer at this path, and no file of its name was added to ${p.profile.history.dir}; retire it there with the banner (also when it was renamed and changed), or put it back`, file));
+      }
       return { findings, notes, checked: documents.length };
     },
   },
@@ -1029,7 +1054,7 @@ const CHECKS = [
     run: (p) => {
       const baseline = p.baseline();
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
-      const notes = baseline.degraded ? [baseline.degraded] : [];
+      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
       const was = baseline.profile?.core?.version;
       if (was === undefined) return { findings: [], notes, checked: 0 };
       // A version the profile check drops as not valid, or in a core that is not valid, is unknown, not removed (A6).
@@ -1053,7 +1078,8 @@ const CHECKS = [
       const diffCache = new Map();
       const notedDegraded = new Set();
       const getChanged = (baseRef) => {
-        const key = baseRef ?? p.profile.history?.base ?? "origin/main";
+        const key = baseRef ?? p.baseRef();
+        if (key === undefined) return { files: null, degraded: BASE_UNKNOWN };
         if (!diffCache.has(key)) diffCache.set(key, changedFiles(p.root, key));
         return diffCache.get(key);
       };

@@ -45,17 +45,17 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 
 迭代方案第三节第 9 项（换规范副本、改旧决策行的批准怎样记录）本包不需要：报告只列出、不记录批准。README 已到字数预算，说明写在接入指南第 7 节。
 
-**W5 不变量 A 与版本。** 完整实现 mode-agreed 第 3 节“不变量 A”（aid；`retire` 落地后升 gate，在依赖图第 4 步），以及“基线已有 `core.version` 时不删、不降”（aid，SemVer 含预发布段）。实现（2026-12-06）：`check` 里两个新的 aid，拿不到基线时只出说明（W8 汇总）。基线由 `project()` 的 `baseline()` 读一次，供每个与基线比的检查共用；`history.base` 无效时不知道和哪个基线比，按“没有基线”处理，不退回 `origin/main`（第 1 轮 Gemini 报出，W3 的决策表与日志检查原来也有这个问题，一并改了）。检查读到的设置无效时一律按 A6 算未知：`project()` 的 `unknown(path)` 由 `invalidSettings()` 给出，检查只出说明，点名那项设置。
+**W5 不变量 A 与版本。** 完整实现 mode-agreed 第 3 节“不变量 A”（aid；`retire` 落地后升 gate，在依赖图第 4 步），以及“基线已有 `core.version` 时不删、不降”（aid，SemVer 含预发布段）。实现（2026-12-06）：`check` 里两个新的 aid，拿不到基线时只出说明（W8 汇总）。
 
+- 与基线比的检查共用两样（第 1、2 轮的根因：各检查自己读基线、自己猜设置是否有效）：
+  - `project()` 的 `baseRef()` 给出要比的分支（`history.base`，缺省 `origin/main`）；`history.base` 无效时为未知，凡与基线比的检查（W3 的决策表与日志、history 文件、`codeToDocs`、W5 两项）都只出说明，不退回 `origin/main`。`baseline()` 用它读一次基线，供读基线 profile 或文件的检查共用；`governance.mjs` 仍自己读，它另有同样的判断。
+  - `unknown(path)` 由 `invalidSettings()` 给出：检查读到的设置无效时按 A6 算未知，只出说明，点名那项设置。`invalidSettings()` 把列表里坏的一项记成整个列表（`budgets[0]` 记成 `budgets`），W5 读的设置都不是列表，暂不影响。
+  - `readBaseline` 的说明分两种：`notes` 是每个读基线的检查都要带的（用了哪一版基线 profile），`decisionNotes` 只给读决策行的。
 - 不变量 A（“a current document of the base is still read, or retired into history”）：
-  - 基线的现行文档＝基线树里的 .md，不在 history 与核心文件夹下，不被 `ignore` 排除（`baseDocuments()`，与 `currentDocs` 同一规则）。用基线 profile 判；首次接入或基线 profile 不可用时用当前 profile（负责人 2026-12-06 定）。
-  - 基线的现行文档＝`baseDocuments()`，与 `project()` 共用同一个 `ignoredBy()`；`project()` 的 `all` 只收普通文件，所以没暂存的、占了原路径的文件夹不算还在。
-  - 原路径上还有东西（文件、文件夹、链接，链到仓库外的也算）而检查读不到它的，是 `current-doc-unread`（放进 `ignore`、`git rm --cached` 后被 `.gitignore` 忽略、落进核心文件夹、变成链接或文件夹）；`init` 改过名的，消息里写出新名字。
-  - 本批新加的现行文档里有一份与基线那份文字相同（换行统一后比）的，算改名，不报，出一条说明写明改到哪里（负责人 2026-12-06 定）；改名又改了内容的照报 `current-doc-deleted`，消息里说明这时把旧路径退役。
-  - 不在了的，须已退役：本批往 history 里加了一个同名、检查读得到的 Markdown 文件，在 history 的哪一层都行；基线时 history 里已有的同名文件不算（负责人 2026-12-06 定：“按路径判”取同名，因 GUIDE 只说移进 history、没规定路径）。否则 `current-doc-deleted`。删根目录的 `CLAUDE.md` 豁免。
-  - `init.replaced` 改过名的文件按新名字算，新名字的文件还在或已退役都行（退役由 `onboard` 的过渡检查管）。
-  - profile 没有 history 时只出说明（第 3 节）；`history` 无效时说明写的是它无效。用当前 profile 判现行文档时（首次接入、基线 profile 不可用），`ignore`、`core.dir` 无效就不比；`init.replaced` 无效也不比。
-  - 说明只带基线的 `degraded`，不带基线读取时关于决策表的说明。
+  - 基线的现行文档＝基线树里的 .md，不在 history 与核心文件夹下，不被 `ignore` 排除（`baseDocuments()`，与 `project()` 共用 `ignoredBy()`）。用基线 profile 判；首次接入或基线 profile 不可用时用当前 profile（负责人 2026-12-06 定）。这时 `ignore`、`core.dir` 无效就不比；`init.replaced` 无效也不比。
+  - 先按路径判，再认领。原路径（或 `init.replaced` 给的新名字）上的普通文件，按磁盘上的文件实体（不按路径的写法，只改字母大小写的别名是同一个文件）是检查在读的现行文档或 history 文件，或是工具照样加载的 agent 链接，就算还被读。原路径上有东西而读不到的（被 `ignore` 或 git 忽略、落进核心文件夹、变成链接或文件夹、链到仓库外），是 `current-doc-unread`，不再去找改名或退役；`init` 改过名的，消息里写出新名字。
+  - 原路径上什么都没有的，才认领本批新加的文件，每个新文件只认领一份：先认领 history 里同名、检查读得到的 Markdown 文件，在 history 的哪一层都行（退役；负责人 2026-12-06 定：“按路径判”取同名，因 GUIDE 只说移进 history、没规定路径；基线时就有的 history 文件不算，哪怕同名，但它不妨碍本批另加的同名文件）；再认领文字相同（换行统一后比）的现行文档（改名，出一条说明写明改到哪里；负责人 2026-12-06 定），空文件不按文字认领。都认领不到的是 `current-doc-deleted`，消息里说明改名又改了内容时把旧路径退役。删根目录的 `CLAUDE.md` 在认领之前就豁免，不占别的文档的文件。
+  - profile 没有 history 时只出说明（第 3 节）；`history` 无效时说明写的是它无效。
 - 版本（“the core version of the base is kept and does not go down”）：基线 profile 有 `core.version` 时，当前删了是 `core-version-removed`，按 SemVer 2.0 优先级降了、或不是 SemVer，是 `core-version-lowered`；构建元数据不参与比较。基线没有版本时不比；当前的 `core.version` 或整个 `core` 无效时按 A6 算未知，说明点名无效的那一项；写成 `null` 等于没写，是删除。
 - 本仓库没有 history 角色，自检里不变量 A 只出说明。
 

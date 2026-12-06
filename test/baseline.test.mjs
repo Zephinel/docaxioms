@@ -213,7 +213,7 @@ inRepo("a baseline profile from an earlier commit whose decisions file is not in
   const baseline = readBaseline(root, PROFILE);
   assert.equal(baseline.state, "profile");
   assert.deepEqual(baseline.decisionRows(), []);
-  assert.match(baseline.notes.join("\n"), /names docs\/decisions\.md as the decisions file, which is not a file in the base tree/);
+  assert.match(baseline.decisionNotes.join("\n"), /names docs\/decisions\.md as the decisions file, which is not a file in the base tree/);
 });
 
 inRepo("only files are in the base tree: a folder is not, and an empty file reads as empty", ({ root, write, commit, push }) => {
@@ -240,7 +240,7 @@ inRepo("a base profile with a byte order mark or CRLF line endings is usable", (
 
 inRepo("without a baseline every reading method throws, and the keys are those of a baseline", ({ root }) => {
   const baseline = readBaseline(root, PROFILE);
-  assert.deepEqual(Object.keys(baseline).sort(), ["base", "decisionRows", "degraded", "files", "has", "notes", "profile", "profileCommit", "read", "ref", "state"]);
+  assert.deepEqual(Object.keys(baseline).sort(), ["base", "decisionNotes", "decisionRows", "degraded", "files", "has", "notes", "profile", "profileCommit", "read", "ref", "state"]);
   for (const method of [() => baseline.has("a.md"), () => baseline.read("a.md"), () => baseline.files(), () => baseline.decisionRows()]) assert.throws(method, /there is no baseline/);
 });
 
@@ -504,7 +504,7 @@ inRepo("a usable base profile whose decisions file is not in the base tree says 
   push();
   const baseline = readBaseline(root, PROFILE);
   assert.deepEqual(baseline.decisionRows(), []);
-  assert.match(baseline.notes.join("\n"), /^the baseline profile names docs\/decisions\.md as the decisions file, which is not a file in the base tree/);
+  assert.match(baseline.decisionNotes.join("\n"), /^the baseline profile names docs\/decisions\.md as the decisions file, which is not a file in the base tree/);
 });
 
 inRepo("a merge base that is one of the tips is the merge base, whatever a shallow clone has cut on the other side", ({ dir, root, write, commit, push, git }) => {

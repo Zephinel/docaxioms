@@ -86,8 +86,9 @@ function usable(text) {
  * root, in one git call) look at the files of the base tree, as stored (CRLF is not changed); `decisionRows` reads the
  * decisions file there, with the baseline profile's `decisions` settings (none when it has no such key) or, when there
  * is no usable baseline profile, the current ones, and gives none when the file is not there (a note says so when the
- * settings are the baseline profile's). The returned keys are always `state`, `base`, `ref`, `degraded`, `notes`,
- * `profile`, `profileCommit`, `has`, `read`, `files` and `decisionRows`. A path that is not written from the project's
+ * settings are the baseline profile's; it is in `decisionNotes`, apart from `notes`, which every reader of the base
+ * needs). The returned keys are always `state`, `base`, `ref`, `degraded`, `notes`, `decisionNotes`, `profile`,
+ * `profileCommit`, `has`, `read`, `files` and `decisionRows`. A path that is not written from the project's
  * root, or a git command that fails, throws.
  */
 export function readBaseline(root, profile) {
@@ -105,9 +106,11 @@ export function readBaseline(root, profile) {
       : base
         ? `base "${ref}" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one`
         : missing;
-    return { state: "none", base: null, ref, degraded: reason, notes: [], profile: undefined, profileCommit: undefined, has: none, read: none, files: none, decisionRows: none };
+    return { state: "none", base: null, ref, degraded: reason, notes: [], decisionNotes: [], profile: undefined, profileCommit: undefined, has: none, read: none, files: none, decisionRows: none };
   }
   const notes = [];
+  // What a reader of the base's decision rows needs to know, apart from what every reader of the base does.
+  const decisionNotes = [];
   let state = "first";
   let found;
   let profileCommit;
@@ -142,7 +145,7 @@ export function readBaseline(root, profile) {
   }
   const settings = (found ?? profile)?.decisions;
   if (found && settings && !inTree(root, base, settings.file)) {
-    notes.push(`the baseline profile${profileCommit === base ? "" : `, from ${profileCommit.slice(0, 12)},`} names ${settings.file} as the decisions file, which is not a file in the base tree, so the base has no decision rows`);
+    decisionNotes.push(`the baseline profile${profileCommit === base ? "" : `, from ${profileCommit.slice(0, 12)},`} names ${settings.file} as the decisions file, which is not a file in the base tree, so the base has no decision rows`);
   }
   return {
     state,
@@ -150,6 +153,7 @@ export function readBaseline(root, profile) {
     ref,
     degraded,
     notes,
+    decisionNotes,
     profile: found,
     profileCommit,
     has: (path) => inTree(root, base, path),
