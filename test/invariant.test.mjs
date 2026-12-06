@@ -2,7 +2,7 @@
 // core version of the base is kept and does not go down. Both are aids until `retire` lands.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -174,15 +174,6 @@ test("SemVer precedence follows the specification, pre-release identifiers inclu
   for (const bad of ["1.0", "01.0.0", "1.0.0-", "1.0.0-01", "v1.0.0", ""]) assert.equal(semver(bad), undefined, bad);
 });
 
-test("a document renamed to another current path with the same text is kept, and a note says where it went", async () => {
-  const same = await run(({ git }) => { git("mv", "docs/a.md", "docs/guide.md"); });
-  assert.deepEqual(same.kept.codes, []);
-  assert.deepEqual(same.kept.notes, ["docs/a.md: renamed to docs/guide.md, with the same text"]);
-  // Renamed and changed: the old path is to be retired.
-  const changed = await run(({ git, put }) => { git("mv", "docs/a.md", "docs/guide.md"); put("docs/guide.md", "# Guide\n"); });
-  assert.deepEqual(changed.kept.codes, ["current-doc-deleted docs/a.md"]);
-});
-
 test("only a Markdown file in history retires a document", async () => {
   const profile = { ...PROFILE, init: { docs: "docs", replaced: { "docs/a.md": "docs/a.txt" } } };
   const { kept } = await run(({ drop, put }) => { drop("docs/a.md"); put("docs/old/a.txt", "A\n"); return profile; }, { base: profile });
@@ -257,21 +248,6 @@ test("notes about the base's decision rows are not this check's", async () => {
   assert.deepEqual([kept.notes, version.notes], [[], []]);
 });
 
-test("each file this batch added retires or renames one document only", async () => {
-  // Two base documents with the same text: one renamed, the other deleted.
-  const text = await run(({ git, drop }) => { git("mv", "docs/a.md", "docs/c.md"); drop("docs/b.md"); }, { files: { "docs/a.md": "# TBD\n", "docs/b.md": "# TBD\n" } });
-  assert.deepEqual(text.kept.codes, ["current-doc-deleted docs/b.md"]);
-  // Two base documents with the same name: one retired, the other deleted.
-  const name = await run(({ drop, put }) => { drop("api/README.md"); drop("cli/README.md"); put("docs/old/2026/README.md", "# API\n\nOLD\n"); }, { files: { "api/README.md": "# API\n", "cli/README.md": "# CLI\n" } });
-  assert.deepEqual(name.kept.codes, ["current-doc-deleted cli/README.md"]);
-});
-
-test("the root CLAUDE.md is exempt before anything is matched, so it takes no file from another document", async () => {
-  const { kept } = await run(({ drop, put }) => { drop("CLAUDE.md"); drop("docs/CLAUDE.md"); put("api/CLAUDE.md", "@AGENTS.md\n"); }, { files: { "docs/CLAUDE.md": "@AGENTS.md\n" } });
-  assert.deepEqual(kept.codes, []);
-  assert.deepEqual(kept.notes, ["docs/CLAUDE.md: renamed to api/CLAUDE.md, with the same text"]);
-});
-
 test("an empty document names no rename, and a document still there is never taken as renamed", async () => {
   const empty = await run(({ drop, put }) => { drop("docs/a.md"); put("docs/todo.md", "\n"); }, { files: { "docs/a.md": "" } });
   assert.deepEqual(empty.kept.codes, ["current-doc-deleted docs/a.md"]);
@@ -287,14 +263,6 @@ test("a same-named history file the base had elsewhere does not stop a new one f
 
 test("an agent file made into a link that a tool still loads is still read", async () => {
   const { kept } = await run(({ drop, root }) => { drop("CLAUDE.md"); symlinkSync("AGENTS.md", join(root, "CLAUDE.md")); });
-  assert.deepEqual(kept.codes, []);
-});
-
-test("a rename in letter case only, with an edit, is the same file on a disk that ignores case", async (t) => {
-  const probe = mkdtempSync(join(tmpdir(), "docaxioms-case-"));
-  const caseless = (() => { writeFileSync(join(probe, "a"), ""); try { return existsSync(join(probe, "A")); } finally { rmSync(probe, { recursive: true, force: true }); } })();
-  if (!caseless) { t.skip("this disk tells letter case apart"); return; }
-  const { kept } = await run(({ git, put }) => { git("mv", "docs/a.md", "docs/A.md"); put("docs/A.md", "# A, edited\n"); }, { files: { "README.md": "# p\n\n[a](docs/A.md) [b](docs/b.md)\n" } });
   assert.deepEqual(kept.codes, []);
 });
 
@@ -325,4 +293,46 @@ test("history.base not valid: the history gate and the code-to-docs aid do not c
       assert.match(one.notes.join("\n"), /the history setting is not valid/, name);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("judged by path: a document renamed is no longer at its path, and the message says to retire the old one", async () => {
+  const out = await run(({ git }) => { git("mv", "docs/a.md", "docs/guide.md"); });
+  assert.deepEqual(out.kept.codes, ["current-doc-deleted docs/a.md"]);
+  assert.match(out.messages[0], /also when it was only renamed: the old path is retired/);
+  assert.deepEqual(out.kept.notes, []);
+});
+
+test("a README.md retired as README.project.md, as the onboarding guide says, is retired", async () => {
+  const { kept } = await run(({ git, put }) => {
+    put("docs/old/onboarding/docs/README.project.md", "# Index\n\nOLD\n");
+    git("rm", "-q", "docs/README.md");
+  }, { files: { "docs/README.md": "# Index\n" } });
+  assert.deepEqual(kept.codes, []);
+});
+
+test("a known limit, judged by name: one retired file of a name covers every document of that name", async () => {
+  const { kept } = await run(({ drop, put }) => { drop("api/README.md"); drop("cli/README.md"); put("docs/old/2026/README.md", "# API\n\nOLD\n"); }, { files: { "api/README.md": "# API\n", "cli/README.md": "# CLI\n" } });
+  assert.deepEqual(kept.codes, []);
+});
+
+test("the root CLAUDE.md holds no document: deleted, or a folder or a link now, it is no finding", async () => {
+  const gone = await run(({ drop }) => { drop("CLAUDE.md"); drop("docs/CLAUDE.md"); }, { files: { "docs/CLAUDE.md": "@../AGENTS.md\n" } });
+  assert.deepEqual(gone.kept.codes, ["current-doc-deleted docs/CLAUDE.md"]);
+  const folder = await run(({ drop, put }) => { drop("CLAUDE.md"); put("CLAUDE.md/x.txt", "x\n"); });
+  assert.deepEqual(folder.kept.codes, []);
+});
+
+test("the current ignore or core not valid is unknown, also when the base's profile is usable", async () => {
+  const ignore = await run(() => ({ ...PROFILE, ignore: "docs/a.md" }));
+  assert.deepEqual([ignore.kept.codes, ignore.kept.checked], [[], 0]);
+  assert.match(ignore.kept.notes.join("\n"), /ignore is not valid/);
+  const core = await run(() => ({ ...PROFILE, core: { dir: "docs/" } }));
+  assert.deepEqual([core.kept.codes, core.kept.checked], [[], 0]);
+  assert.match(core.kept.notes.join("\n"), /core is not valid/);
+});
+
+test("a first onboarding says so in both checks", async () => {
+  const { kept, version } = await run(() => PROFILE, { base: undefined });
+  assert.match(kept.notes.join("\n"), /the current profile says which of its files were current documents/);
+  assert.deepEqual(version.notes, ["the base has no docaxioms.json, so there is no core version to keep"]);
 });
