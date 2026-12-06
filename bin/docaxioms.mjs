@@ -202,7 +202,7 @@ try {
         ...lines.map((one) => `${compared === "template" ? "looser than the template" : "changed"}: ${shown(one)}`),
         ...core.map((one) => `core, listed and not judged: ${shown(one)}`),
         ...decisions.map((one) => `decision row changed: ${shown(one)}`),
-        ...(sameBatch ? [`base files this batch changed while ${shown(sameBatch.sets)} changed: ${shown(sameBatch.paths)}`] : []),
+        ...(sameBatch ? [`base files this batch changed while ${shown(sameBatch.sets)} changed or are not valid: ${shown(sameBatch.paths)}`] : []),
       ];
       // In a first onboarding only the settings are compared with the template; old decision rows are the base's.
       const against = { template: "settings against the template", base: "against the base" }[compared];

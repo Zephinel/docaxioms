@@ -138,7 +138,7 @@ test("an invalid setting is unknown, not absent: nothing under it is a line, it 
   const given = { ...PROFILE, ignore: ["build", "vendor"], codeExtensions: 7, budgets: [{ files: "docs/*.md", maxLines: 200 }, { files: "x/*.md", maxLines: "9" }] };
   const out = report(() => given, { invalid: invalidSettings(given) });
   assert.deepEqual(out.lines, [{ set: "ignore", from: ["build"], now: ["build", "vendor"] }]);
-  assert.ok(out.notes.some((one) => /invalid setting \((budgets, codeExtensions|codeExtensions, budgets)\)/.test(one)), JSON.stringify(out.notes));
+  assert.ok(out.notes.some((one) => /invalid setting \((budgets, codeExtensions|codeExtensions, budgets)\), so whether this batch changed them cannot be told/.test(one)), JSON.stringify(out.notes));
   assert.equal(out.complete, false);
 });
 
@@ -248,7 +248,7 @@ test("the CLI prints what the report compared with, and nothing changed only whe
     const out = run();
     assert.match(out, /^  changed: \{"set":"pathExempt","now":"\^README"\}$/m);
     writeFileSync(join(root, "README.md"), "# p, q\n");
-    assert.match(run(), /^  base files this batch changed while \["pathExempt"\] changed: \["README.md"\]$/m);
+    assert.match(run(), /^  base files this batch changed while \["pathExempt"\] changed or are not valid: \["README.md"\]$/m);
     assert.doesNotMatch(out, /nothing changed/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -362,10 +362,13 @@ test("in a first onboarding with an invalid documents folder, the template is no
   assert.ok(!out.notes.some((one) => /compared with the template/.test(one)), JSON.stringify(out.notes));
 });
 
-test("a history role added compares its base with origin/main", () => {
+test("a history role added compares its base with origin/main, and writes only the value the profile has", () => {
   const { history, ...bare } = PROFILE;
   const out = report(() => PROFILE, { files: { "docaxioms.json": JSON.stringify(bare) } });
-  assert.ok(out.lines.some((one) => one.set === "history.base" && one.from === "origin/main" && one.now === "main"), JSON.stringify(out.lines));
+  assert.ok(out.lines.some((one) => one.set === "history.base" && !("from" in one) && one.now === "main"), JSON.stringify(out.lines));
+  // A role added with the default base is no history.base line: the base it compares with is origin/main either way.
+  const same = report(() => ({ ...PROFILE, history: { ...PROFILE.history, base: "origin/main" } }), { files: { "docaxioms.json": JSON.stringify(bare) } });
+  assert.ok(!same.lines.some((one) => one.set === "history.base"), JSON.stringify(same.lines));
 });
 
 test("a pin named like an object's own property is compared as a pin", () => {
@@ -452,7 +455,7 @@ test("against the base every setting that changed is a line with from and now, n
     { set: "commands", now: [{ prefix: "npm run", list: ["build"] }] },
     { set: "ignore", from: ["build"], now: ["vendor"] },
     { set: "pathExempt", from: "^docs/", now: "^docs/archive/" },
-    { set: "reachable", from: "^docs/", now: "^docs/a/" },
+    { set: "reachable", now: "^docs/a/" },
     { set: "x-policy", from: { "a.b": 1 }, now: { a: { b: 1 } } },
   ].sort((a, b) => (a.set < b.set ? -1 : 1)).sort((a, b) => (a.set === "codeExtensions" ? -1 : b.set === "codeExtensions" ? 1 : 0)));
   assert.ok(out.lines.every((one) => !("looser" in one)));
@@ -478,5 +481,43 @@ test("a first onboarding lists the settings looser than the template, with the t
   const now = { ...template, history: { ...template.history, base: "main" }, ignore: [...(template.ignore ?? []), "vendor"], init: { docs: "docs" } };
   const out = report(() => now, { files: { "docaxioms.json": undefined } });
   assert.equal(out.compared, "template");
-  assert.ok(out.lines.some((one) => one.set === "ignore" && one.from === null && one.now === "vendor"), JSON.stringify(out.lines));
+  assert.ok(out.lines.some((one) => one.set === "ignore" && !("from" in one) && one.now === "vendor"), JSON.stringify(out.lines));
+});
+
+test("a first onboarding: a name added to a set of names the template has is a line with no from, and the core is noted", () => {
+  const { template } = templateOf({ profile: { init: { docs: "docs" } } });
+  const now = { ...template, garden: { exempt: [...template.garden.exempt, "docs/generated.md"] }, init: { docs: "docs" } };
+  const out = report(({ git }) => (git("update-ref", "refs/remotes/origin/main", "main"), now), { files: { "docaxioms.json": undefined } });
+  assert.deepEqual(out.lines.filter((one) => one.set === "garden.exempt"), [{ set: "garden.exempt", now: "docs/generated.md" }]);
+  assert.ok(out.notes.some((one) => /the core is listed only against a base's docaxioms.json/.test(one)), JSON.stringify(out.notes));
+});
+
+test("from and now are what the two files have: a setting added or removed has no side where it is absent", () => {
+  const was = { ...PROFILE, reachable: "^docs/a/", history: { ...PROFILE.history, base: "main" } };
+  const { log, ...noLog } = PROFILE;
+  const { base, ...noBase } = PROFILE.history;
+  // Without history.base the base is origin/main, which this repository has.
+  const removed = report(({ git }) => (git("update-ref", "refs/remotes/origin/main", "main"), { ...noLog, history: noBase }), { files: { "docaxioms.json": JSON.stringify({ ...was, log: "docs/log.md" }) } });
+  assert.deepEqual(removed.lines.filter((one) => ["log", "reachable", "history.base"].includes(one.set)), [
+    { set: "history.base", from: "main" }, { set: "log", from: "docs/log.md" }, { set: "reachable", from: "^docs/a/" },
+  ]);
+  const added = report(() => ({ ...PROFILE, log: "docs/log.md" }), { files: { "docaxioms.json": JSON.stringify(noLog) } });
+  assert.deepEqual(added.lines.filter((one) => one.set === "log"), [{ set: "log", now: "docs/log.md" }]);
+});
+
+test("every list of names and of rules the profile schema has reads the same in any spelling, order or repeat", () => {
+  const was = {
+    ...PROFILE, codeExtensions: [".py", ".py"], evolutionary: { phrases: ["was", "used to"], exempt: "docs/a.md" },
+    commands: [{ prefix: "npm run ", list: ["build", "test"], exempt: "docs/b.md" }, { prefix: "make ", list: ["all"] }],
+    codeToDocs: [{ code: "src/a.mjs", docs: "docs/a.md" }],
+  };
+  const respelt = report(() => ({
+    ...was, codeExtensions: [".py"], evolutionary: { phrases: ["used to", "was"], exempt: ["docs/a.md"] },
+    commands: [{ prefix: "make ", list: ["all"] }, { prefix: "npm run ", list: ["test", "build", "test"], exempt: ["docs/b.md"] }],
+    codeToDocs: [{ code: ["src/a.mjs"], docs: ["docs/a.md", "docs/a.md"] }],
+  }), { files: { "docaxioms.json": JSON.stringify(was) } });
+  assert.deepEqual(respelt.lines, []);
+  // A code extension written twice and removed is one line.
+  const gone = report(() => ({ ...was, codeExtensions: [] }), { files: { "docaxioms.json": JSON.stringify(was) } });
+  assert.deepEqual(gone.lines, [{ set: "codeExtensions", from: ".py", now: null }]);
 });

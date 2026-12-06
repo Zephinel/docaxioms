@@ -1,6 +1,7 @@
 // The governance report: what this batch changed in the files that govern the checks, against the baseline. It is
 // read only: it never fails, it is not a docaxioms-allow block and is not copied into one. It is for the owner to see.
 import { readBaseline } from "./baseline.mjs";
+import { SCHEMA } from "./profile.mjs";
 import { decisionRows } from "./decisions.mjs";
 import { git } from "./git.mjs";
 import { baseline as templateOf, canonical, differences } from "./relaxations.mjs";
@@ -12,10 +13,22 @@ const PROFILE = "docaxioms.json";
 // The core is listed in a section of its own; a code extension added only adds checks, and one removed is a line
 // (mode-agreed §5).
 const OWN = (path) => path[0] === "core" || path[0] === "codeExtensions";
-// Settings that are a set of names however they are written: one name or a list, in any order.
-const SETS = ["ignore", "gonePaths", "entries", "pathPrefixes", "log", "garden.exempt"];
-// An exemption written as one pattern; not set, it is "^$", which exempts nothing.
-const PATTERNS = ["pathExempt", "codeDocExempt", "decisions.citeExempt"];
+// What a setting not set stands for, as the checks take it: an exemption pattern not set is "^$", which exempts nothing.
+const DEFAULTS = { reachable: "^docs/", pathExempt: "^$", codeDocExempt: "^$", "decisions.citeExempt": "^$", "history.base": "origin/main" };
+// The kinds of value the profile schema reads as a set of names: one name or a list, in any order, a name twice once.
+const NAMES = ["globs", "patterns", "files", "folders", "texts", "strings"];
+
+/** A setting's kind in the profile schema: a kind's name, a list of rules (an array holding the rule's shape), or undefined. */
+const kindOf = (path) => {
+  let shape = SCHEMA;
+  for (const key of path) {
+    if (!shape || typeof shape !== "object" || Array.isArray(shape) || !Object.hasOwn(shape, key)) return undefined;
+    shape = shape[key];
+  }
+  return typeof shape === "string" ? shape.replace(/[!^]$/, "") : shape;
+};
+/** Whether a setting is a set of names (each name its own line against the template) or a list of rules. */
+const isSet = (path) => NAMES.includes(kindOf(path));
 // One setting inside another, either way round, as onboard reads an invalid one.
 const covers = (one, other) => one.every((key, at) => at >= other.length || other[at] === key);
 
@@ -28,57 +41,52 @@ const leaves = (value, path = []) => (value && typeof value === "object" && !Arr
   ? Object.entries(value).flatMap(([key, one]) => leaves(one, [...path, key]))
   : path.length ? [[path, value]] : []);
 
-/** A setting's value as the checks compare it: a set of names sorted, a log path without a leading `./`. */
-const normal = (path, value) => {
-  const set = path.join(".");
-  // A budget rule's patterns and exemptions are sets of names too; the rules are compared as a set of rules.
-  const names = (one) => [...new Set(list(one))].sort();
-  if (set === "budgets") {
-    return list(value).map((rule) => (rule && typeof rule === "object"
-      ? Object.fromEntries(Object.entries({ ...rule, files: names(rule.files), exempt: names(rule.exempt) }).filter(([key, one]) => key !== "exempt" || one.length))
-      : rule)).sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1));
+/**
+ * A setting's value as the checks read it, by its kind in the profile schema: a set of names sorted, without repeats;
+ * a list of rules as a set of rules, each rule's names a set and a list of names left empty as not set. A log path
+ * loses a leading `./` and a gone folder its trailing `/`, as the checks read them.
+ */
+const normal = (path, value, kind = kindOf(path)) => {
+  if (NAMES.includes(kind)) {
+    const strip = (one) => (typeof one !== "string" ? one : path.join(".") === "log" ? one.replace(/^(?:\.\/)+/, "") : kind === "folders" ? one.replace(/\/$/, "") : one);
+    return [...new Set(list(value).map(strip))].sort();
   }
-  if (!SETS.includes(set)) return value;
-  // As the checks read them: a log path without a leading `./`, a gone folder without a trailing `/`.
-  const strip = (one) => (typeof one !== "string" ? one : set === "log" ? one.replace(/^(?:\.\/)+/, "") : set === "gonePaths" ? one.replace(/\/$/, "") : one);
-  return [...new Set(list(value).map(strip))].sort();
+  if (!Array.isArray(kind)) return value;
+  const fieldKind = (key) => (Object.hasOwn(kind[0], key) ? kind[0][key].replace(/[!^]$/, "") : undefined);
+  // An exemption list left empty exempts nothing, as one not set.
+  const rule = (one) => (one && typeof one === "object" && !Array.isArray(one)
+    ? Object.fromEntries(Object.entries(one)
+      .map(([key, field]) => [key, NAMES.includes(fieldKind(key)) ? normal([...path, key], field, fieldKind(key)) : field])
+      .filter(([key, field]) => !(fieldKind(key) === "globs" && Array.isArray(field) && !field.length)))
+    : one);
+  return [...new Map(list(value).map(rule).map((one) => [canonical(one), one])).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, one]) => one);
 };
 /** A path of keys as the report writes it: dotted, or as a list when a key holds a dot itself. */
 const shown = (path) => (path.some((key) => String(key).includes(".")) ? JSON.stringify(path) : path.map((key) => key || '""').join("."));
 
 /**
- * Whether a setting reads the same to the checks: a set of names in any spelling, a list absent or empty; elsewhere a
- * setting absent and one set to null differ.
+ * Whether a setting reads the same to the checks: one not set as its default; a set of names or a list of rules in any
+ * spelling, not set as empty. A setting the schema does not know, such as a project's own `x-` setting, is read by its
+ * check as it is written: absent and set to null differ.
  */
 function unchanged(path, before, after, had, has) {
-  if ([...SETS, "budgets"].includes(path.join("."))) return canonical(normal(path, before)) === canonical(normal(path, after));
-  // An exemption pattern not set is "^$", which exempts nothing.
-  if (PATTERNS.includes(path.join("."))) return (before ?? "^$") === (after ?? "^$");
-  // The checks' own lists read absent as empty; a project's own `x-` setting is read by its check, as it is written.
-  const empty = (value) => value === undefined || (Array.isArray(value) && !value.length);
-  if (!path.some((key) => String(key).startsWith("x-")) && empty(before) && empty(after)) return true;
+  const fill = DEFAULTS[path.join(".")];
+  if (fill !== undefined) return (before ?? fill) === (after ?? fill);
+  const kind = kindOf(path);
+  if (NAMES.includes(kind) || Array.isArray(kind)) return canonical(normal(path, before)) === canonical(normal(path, after));
   return had === has && canonical(before) === canonical(after);
 }
 
 /** The value at a path of keys in a profile. */
 const at = (profile, path) => path.reduce((one, key) => one?.[key], profile);
 
-/** What a setting not set stands for, as the checks take it. */
-const effective = (profile, other) => ({
-  ...profile,
-  reachable: profile.reachable ?? "^docs/",
-  log: profile.log ?? [],
-  // The base to compare with is origin/main when not set; where either side has the history role, that is compared.
-  ...((profile.history || other?.history) && { history: { ...profile.history, base: profile.history?.base ?? "origin/main" } }),
-});
-
 /**
- * The settings that changed against the base's profile, each as { set, from, now }, a side where the setting is absent
- * left out. The report does not judge whether a change is looser: it lists what changed, for the owner to read (what a
+ * The settings that changed against the base's profile, each as { set, from, now }: compared as the checks read them,
+ * written as the two files have them, a side where the setting is absent left out. The report does not judge whether a change is looser: it lists what changed, for the owner to read (what a
  * glob, a pattern or a budget rule of several parts lets through cannot be told from its value).
  */
 function changedSettings(against, current) {
-  const lines = list(against.codeExtensions).filter((ext) => !list(current.codeExtensions).includes(ext))
+  const lines = [...new Set(list(against.codeExtensions))].filter((ext) => !list(current.codeExtensions).includes(ext))
     .map((one) => ({ set: "codeExtensions", from: one, now: null, path: ["codeExtensions"] }));
   const was = new Map(leaves(against).map(([path, value]) => [JSON.stringify(path), value]));
   const is = new Map(leaves(current).map(([path, value]) => [JSON.stringify(path), value]));
@@ -92,22 +100,21 @@ function changedSettings(against, current) {
 }
 
 /**
- * In a first onboarding, the settings looser than the template, as `differences()` gives them (W2, AD-16), with the
- * template's value as `from`; a name that differs from the template's only in its spelling is the same to the checks.
+ * In a first onboarding, the settings looser than the template, as `differences()` gives them (W2, AD-16). `from` is
+ * the template's value where `differences()` gives it or the setting is one value; a name added to a set of names is a
+ * line of its own, with no `from`. A setting the checks read the same as the template's is no line.
  */
 function looserThanTemplate(template, current) {
-  const respelt = (line) => {
+  const same = (line) => {
     const path = line.set.split(".");
-    if (PATTERNS.includes(line.set)) return (at(template, path) ?? "^$") === (at(current, path) ?? "^$");
-    if (!SETS.includes(line.set)) return false;
-    const [before, after] = [normal(path, at(template, path)), normal(path, at(current, path))];
-    const one = (value) => normal(path, value)[0];
-    return line.now !== null && line.now !== undefined && typeof line.now !== "object" ? before.includes(one(line.now))
-      : line.from !== null && line.from !== undefined && typeof line.from !== "object" ? after.includes(one(line.from)) : false;
+    // An exemption pattern spelt out as its default "^$" is no line.
+    if (DEFAULTS[line.set] !== undefined) return unchanged(path, at(template, path), at(current, path), true, true);
+    return isSet(path) && typeof line.now === "string" && normal(path, at(template, path)).includes(normal(path, line.now)[0]);
   };
-  return differences(template, current).filter((line) => !respelt(line)).map(({ template: was, now, ...line }) => {
+  return differences(template, current).filter((line) => !same(line)).map(({ template: was, now, ...line }) => {
     const path = line.set.split(".");
-    return { ...line, from: was !== undefined ? was : at(template, path) ?? null, now, path };
+    const from = was !== undefined ? was : isSet(path) ? undefined : at(template, path);
+    return { ...line, ...(from !== undefined && { from }), now, path };
   });
 }
 
@@ -141,17 +148,15 @@ function made(p, base, invalid) {
   if (base.state === "unusable") unknown("the base has no usable docaxioms.json, so what this batch changed in it cannot be told");
   // A setting the checks drop as invalid is unknown, not absent (A6): nothing under it is compared, and it is named.
   const unread = (path) => invalid.some((one) => covers(one, path));
-  if (invalid.length) unknown(`docaxioms.json has an invalid setting (${invalid.map(shown).join(", ")}), so what this batch changed in it cannot be told`);
+  if (invalid.length) unknown(`docaxioms.json has an invalid setting (${invalid.map(shown).join(", ")}), so whether this batch changed ${invalid.length > 1 ? "them" : "it"} cannot be told`);
   // A first onboarding is compared with the template of the documents folder init recorded; when that record is not
   // valid, which template is not known.
   const folderUnknown = base.state === "first" && unread(["init", "docs"]);
-  if (base.state === "first" && !folderUnknown) notes.push("the base has no docaxioms.json, a first onboarding: settings compared with the template");
+  if (base.state === "first" && !folderUnknown) notes.push("the base has no docaxioms.json, a first onboarding: settings compared with the template; the core is listed only against a base's docaxioms.json");
   if (folderUnknown) unknown("the documents folder init recorded is not valid, so which template to compare with is not known");
-  const against = base.state === "profile" ? effective(base.profile, p.profile)
+  const against = base.state === "profile" ? base.profile
     : base.state === "first" && !folderUnknown ? templateOf(p).template : undefined;
-  // The default base is filled on the side compared with only, so that a role the batch removed is not given one.
-  const current = base.state === "profile" ? effective(p.profile) : p.profile;
-  const lines = !against ? [] : base.state === "profile" ? changedSettings(against, current) : looserThanTemplate(against, current);
+  const lines = !against ? [] : base.state === "profile" ? changedSettings(against, p.profile) : looserThanTemplate(against, p.profile);
   const compared = lines.filter((line) => !unread(line.path)).map(({ path, ...line }) => line);
   // The core is listed, not judged against the base: update changes its hashes as a matter of course.
   const core = [];
