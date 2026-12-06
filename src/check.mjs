@@ -46,6 +46,41 @@ const safeDecode = (text) => {
  */
 const found = (code, message, file, line) => ({ code, message, ...(file !== undefined && { file }), ...(line !== undefined && { line }) });
 
+/**
+ * The current documents among a tree's files, as `profile` reads them: the Markdown files outside history and the
+ * core's folder, less what `ignore` leaves out. The same rule as `currentDocs`, applied to the base's files.
+ */
+export function baseDocuments(files, profile) {
+  const ignored = new Set([".git", "node_modules", ...(profile.ignore ?? [])]);
+  const under = (dir) => (file) => Boolean(dir) && file.startsWith(`${dir}/`);
+  return files.filter((file) => file.endsWith(".md") && !under(profile.history?.dir)(file) && !under(profile.core?.dir)(file)
+    && !file.split("/").some((part, index, parts) => ignored.has(part) || ignored.has(parts.slice(0, index + 1).join("/"))));
+}
+
+/** A SemVer 2.0 version as [major, minor, patch, pre-release identifiers], or undefined; build metadata is dropped. */
+export function semver(text) {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/.exec(String(text));
+  return match ? [BigInt(match[1]), BigInt(match[2]), BigInt(match[3]), match[4] ? match[4].split(".") : []] : undefined;
+}
+
+/** SemVer precedence: below 0 when `a` is lower than `b`, 0 when equal, above 0 when higher. */
+export function semverOrder(a, b) {
+  for (let index = 0; index < 3; index += 1) if (a[index] !== b[index]) return a[index] < b[index] ? -1 : 1;
+  const [x, y] = [a[3], b[3]];
+  // A version with a pre-release is lower than the same version without one.
+  if (!x.length || !y.length) return y.length - x.length;
+  for (let index = 0; index < Math.min(x.length, y.length); index += 1) {
+    const [one, other] = [x[index], y[index]];
+    if (one === other) continue;
+    const [isNumber, otherIsNumber] = [/^\d+$/.test(one), /^\d+$/.test(other)];
+    if (isNumber && otherIsNumber) return BigInt(one) < BigInt(other) ? -1 : 1;
+    // Numeric identifiers are lower than alphanumeric ones; alphanumeric ones compare in ASCII order.
+    if (isNumber !== otherIsNumber) return isNumber ? -1 : 1;
+    return one < other ? -1 : 1;
+  }
+  return x.length - y.length;
+}
+
 /** The line of `index` in `text`. */
 const lineAt = (text, index) => text.slice(0, index).split("\n").length;
 
@@ -908,6 +943,61 @@ const CHECKS = [
         return kept ? [] : [found("log-rewritten", `${file}: its head or an earlier record changed since the base; put them back as they were, add new records after or before the earlier ones, and correct a mistake with a dated erratum at the end`, file)];
       });
       return { findings, notes: baseline.degraded ? [baseline.degraded] : [], checked: compared.length };
+    },
+  },
+
+  {
+    name: "a current document of the base is still read, or retired into history",
+    axioms: "A3, A5, M2",
+    level: "aid",
+    run: (p) => {
+      if (!p.profile.history) return { findings: [], notes: ["docaxioms.json sets no history, so whether the base's current documents were kept or retired was not compared"], checked: 0 };
+      const baseline = readBaseline(p.root, p.profile);
+      if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
+      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+      const all = baseline.files();
+      const there = new Set(all);
+      const documents = baseDocuments(all, baseline.profile ?? p.profile);
+      // A file init renamed is kept under its new name, until that is retired.
+      const renamed = p.profile.init?.replaced ?? {};
+      const read = new Set(p.all);
+      const kept = (file) => p.has(file) && (p.currentDocs.includes(file) || (p.inHistory(file) && read.has(file)));
+      // Retired: a file of the same name that this batch added to history, and that the checks read.
+      const retired = (file) => p.all.some((one) => p.inHistory(one) && !there.has(one) && one.split("/").pop() === file.split("/").pop());
+      const findings = documents.flatMap((file) => {
+        const names = [file, ...(Object.hasOwn(renamed, file) ? [renamed[file]] : [])];
+        if (names.some(kept) || names.some(retired)) return [];
+        if (names.some((one) => p.has(one))) {
+          return [found("current-doc-unread", `${file}: a current document of the base is no longer read by the checks (ignored, under the core's folder, a link, or not a file git lists); keep it a current document, or retire it into ${p.profile.history.dir}`, file)];
+        }
+        // The root CLAUDE.md only points at AGENTS.md: removing it removes no document.
+        if (file === "CLAUDE.md") return [];
+        return [found("current-doc-deleted", `${file}: a current document of the base is gone and was not retired; move it into ${p.profile.history.dir} with the banner, or put it back`, file)];
+      });
+      return { findings, notes, checked: documents.length };
+    },
+  },
+
+  {
+    name: "the core version of the base is kept and does not go down",
+    axioms: "A6, M2",
+    level: "aid",
+    run: (p) => {
+      const baseline = readBaseline(p.root, p.profile);
+      if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
+      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+      const was = baseline.profile?.core?.version;
+      if (was === undefined) return { findings: [], notes, checked: 0 };
+      const now = p.profile.core?.version;
+      // A version the profile check drops as not valid is unknown, not removed (A6).
+      if (now === undefined && p.given?.core !== undefined && (p.given.core?.version !== undefined || p.profile.core === undefined)) {
+        return { findings: [], notes: [...notes, "core.version is not valid now, so whether it went down was not compared"], checked: 0 };
+      }
+      if (now === undefined) return { findings: [found("core-version-removed", `docaxioms.json: core.version ${was} of the base was removed; keep it, as the version of the core the project uses`, "docaxioms.json")], notes, checked: 1 };
+      const [before, after] = [semver(was), semver(now)];
+      if (!before) return { findings: [], notes: [...notes, `core.version ${was} of the base is not a version (SemVer), so whether it went down was not compared`], checked: 0 };
+      if (!after) return { findings: [found("core-version-lowered", `docaxioms.json: core.version ${now} is not a version (SemVer); the base had ${was}`, "docaxioms.json")], notes, checked: 1 };
+      return { findings: semverOrder(after, before) < 0 ? [found("core-version-lowered", `docaxioms.json: core.version went down from ${was} to ${now}; a project only moves its core forward, with docaxioms update`, "docaxioms.json")] : [], notes, checked: 1 };
     },
   },
 
