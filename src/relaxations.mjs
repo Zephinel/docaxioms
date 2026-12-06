@@ -1,8 +1,10 @@
 // What a profile allows that the template it started from does not, and which of it the project's decisions record.
 // One difference is one line of JSON. A confirmation holds that line, so a value that changes is confirmed again.
 // This only reads what the repository says: it cannot tell who approved anything.
-import { citing, decisionRows } from "./decisions.mjs";
+import { resolveTarget } from "./check.mjs";
+import { citing, decisionRows, pairs } from "./decisions.mjs";
 import { docsFolder, templateProfile } from "./manage.mjs";
+import { isAddress, parseMarkdown } from "./markdown.mjs";
 
 const BLOCK = "docaxioms-allow";
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -121,46 +123,97 @@ export function differences(template, now) {
 }
 
 /**
- * The lines that the project's decisions record: those in a `docaxioms-allow` block under the heading an active
- * decision links to, before the next heading, in a current document; that stretch mentions the decision. Paths are
- * compared as `identity` gives them. Returns { lines: canonical line -> ids, notes }.
+ * The lines of the `docaxioms-allow` blocks under the heading `anchor` of `document`, before the next heading, when
+ * that stretch mentions the decision `name`: { lines: [{ key (canonical), written }], notes }. The notes say why
+ * blocks there are not read.
  */
-function recorded(p, moving, identity) {
+function allowLines(document, anchor, name, target) {
+  const section = document.under(anchor, BLOCK);
+  if (!section) {
+    return { lines: [], notes: document.hasBlock(BLOCK) ? [`${name}: lands on ${target}, which is not a heading, so no ${BLOCK} block is read there`] : [] };
+  }
+  if (!new RegExp(citing(escape(name))).test(section.text)) {
+    return { lines: [], notes: section.blocks.length ? [`${name}: the ${BLOCK} block under ${target} is not read: mention ${name} under that heading, before the next one`] : [] };
+  }
+  const lines = [];
+  const notes = [];
+  for (const written of section.blocks.flatMap((block) => block.split("\n")).map((one) => one.trim()).filter(Boolean)) {
+    const line = parsed(written);
+    if (typeof line?.set === "string") lines.push({ key: canonical(line), written });
+    else notes.push(`${name}: in its ${BLOCK} block, this is not a line onboard prints: ${written}`);
+  }
+  return { lines, notes };
+}
+
+/**
+ * The lines a row of the base recorded in the base tree: those under its landing there, read as `allowLines` reads
+ * them, from the base's decisions file; none when it was not active. A set of canonical lines. `inBase` tells whether
+ * a document is in the base tree, and `atBase` reads it.
+ */
+function heldAtBase(p, baseline, row, atBase, inBase) {
+  const held = new Set();
+  const file = (baseline.profile ?? p.profile).decisions?.file;
+  if (!file || row.status !== "active") return held;
+  for (const target of row.landingTargets ?? []) {
+    if (isAddress(target)) continue;
+    const [address, anchor] = target.split("#");
+    const path = address.split("?")[0];
+    const where = path ? resolveTarget(file, path) : { path: file };
+    if (!anchor || where.outside || !where.path.endsWith(".md") || where.path.includes("\0") || !inBase(where.path)) continue;
+    for (const { key } of allowLines(atBase(where.path), anchor, row.name, target).lines) held.add(key);
+  }
+  return held;
+}
+
+/**
+ * The lines that the project's decisions record: those in a `docaxioms-allow` block under the heading an active
+ * decision links to, before the next heading, in a current document; that stretch mentions the decision. A row the
+ * base has (paired by id) records only the lines it recorded at the base, wherever it lands now; a line under its
+ * landing that it did not hold there gets a note when no row records it, also where the landing is still to retire or
+ * not current (mode-agreed §2, §8). Paths are compared as `identity` gives them. Returns
+ * { lines: canonical line -> ids, notes }.
+ */
+export function recorded(p, moving, identity) {
   const lines = new Map();
   const notes = [];
   const { decisions } = p.profile;
   if (!decisions || !p.isFile(decisions.file)) return { lines, notes };
   const current = new Set(p.currentDocs.map(identity));
-  for (const { name, status, landingTargets = [] } of decisionRows(p)) {
+  const rows = decisionRows(p);
+  const baseline = p.baseline();
+  const paired = baseline.state === "none" ? new Map() : pairs(baseline.decisionRows(), rows);
+  const parsed = new Map();
+  const atBase = (path) => parsed.get(path) ?? parsed.set(path, parseMarkdown(baseline.read(path))).get(path);
+  const there = new Map();
+  const inBase = (path) => there.get(path) ?? there.set(path, baseline.has(path)).get(path);
+  // A line under the landing of a row of the base that it did not hold there: { name, target, lines }.
+  const unheld = [];
+  for (const row of rows) {
+    const { name, status, landingTargets = [] } = row;
     if (status !== "active") continue;
+    const held = paired.has(row) ? heldAtBase(p, baseline, paired.get(row), atBase, inBase) : undefined;
     for (const target of landingTargets) {
       const where = p.targetOf(decisions.file, target);
-      if (!where?.anchor || where.outside) continue;
+      if (!where?.anchor || where.outside || !where.path.endsWith(".md") || !p.isFile(where.path)) continue;
       const path = identity(where.path);
+      const found = allowLines(p.markdown(where.path), where.anchor, name, target);
+      if (held) unheld.push({ name, target, lines: found.lines.filter(({ key }) => !held.has(key)) });
       if (!current.has(path) || moving.has(path)) continue;
-      if (!p.isFile(where.path)) continue;
-      const document = p.markdown(where.path);
-      const section = document.under(where.anchor, BLOCK);
-      if (!section) {
-        if (document.hasBlock(BLOCK)) notes.push(`${name}: lands on ${target}, which is not a heading, so no ${BLOCK} block is read there`);
-        continue;
-      }
-      if (!new RegExp(citing(escape(name))).test(section.text)) {
-        if (section.blocks.length) notes.push(`${name}: the ${BLOCK} block under ${target} is not read: mention ${name} under that heading, before the next one`);
-        continue;
-      }
-      for (const written of section.blocks.flatMap((block) => block.split("\n")).map((one) => one.trim()).filter(Boolean)) {
-        const line = parsed(written);
-        if (typeof line?.set !== "string") {
-          notes.push(`${name}: in its ${BLOCK} block, this is not a line onboard prints: ${written}`);
-          continue;
-        }
-        const key = canonical(line);
+      notes.push(...found.notes);
+      for (const { key } of found.lines) {
+        if (held && !held.has(key)) continue;
         lines.set(key, (lines.get(key) ?? new Set()).add(name));
       }
     }
   }
-  return { lines, notes };
+  for (const { name, target, lines: under } of unheld) {
+    const left = [...new Set(under.filter(({ key }) => !lines.has(key)).map(({ written }) => written))];
+    if (!left.length) continue;
+    const [one, it] = left.length === 1 ? ["this line is not one", "it"] : ["these lines are not ones", "them"];
+    notes.push(`${name}: a row of the base records only the lines its landing held at the base, and under ${target} ${one} it recorded at the base: ${left.join(" ")}; record ${it} with a new decision row, or take ${it} out of this block`);
+  }
+  // A row that links one heading twice says so once.
+  return { lines, notes: [...new Set(notes)] };
 }
 
 /**
