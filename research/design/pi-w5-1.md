@@ -1,0 +1,64 @@
+# Review: W5 (invariant A + core version), branch `w5-invariant-a`
+
+Read: `research/design/mode-agreed.md` §3 (invariant A bullet, floors item 7, §7 item 2), `research/design/modes-impl.md` W5 (lines 48–57), `src/check.mjs` (`baseDocuments` 53–58, `semver` 61–64, `semverOrder` 67–85, `project()` 136–280, the two aids 949–1003), `src/baseline.mjs` (whole), `src/profile.mjs` (`SCHEMA`, `validate`, `withoutNulls`, `usableProfile`, `invalidSettings`), `src/git.mjs`, `src/onboard.mjs` transitions/`identity`, `test/invariant.test.mjs`, `test/findings.test.mjs`, `test/self.test.mjs`, `docaxioms.json`, `docs/decisions.md` (AD-7, AD-13), `core/AXIOMS.lock.md`. Read-only: no git, no build, no test run.
+
+## What I traced and found correct (so the findings below are not double-counted)
+
+- **SemVer (A: version).** `semver` (61) follows the 2.0 grammar: `0|[1-9]\d*` for each of the three parts, numeric pre-release identifiers refuse leading zeros, alphanumeric ones require a letter or hyphen, build metadata accepted and dropped. `semverOrder` (67) implements precedence: triple first; pre-release below release in both directions (`y.length - x.length` gives the right sign for `x.length === 0`); equal identifiers skipped; both numeric compares as integers (BigInt, so no float loss and `alpha.10` > `alpha.9`); numeric below alphanumeric; alphanumeric by code unit, which equals ASCII order for the allowed character set; shorter identifier list below a longer one with the same prefix. Tested order table in `test/invariant.test.mjs:161-169` is the specification's own list; I re-derived each adjacent pair by hand.
+- **`baseDocuments` vs `currentDocs`.** The filter expression at 55–57 is the same three-part test as `ignoredPath` (176–179); `.md`, history prefix, core prefix match `inHistory`/`inCore` (216–219) including the `${dir}/` form and the `Boolean(dir)` guard. Base side takes only `100644`/`100755` blobs (`baseline.mjs` `files()`), so links and submodules drop out on both sides; base tree files are all tracked, so `.gitignore` cannot make the same tree classify differently; both run with `-C root` and default (cwd-relative) path printing, so a project inside a larger repository lines up. I found no classification disagreement for the same tree.
+- **`retired` is right about "this batch".** `!there.has(one)` (966) excludes a same-named history file the base already had at that path, which is AD-13's own rule ("history keeps only the file name and refuses one already there") and the owner's 2026-12-06 decision. Same-basename at any depth works, including `onboard`'s `${history}/onboarding/<path>` archive (`onboard.mjs:131`), whose basename is the renamed name's basename.
+- **`findings.test.mjs:118-119` expecting `checked: 0` is consistent**: that fixture has no `origin/main`, so `resolveBase` returns `degraded`, `readBaseline` turns any non-null `degraded` into `state: "none"` (mode-agreed §3), and both aids return `checked: 0`. Traced, not run.
+- **A6 on the invalid-current-version path (number, `"latest"`-style) and on the removed path** behave as the design says; the base side cannot be silently invalid, because `usableAt`/`usable` require `profileProblems(...)` empty, so an unusable base profile falls to an older usable version or a note.
+- **`checked`/`notes`/`degraded` plumbing** matches the shape other aids use; `self.test.mjs` only gates the five AD-7 checks, so these aids cannot block this repository's merge (and neither errors here: no `history`, no base `core.version`).
+
+## Findings
+
+### 1. P2 — a document renamed to another current path is reported as deleted
+`src/check.mjs:964-976` (`kept` 964, `deleted` 975).
+
+Input: base has `docs/a.md` (a current document). The batch does `git mv docs/a.md docs/guide.md` and nothing else. Result: `current-doc-deleted docs/a.md: … is gone and was not retired; move it into docs/old with the banner, or put it back`. Nothing was dropped: the document is still a current document, read, and reachable. Same class: a case-only rename on a case-insensitive volume (`docs/Guide.md` → `docs/guide.md`) gives `current-doc-unread`, and `identity()` already exists in this codebase (`onboard.mjs:129`) for that reason but is not used here.
+
+This is what W5's bullet prescribes ("不在了的，须已退役") and mode-agreed §3 says "按路径判", so the behaviour is as decided — but the message asserts a falsehood ("is gone"), and A7 says an aid that fires on a plain rename gets ignored. Fix, owner's call: accept as `kept` a current document (or readable history file) that this batch added whose bytes equal the base blob (`baseline.read(file)` compared against `p.bytes`/`sha256Lf`, cheap for the few missing paths), and name it in a note; or, if the decision stands, reword to "no longer at this path … if it was renamed, retire the old path" so the message stops claiming a deletion.
+
+### 2. P2 — a removed `core.version` can be hidden behind `null`, with a false note
+`src/check.mjs:993-996`.
+
+Input: base profile `{"core":{"version":"1.2.0", …}}`; current profile `{"core":{"version":null, …}}` (or `{"core":null}`). `withoutNulls`/`usableProfile` treat JSON `null` as an unset key everywhere (`profile.mjs` "`value` with every key set to JSON null removed, so that the checks treat null the same as a missing key"), so `now` is `undefined`; but line 993 tests `p.given.core?.version !== undefined`, and `null !== undefined`, so the check returns `checked: 0` plus the note `"core.version is not valid now, so whether it went down was not compared"`. Wrong result on two counts: the removal (`core-version-removed`) is missed, and the profile reported no problem for the null either, so the batch shows only an untrue note. Fix: decide unknown-vs-removed from `invalidSettings(p.given)` (`profile.mjs`, the same mechanism `onboard.mjs:422-431` uses) — note only when `["core"]` or `["core","version"]` is in it; otherwise report `core-version-removed`. Do not use key presence in the raw profile.
+
+### 3. P3 — the "not valid now" note names the wrong setting
+`src/check.mjs:993-994`.
+
+Input: base `core.version` `"1.2.0"` with a valid `core.dir`; current profile sets `core.dir` to an invalid value (`"core":{"dir":3,"version":"1.2.0"}`). `dir` is `dir^`, so the whole `core` object is dropped (`profile.mjs:40-41`), `p.profile.core === undefined`, `p.given.core.version !== undefined` → note `"core.version is not valid now"`. The version was valid; `core.dir` was not. Fix: build the note from `invalidSettings(given)` (`core.dir is not valid, so the core's version could not be compared`) and only say "core.version" when that path is the invalid one.
+
+### 4. P3 — "sets no history" is said for an invalid `history`
+`src/check.mjs:954`.
+
+Input: profile `{"history":"docs/old", …}` (or `{"history":{"dir":3,…}}`). `usableProfile` drops `history`; the aid returns the note `"docaxioms.json sets no history, so whether the base's current documents were kept or retired was not compared"`. The file does set a history role, and one that cannot be read, which per A6 is unknown, not absent — the same distinction `onboard.mjs:419-431` enforces. Outcome is a note (not a pass), so severity is wording only. Fix: `p.given?.history !== undefined && !p.profile.history` → "history is not valid, so …", else keep the current wording.
+
+### 5. P3 — an invalid `init.replaced` silently becomes "nothing was renamed"
+`src/check.mjs:962`.
+
+Input: base has `docs/b.md`; this batch renamed it to `docs/b.transition.md` per `init`, and the profile has `"init":{"docs":"docs","replaced":{"docs/b.md":3}}` (one bad entry drops only `replaced`). `renamed = {}`, `kept("docs/b.md")` is false, `retired` false, `p.has("docs/b.md")` false → `current-doc-deleted docs/b.md`, a finding for something that was not dropped. The profile check does report the invalid setting, so this is a misread of unknown data by an aid. Fix: when `p.given?.init?.replaced !== undefined && p.profile.init?.replaced === undefined`, return a note ("what init renamed is not known") and skip the deleted verdict for paths this batch removed, instead of assuming an empty map.
+
+### 6. P3 — the ignore rule is copied, not shared
+`src/check.mjs:54-57` duplicates `src/check.mjs:176-179` (`ignored` set + the segment/prefix test). The design explicitly says `baseDocuments()` is "the same rule as `currentDocs`", and nothing holds the two together: a future change to `ignoredPath` (globs in `ignore` are not supported by either today, only literal paths and folders) would silently change which base files are protected — in both directions (unprotected docs, or findings for docs the base did not read). Fix: one exported helper, e.g. `ignoredPathOf(profile, file)`, used by `project()` and by `baseDocuments`, plus a test that feeds one tree through both.
+
+### 7. P3 — findings point at a path that does not exist, and one "gone" that is merely out of reach
+`src/check.mjs:969-975`.
+
+Input (a): `init.replaced` maps `docs/b.md` → `docs/b.transition.md`, the new file exists but is under `ignore`. Result: `current-doc-unread docs/b.md: … is no longer read by the checks …` with `file: "docs/b.md"`, which is not on disk; `docs/b.transition.md` never appears. Input (b): base `docs/a.md`, the `docs` folder became a symlink leading outside the repository: `project()`'s `inside()` makes `p.has` false, so the code takes the `deleted` branch and reports "is gone and was not retired" for a file that is there, just out of reach (the brief's "out of reach in some other way" case). Input (c): `docs/a.md` is a folder now — `unread`, but the parenthetical lists only four causes and not this one. Fix: put the new/renamed path and the actual reason in `message` (and keep `file` as the base path, or add it to the message), and add "a folder stands there now" to the `unread` list; for (b), use `p.notOwnFile`-style knowledge — the base path is not readable, but `p.has` is false because `inside()` refused it, which should read as unread/out of reach, not deleted.
+
+### 8. P3 — axioms cited for the version check
+`src/check.mjs:983`. `axioms: "A6, M2"`. The claim under test is that the documents still rest on the core version they were checked against, which is A2 (dependence: a claim stays valid only while what it depends on is unchanged); the neighbouring core check at 405 cites "A4, A6". A6's subject is what a gate guarantees, and M2 already carries the aid level. Judgment call, not a defect: `"A2, A6, M2"` would read truer to the README's promise that each check names the axioms it follows from.
+
+## Coverage gaps in `test/invariant.test.mjs` (not findings by themselves)
+
+Covered: kept, deleted, retired (any depth), base-already-had-it, unread via `ignore`, via `git rm --cached` + `.gitignore`, via core folder, root `CLAUDE.md` exemption and the nested one, no history role, base profile decides, first onboarding + `init.replaced`, no baseline, version forward/equal/pre-release-removal/lowered/removed/not-SemVer, base without version, invalid current version, SemVer table.
+
+Not covered, each a branch that a test would pin: (a) a base document kept but now a link, or kept through `--others` (untracked, not ignored); (b) base profile **unusable** with the current profile used for `baseDocuments` (only `first` is exercised); (c) `core.version` at the base that is a non-SemVer **string** → note, no finding (line 998); (d) `null` version/`core` (finding 2); (e) two documents missing at once — no test asserts ordering or multiplicity of `findings`; (f) a file both renamed by `init` and retired; (g) a history file with the same name at a *different* path already in the base (the reading of "does not count" that the code allows); (h) `version.checked === 1` after a real comparison (only the 0 cases are asserted); (i) `.git`/`node_modules`/`.DS_Store` at the base.
+
+## What I could not check
+
+No commands were run, per the brief: I did not run `npm run check`, `node --test`, `git`, or any build, so I cannot claim the suite passes, and every runtime claim above is traced from the source and the fixtures. I did not measure cost: each of the three baseline-reading aids (`log`, invariant, version) calls `readBaseline` independently, so one `check` now runs the base search up to three times (`rev-list --full-history` when the base profile is unusable) — plausibly fine, unmeasured. I did not test on Windows or on a case-insensitive volume; findings 1 and 7 assume macOS-style case-insensitivity, reasoned from `lstatSync`/`existsSync` and `git ls-files` behaviour, not observed. I also did not verify that no *other* document of this repository enumerates check names or codes and now needs the two new aids (I found none outside `walkthrough/checks.html`, which is a commit snapshot by its own test at `test/docaxioms.test.mjs:765`).
+
+P1 or worse: 0
