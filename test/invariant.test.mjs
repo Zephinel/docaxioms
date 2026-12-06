@@ -2,7 +2,7 @@
 // core version of the base is kept and does not go down. Both are aids until `retire` lands.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -255,4 +255,74 @@ test("notes about the base's decision rows are not this check's", async () => {
   const profile = { ...PROFILE, decisions: { file: "docs/decisions.md", id: "D-" } };
   const { kept, version } = await run(() => profile, { base: profile });
   assert.deepEqual([kept.notes, version.notes], [[], []]);
+});
+
+test("each file this batch added retires or renames one document only", async () => {
+  // Two base documents with the same text: one renamed, the other deleted.
+  const text = await run(({ git, drop }) => { git("mv", "docs/a.md", "docs/c.md"); drop("docs/b.md"); }, { files: { "docs/a.md": "# TBD\n", "docs/b.md": "# TBD\n" } });
+  assert.deepEqual(text.kept.codes, ["current-doc-deleted docs/b.md"]);
+  // Two base documents with the same name: one retired, the other deleted.
+  const name = await run(({ drop, put }) => { drop("api/README.md"); drop("cli/README.md"); put("docs/old/2026/README.md", "# API\n\nOLD\n"); }, { files: { "api/README.md": "# API\n", "cli/README.md": "# CLI\n" } });
+  assert.deepEqual(name.kept.codes, ["current-doc-deleted cli/README.md"]);
+});
+
+test("the root CLAUDE.md is exempt before anything is matched, so it takes no file from another document", async () => {
+  const { kept } = await run(({ drop, put }) => { drop("CLAUDE.md"); drop("docs/CLAUDE.md"); put("api/CLAUDE.md", "@AGENTS.md\n"); }, { files: { "docs/CLAUDE.md": "@AGENTS.md\n" } });
+  assert.deepEqual(kept.codes, []);
+  assert.deepEqual(kept.notes, ["docs/CLAUDE.md: renamed to api/CLAUDE.md, with the same text"]);
+});
+
+test("an empty document names no rename, and a document still there is never taken as renamed", async () => {
+  const empty = await run(({ drop, put }) => { drop("docs/a.md"); put("docs/todo.md", "\n"); }, { files: { "docs/a.md": "" } });
+  assert.deepEqual(empty.kept.codes, ["current-doc-deleted docs/a.md"]);
+  const copied = await run(({ put }) => { put("docs/copy.md", "# A\n"); return { ...PROFILE, ignore: ["docs/a.md"] }; });
+  assert.deepEqual(copied.kept.codes, ["current-doc-unread docs/a.md"]);
+  assert.deepEqual(copied.kept.notes, []);
+});
+
+test("a same-named history file the base had elsewhere does not stop a new one from retiring the document", async () => {
+  const { kept } = await run(({ drop, put }) => { drop("docs/a.md"); put("docs/old/2021/a.md", "# A\n\nOLD\n"); }, { files: { "docs/old/2020/a.md": "# older A\n\nOLD\n" } });
+  assert.deepEqual(kept.codes, []);
+});
+
+test("an agent file made into a link that a tool still loads is still read", async () => {
+  const { kept } = await run(({ drop, root }) => { drop("CLAUDE.md"); symlinkSync("AGENTS.md", join(root, "CLAUDE.md")); });
+  assert.deepEqual(kept.codes, []);
+});
+
+test("a rename in letter case only, with an edit, is the same file on a disk that ignores case", async (t) => {
+  const probe = mkdtempSync(join(tmpdir(), "docaxioms-case-"));
+  const caseless = (() => { writeFileSync(join(probe, "a"), ""); try { return existsSync(join(probe, "A")); } finally { rmSync(probe, { recursive: true, force: true }); } })();
+  if (!caseless) { t.skip("this disk tells letter case apart"); return; }
+  const { kept } = await run(({ git, put }) => { git("mv", "docs/a.md", "docs/A.md"); put("docs/A.md", "# A, edited\n"); }, { files: { "README.md": "# p\n\n[a](docs/A.md) [b](docs/b.md)\n" } });
+  assert.deepEqual(kept.codes, []);
+});
+
+test("a base profile that is not usable is said in the notes of both checks", async () => {
+  const { kept, version } = await run(() => PROFILE, { base: undefined, files: { "docaxioms.json": "{ broken" } });
+  for (const one of [kept, version]) assert.match(one.notes.join("\n"), /docaxioms\.json at the base is not usable/);
+});
+
+test("history.base not valid: the history gate and the code-to-docs aid do not compare with origin/main either", async () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-invariant-"));
+  try {
+    const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+    mkdirSync(join(root, "docs/old"), { recursive: true });
+    writeFileSync(join(root, "README.md"), "# p\n");
+    writeFileSync(join(root, "docs/old/o.md"), "# O\n\nOLD\n");
+    writeFileSync(join(root, "a.py"), "x = 1\n");
+    git("init", "-q", "-b", "main");
+    git("add", "-A");
+    git("commit", "-qm", "base");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    writeFileSync(join(root, "docs/old/o.md"), "# O, rewritten\n\nOLD\n");
+    writeFileSync(join(root, "a.py"), "x = 2\n");
+    const profile = { entries: ["README.md"], codeExtensions: [".py"], history: { dir: "docs/old", banner: "OLD", erratum: "## E ", base: "" }, codeToDocs: [{ code: "*.py", docs: "README.md" }] };
+    const results = await check(root, profile);
+    for (const name of ["a history file changes only in link targets, or grows by a dated erratum", "code changed, but the documents mapped to it did not"]) {
+      const one = results.find((result) => result.name === name);
+      assert.deepEqual(one.findings, [], name);
+      assert.match(one.notes.join("\n"), /the history setting is not valid/, name);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
