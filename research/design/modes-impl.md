@@ -62,7 +62,7 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 - 版本（“the core version of the base is kept and does not go down”）：基线 profile 有 `core.version` 时，当前删了是 `core-version-removed`，按 SemVer 2.0 优先级降了、或不是 SemVer，是 `core-version-lowered`；构建元数据不参与比较。基线没有版本时不比，说明里写明（首次接入也是）；当前的 `core.version` 或整个 `core` 无效时按 A6 算未知，说明点名无效的那一项；写成 `null` 等于没写，是删除。
 - 本仓库没有 history 角色，自检里不变量 A 只出说明。
 - 审查中报出、不是 W5 引入的两件，负责人 2026-12-06 定另开包：
-  - 没暂存的文件夹占了一个已跟踪文件的路径时，`project()` 的 `all` 仍列出它，读它的检查抛 `EISDIR`，整个 `check` 失败（main 上就有）。另开一个小修复包：`all` 只收普通文件，子模块另收。
+  - 没暂存的文件夹占了一个已跟踪文件的路径时，`project()` 的 `all` 曾列出它，读它的检查抛 `EISDIR`，整个 `check` 失败。已在 W5 之后的小修复包里改掉：`all` 不论有没有 git 都只收 lstat 说是普通文件的路径；子模块（暂存区里 mode 160000、磁盘上是文件夹）另列在 `submodules`，只给找路径、不读内容的两处用（`core-extra`、`codeToDocs` 的匹配），所以名字像 `.md` 或代码文件的子模块不会被读，也不会在 history 里冒充退役文件。读不了的普通文件仍让读它的检查报错；文件夹不在磁盘上的子模块不列。
   - 浅克隆里 history 文件检查与 `codeToDocs` 用 `resolveBase` 自己选提交，可能用了 `readBaseline` 已拒绝的合并基，或退回 HEAD。放进 W8，由 `baseline()` 统一选提交。
 
 **W6 连线、N 与旧行归属。** 完整实现 principle-agreed 第 2 节第 3、8、9 条与 balanced-agreed 第 3 节 N 的定义（此阶段 N 三种模式一律 aid）；`recorded()` 改为未改动的基线旧行（含只改状态或落点的行）不认领本批新塞进落点的允许行，出 note；这条 note 的判定位置照 mode-agreed 第 8 节实现注（先于跳过 moving 文档与不在 currentDocs 的落点）。

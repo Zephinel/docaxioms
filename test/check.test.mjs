@@ -85,6 +85,98 @@ test("a project in order passes (gates and aids)", async () => {
   assert.deepEqual(await failing(() => {}, PROFILE, { includeAids: true }), []);
 });
 
+// No other test asserted a clean run with a folder at a tracked path: the invariant tests read three aids only.
+test("a tracked file whose path is a folder now, not staged, is not read as a file and no check errors", async () => {
+  const folder = (file) => ({ drop, put }) => { drop(file); put(`${file}/inside.txt`, "x\n"); };
+  const codes = async (file) => {
+    let all;
+    const results = await runFixture((fixture) => { folder(file)(fixture); all = project(fixture.root, PROFILE).all; });
+    assert.deepEqual(results.filter((one) => one.errors.length).map(({ name, errors }) => ({ name, errors })), []);
+    assert.ok(!all.includes(file));
+    return results.flatMap((one) => one.findings).filter((one) => one.file === file).map((one) => one.code);
+  };
+  assert.ok((await codes("docs/todo.md")).includes("file-unreadable"));
+  assert.ok((await codes("law/LAW.md")).includes("file-unreadable"));
+  assert.deepEqual(await codes("weather/empty.py"), []);
+});
+
+/** Stages a submodule at each path: a repository of its own with one commit, mode 160000 in the index. */
+const submodule = (root, put, ...paths) => {
+  for (const path of paths) {
+    put(`${path}/inside.md`, "x\n");
+    const sub = (...args) => execFileSync("git", ["-C", join(root, path), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
+    sub("init", "-q"); sub("add", "-A"); sub("commit", "-qm", "sub");
+    execFileSync("git", ["-C", root, "update-index", "--add", "--cacheinfo", `160000,${sub("rev-parse", "HEAD").trim()},${path}`]);
+  }
+};
+
+test("a submodule is a path of the project but not a file: one in the core folder is not a core file, and none is read", async () => {
+  let p;
+  const paths = ["law/vendor", "docs/spec.md", "docs/old/sub.md", "weather/lib.py"];
+  const results = await runFixture(({ root, put }) => { submodule(root, put, ...paths); p = project(root, PROFILE); });
+  assert.deepEqual(results.filter((one) => one.errors.length).map(({ name, errors }) => ({ name, errors })), []);
+  assert.deepEqual([...p.submodules].sort(), [...paths].sort());
+  for (const list of [p.all, p.currentDocs, p.code]) assert.ok(!paths.some((path) => list.includes(path)) && !list.some((file) => file.endsWith("/inside.md")));
+  assert.deepEqual(results.find((one) => one.name === "core files are the pinned version").findings.map((one) => one.code), ["core-extra"]);
+});
+
+test("a submodule path that is a link now is a link, not a submodule", { skip: process.platform === "win32" }, async () => {
+  let p;
+  await runFixture(({ root, put }) => {
+    submodule(root, put, "law/vendor");
+    rmSync(join(root, "law/vendor"), { recursive: true });
+    symlinkSync("../docs", join(root, "law/vendor"));
+    p = project(root, PROFILE);
+  });
+  assert.deepEqual([p.submodules, p.all.includes("law/vendor"), p.linked.includes("law/vendor")], [[], false, true]);
+});
+
+test("a submodule whose folder is gone, that is a file now, or that is ignored is not listed; one named AGENTS.md is no agent file", async () => {
+  let p;
+  await runFixture(({ root, put }) => {
+    submodule(root, put, "vendor/gone", "vendor/file", "skip/sub", "AGENTS.md");
+    rmSync(join(root, "vendor/gone"), { recursive: true });
+    rmSync(join(root, "vendor/file"), { recursive: true });
+    put("vendor/file", "now a file\n");
+    p = project(root, { ...PROFILE, ignore: ["skip"] });
+  });
+  assert.deepEqual(p.submodules, ["AGENTS.md"]);
+  assert.ok(p.all.includes("vendor/file"));
+  assert.ok(!p.all.includes("AGENTS.md") && !p.agentFiles.includes("AGENTS.md"));
+});
+
+test("a codeToDocs rule that matches only a submodule matches a path of the project", async () => {
+  // Committed and compared with HEAD, so no change names it: only the list of the project's paths can.
+  const profile = { ...PROFILE, codeToDocs: [{ code: "vendor/**", docs: ["docs/design.md"], base: "HEAD" }] };
+  const results = await runFixture(({ root, put }) => {
+    submodule(root, put, "vendor/lib");
+    execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "sub"]);
+  }, profile);
+  const aid = results.find((one) => one.name === "code changed, but the documents mapped to it did not");
+  assert.deepEqual(aid.errors, []);
+  assert.ok(!aid.notes.some((note) => /matches no file/.test(note)), aid.notes.join("\n"));
+});
+
+test("a project in a folder of a larger repository finds its submodules by its own paths", async () => {
+  let p;
+  await runFixture(({ root, put }) => {
+    put("app/docaxioms.json", "{}\n");
+    submodule(root, put, "app/lib");
+    p = project(join(root, "app"), { entries: ["docaxioms.json"] });
+  });
+  assert.deepEqual(p.submodules, ["lib"]);
+});
+
+test("without git only regular files are listed: a named pipe is not read", { skip: process.platform === "win32" }, () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-nogit-"));
+  try {
+    mkdirSync(join(root, "docs"));
+    writeFileSync(join(root, "README.md"), "# p\n");
+    execFileSync("mkfifo", [join(root, "docs/pipe.md")]);
+    assert.deepEqual(project(root, { entries: ["README.md"] }).all, ["README.md"]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 const FAULTS = [
   ["core files", ({ add }) => add("law/LAW.md", "x")],
   ["core files", ({ drop }) => drop("law/LAW.md")],
