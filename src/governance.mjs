@@ -100,9 +100,10 @@ function changedSettings(against, current) {
 }
 
 /**
- * In a first onboarding, the settings looser than the template, as `differences()` gives them (W2, AD-16). `from` is
- * the template's value where `differences()` gives it or the setting is one value; a name added to a set of names is a
- * line of its own, with no `from`. A setting the checks read the same as the template's is no line.
+ * In a first onboarding, the settings looser than the template, as `differences()` gives them (W2, AD-16), written as
+ * the template and the profile have them: `from` is the template's value, `now` the profile's, a side where the setting
+ * is absent left out (`differences()` fills a default to compare). A name added to a set of names is a line of its own,
+ * with no `from`. A setting the checks read the same as the template's is no line.
  */
 function looserThanTemplate(template, current) {
   const same = (line) => {
@@ -113,8 +114,12 @@ function looserThanTemplate(template, current) {
   };
   return differences(template, current).filter((line) => !same(line)).map(({ template: was, now, ...line }) => {
     const path = line.set.split(".");
-    const from = was !== undefined ? was : isSet(path) ? undefined : at(template, path);
-    return { ...line, ...(from !== undefined && { from }), now, path };
+    const kind = kindOf(path);
+    // A line for one name of a set, or for a rule of a list or a field in it, is the line's own; any other is a
+    // setting's whole value, written as the two files have it.
+    const own = !kind || Array.isArray(kind) || (isSet(path) && !Array.isArray(was) && !Array.isArray(now));
+    const [from, to] = own ? [was ?? undefined, now] : [at(template, path), at(current, path)];
+    return { ...line, ...(from !== undefined && { from }), ...(to !== undefined && { now: to }), path };
   });
 }
 
@@ -201,9 +206,10 @@ function made(p, base, invalid) {
       && ((key in before) !== (key in after) || canonical(before[key]) !== canonical(after[key]))).map((key) => shown(["core", key])),
   ].map((set) => ({ set }));
   // A path listed as gone is exempt from the same-batch rule: a batch that changed nothing else has no same-batch list.
-  // A setting that is not valid may have changed too: its lines are unknown, but the files this batch changed are named.
+  // A setting that is not valid may have changed too: its lines are unknown, but the files this batch changed are named;
+  // gonePaths not valid lists no path as gone, so it is not exempt.
   const changed = [...new Set([...compared, ...moved].map((line) => line.set).concat(invalid.map(shown)))].sort();
-  const sets = changed.some((set) => set !== "gonePaths") ? changed : [];
+  const sets = changed.some((set) => set !== "gonePaths") || unread(["gonePaths"]) ? changed : [];
   const paths = sets.length ? touchedFiles(p, base).filter((file) => file !== PROFILE) : [];
   const sameBatch = paths.length ? { sets, paths } : null;
   const with_ = base.state === "profile" ? "base" : against ? "template" : null;
@@ -218,7 +224,7 @@ function made(p, base, invalid) {
  * settings looser than the template. `core` lists the core's changes, not judged; `decisions` the old rows changed or
  * removed; `sameBatch`, when a
  * setting changed, { sets, paths }: those settings and the base's files this batch changed or deleted. `complete` is
- * whether every part was compared. It never throws: what it could not tell is a note.
+ * whether every part the report has in its state was compared (a first onboarding has no core section; a note says so). It never throws: what it could not tell is a note.
  */
 export function governanceReport(p, invalid = []) {
   try {
