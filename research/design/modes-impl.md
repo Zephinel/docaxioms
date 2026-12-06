@@ -45,7 +45,16 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 
 迭代方案第三节第 9 项（换规范副本、改旧决策行的批准怎样记录）本包不需要：报告只列出、不记录批准。README 已到字数预算，说明写在接入指南第 7 节。
 
-**W5 不变量 A 与版本。** 完整实现 mode-agreed 第 3 节“不变量 A”（aid；`retire` 落地后升 gate，在依赖图第 4 步），以及“基线已有 `core.version` 时不删、不降”（aid，SemVer 含预发布段）。
+**W5 不变量 A 与版本。** 完整实现 mode-agreed 第 3 节“不变量 A”（aid；`retire` 落地后升 gate，在依赖图第 4 步），以及“基线已有 `core.version` 时不删、不降”（aid，SemVer 含预发布段）。实现（2026-12-06）：`check` 里两个新的 aid，都经 W2 的 `readBaseline`，拿不到基线时只出说明（W8 汇总）。
+
+- 不变量 A（“a current document of the base is still read, or retired into history”）：
+  - 基线的现行文档＝基线树里的 .md，不在 history 与核心文件夹下，不被 `ignore` 排除（`baseDocuments()`，与 `currentDocs` 同一规则）。用基线 profile 判；首次接入或基线 profile 不可用时用当前 profile（负责人 2026-12-06 定）。
+  - 仍在原路径的，须仍是现行文档或检查读得到的 history 文件，否则 `current-doc-unread`（放进 `ignore`、`git rm --cached` 后被 `.gitignore` 忽略、落进核心文件夹、变成链接都算）。
+  - 不在了的，须已退役：本批往 history 里加了一个同名、检查读得到的 .md，在 history 的哪一层都行；基线时 history 里已有的同名文件不算（负责人 2026-12-06 定：“按路径判”取同名，因 GUIDE 只说移进 history、没规定路径）。否则 `current-doc-deleted`。删根目录的 `CLAUDE.md` 豁免。
+  - `init.replaced` 改过名的文件按新名字算，新名字的文件还在或已退役都行（退役由 `onboard` 的过渡检查管）。
+  - profile 没有 history 时只出说明（第 3 节）。
+- 版本（“the core version of the base is kept and does not go down”）：基线 profile 有 `core.version` 时，当前删了是 `core-version-removed`，按 SemVer 2.0 优先级降了、或不是 SemVer，是 `core-version-lowered`；构建元数据不参与比较。基线没有版本时不比；当前的 `core.version` 无效（被 profile 检查丢掉）时按 A6 算未知，出说明。
+- 本仓库没有 history 角色，自检里不变量 A 只出说明。
 
 **W6 连线、N 与旧行归属。** 完整实现 principle-agreed 第 2 节第 3、8、9 条与 balanced-agreed 第 3 节 N 的定义（此阶段 N 三种模式一律 aid）；`recorded()` 改为未改动的基线旧行（含只改状态或落点的行）不认领本批新塞进落点的允许行，出 note；这条 note 的判定位置照 mode-agreed 第 8 节实现注（先于跳过 moving 文档与不在 currentDocs 的落点）。
 
