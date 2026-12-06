@@ -21,9 +21,12 @@ function options() {
 
 const failure = (args, run) => new Error(`git ${args.join(" ")} failed: ${run.stderr.trim().split("\n")[0] || `exit code ${run.status}`}`);
 
-/** Runs git in `root`. An exit code not in `expected` throws. Returns the exit code and what git printed. */
-export function git(root, args, expected = [0]) {
-  const run = spawnSync("git", ["-C", root, ...args], options());
+/**
+ * Runs git in `root`, with `input`, if given, on its standard input. An exit code not in `expected` throws. Returns the
+ * exit code and what git printed.
+ */
+export function git(root, args, expected = [0], input = undefined) {
+  const run = spawnSync("git", ["-C", root, ...args], { ...options(), ...(input !== undefined && { input }) });
   if (run.error) throw new Error(`git ${args[0]} could not run: ${run.error.message}`);
   if (!expected.includes(run.status)) throw failure(args, run);
   return { status: run.status, out: run.stdout, err: run.stderr };
