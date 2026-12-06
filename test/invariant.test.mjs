@@ -346,3 +346,14 @@ test("a first onboarding says so in both checks", async () => {
   assert.match(kept.notes.join("\n"), /the current profile says which of its files were current documents/);
   assert.deepEqual(version.notes, ["the base has no docaxioms.json, so there is no core version to keep"]);
 });
+
+test("a submodule in history named like a deleted document is a folder, not a retirement", async () => {
+  const { kept } = await run(({ drop, put, root }) => {
+    drop("docs/a.md");
+    put("docs/old/a.md/inside.md", "x\n");
+    const sub = (...args) => execFileSync("git", ["-C", join(root, "docs/old/a.md"), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
+    sub("init", "-q"); sub("add", "-A"); sub("commit", "-qm", "sub");
+    execFileSync("git", ["-C", root, "update-index", "--add", "--cacheinfo", `160000,${sub("rev-parse", "HEAD").trim()},docs/old/a.md`]);
+  });
+  assert.deepEqual(kept.codes, ["current-doc-deleted docs/a.md"]);
+});
