@@ -993,6 +993,7 @@ const CHECKS = [
         .flatMap((path) => p.unknown(path)).map((path) => [JSON.stringify(path), path])).values()];
       if (settingsUnknown.length) return { findings: [], notes: [...notes, `${named(settingsUnknown)} is not valid, so which files are current documents, or where init moved them, is not known, and nothing was compared`], checked: 0 };
       if (baseline.state === "first") notes.push("the base has no docaxioms.json, a first onboarding: the current profile says which of its files were current documents");
+      else if (!baseline.profile) notes.push("the base's docaxioms.json is not usable, so the current profile says which of its files were current documents");
       const all = baseline.files();
       const there = new Set(all);
       const documents = baseDocuments(all, baseline.profile ?? p.profile);
@@ -1021,7 +1022,7 @@ const CHECKS = [
         if (names.some(stillRead)) return [];
         const where = names.length > 1 ? `${file} (renamed by init to ${names[1]})` : file;
         if (names.some(p.present)) {
-          return [found("current-doc-unread", `${where}: a current document of the base is there, but no longer read by the checks (ignored by docaxioms.json or git, under the core's folder, a link, a folder, or outside the repository); keep it a current document, or retire it into ${p.profile.history.dir}`, file)];
+          return [found("current-doc-unread", `${where}: a current document of the base is there, but not read by the checks at this path (ignored by docaxioms.json or git, under the core's folder, inside a submodule, a link, a folder, outside the repository, or spelled in other letters); keep it a current document, or retire it into ${p.profile.history.dir}`, file)];
         }
         if (names.some(retired)) return [];
         return [found("current-doc-deleted", `${where}: a current document of the base is no longer at this path, and no file of its name was added to ${p.profile.history.dir}; retire it there with the banner (also when it was only renamed: the old path is retired), or put it back`, file)];
@@ -1040,7 +1041,7 @@ const CHECKS = [
       const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
       const was = baseline.profile?.core?.version;
       if (baseline.state === "first") return { findings: [], notes: [...notes, "the base has no docaxioms.json, so there is no core version to keep"], checked: 0 };
-      if (was === undefined) return { findings: [], notes, checked: 0 };
+      if (was === undefined) return { findings: [], notes: [...notes, "the base sets no core.version, so there is no core version to keep"], checked: 0 };
       // A version the profile check drops as not valid, or in a core that is not valid, is unknown, not removed (A6).
       const invalid = p.unknown(["core", "version"]);
       if (invalid.length) return { findings: [], notes: [...notes, `${invalid.map((one) => one.join(".")).join(", ")} is not valid now, so whether core.version went down was not compared`], checked: 0 };
