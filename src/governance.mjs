@@ -146,7 +146,7 @@ function touchedFiles(p, base) {
 
 /** The governance report when there is a baseline; see `governanceReport`. */
 function made(p, base, invalid) {
-  const notes = [...(base.degraded ? [base.degraded] : []), ...base.notes];
+  const notes = [...(base.degraded ? [base.degraded] : []), ...base.notes, ...base.decisionNotes];
   let complete = !base.degraded;
   const unknown = (note) => { notes.push(note); complete = false; };
 
