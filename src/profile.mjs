@@ -39,7 +39,7 @@ const KINDS = {
 // Field suffixes: `!` marks a required field. `^` marks an optional field that limits what the rest of its object covers
 // (such as core.dir or an exempt list): if it is invalid, the whole object is dropped, because dropping only the field
 // would make the object cover more than intended. An array holding one shape is a list of objects of that shape.
-const SCHEMA = {
+export const SCHEMA = {
   core: { dir: "dir^", source: "string", version: "string", commit: "string", files: "hashes" },
   init: { docs: "dir", replaced: "renames" },
   entries: "files",

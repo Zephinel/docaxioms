@@ -4,6 +4,7 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "no
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { agentName, check, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
 import { decisionRows } from "./decisions.mjs";
+import { governanceReport } from "./governance.mjs";
 import { coreFiles } from "./manage.mjs";
 import { isAddress } from "./markdown.mjs";
 import { invalidSettings } from "./profile.mjs";
@@ -377,11 +378,12 @@ function budgetFailures(p) {
 }
 
 /**
- * { replaced, failing, pending, recorded, notes, inferred }: what init renamed and where it is now (undefined when
+ * { replaced, failing, pending, recorded, notes, inferred, governance }: what init renamed and where it is now (undefined when
  * there is no record of init; null when it could not be read, so that it is not known; `pending` and `recorded` are
  * null in the same way), everything that does not pass, what is looser than the
  * template (relaxations.mjs), and what could not be compared. Mechanical acceptance passes when `failing` is empty;
- * the rest does not change that. It does not show that what was moved is still right.
+ * the rest does not change that, and neither does `governance`, the governance report (governance.mjs), there when the
+ * profile could be read. It does not show that what was moved is still right.
  */
 export async function onboard(root, given) {
   const results = await check(root, given);
@@ -451,7 +453,10 @@ export async function onboard(root, given) {
     run("coverage", [...records, ["entries"], ["reachable"], ["card", "file"], ["research"]], () => coverageFailures(p, replaced), { needsInit: true }),
     run("budgets", [...docs, ["budgets"]], () => budgetFailures(p)),
   ].flatMap((one) => one ?? []);
+  // Read only, and never a failure: what this batch changed in what governs the checks, for the owner to see.
+  const governance = governanceReport(p, invalid);
   return {
+    governance,
     pending: allowances?.pending ?? null,
     recorded: allowances?.recorded ?? null,
     ...(allowances?.inferred !== undefined && { inferred: allowances.inferred }),

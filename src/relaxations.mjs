@@ -9,7 +9,7 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const list = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
 const unique = (value) => [...new Set(list(value))].sort();
 // A value as one string, whatever order its keys are written in.
-const canonical = (value) => JSON.stringify(value, (_, one) => (one && typeof one === "object" && !Array.isArray(one)
+export const canonical = (value) => JSON.stringify(value, (_, one) => (one && typeof one === "object" && !Array.isArray(one)
   ? Object.fromEntries(Object.entries(one).sort(([a], [b]) => (a < b ? -1 : 1)))
   : one));
 const same = (a, b) => canonical(a) === canonical(b);
@@ -17,7 +17,7 @@ const difference = (set, template, now, files) => ({ set, ...(files !== undefine
 const allowed = (set, now, files) => ({ set, ...(files !== undefined && { files }), now });
 
 /** The template profile this one is compared with, and the documents folder taken when init did not record it. */
-function baseline(p) {
+export function baseline(p) {
   if (p.profile.init?.docs) return { template: templateProfile(p.profile.init.docs) };
   const core = p.profile.core?.dir ?? "docaxioms";
   const accepted = (dir) => {
@@ -75,7 +75,7 @@ export const notCompared = (path) => ["commands", "codeExtensions", "sections", 
  * check stricter (a command rule, a code extension, another path prefix) is not one. A rule a project added and then
  * removed cannot be seen against the template.
  */
-function differences(template, now) {
+export function differences(template, now) {
   const out = [];
   // A whole object of a role that is gone is one difference; nothing in it is compared again.
   const gone = (key) => Boolean(template[key]) && !now[key];
