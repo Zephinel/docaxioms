@@ -117,7 +117,7 @@ test("each check of its own says how many objects it looked at", async () => {
     "a log keeps its head and its earlier records, adding new ones after or before them": 0,
     "a current document of the base is still read, or retired into history": 0,
     "the core version of the base is kept and does not go down": 0,
-    "code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping": 1,
+    "code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping": 2,
     "a difference from the template that is new since the base is recorded by a decision": 0,
     "code changed, but the documents mapped to it did not": 1,
     "current descriptions narrate past changes": 3,
