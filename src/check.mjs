@@ -71,6 +71,8 @@ const SOURCE = new Set([
   ".mm", ".mts", ".nim", ".php", ".pl", ".pm", ".ps1", ".py", ".r", ".rb", ".rs", ".scala", ".sh", ".sql", ".svelte",
   ".swift", ".ts", ".tsx", ".vb", ".vue", ".zig",
 ]);
+/** A setting's path as a note names it; an empty key shows as "". */
+const settingName = (path) => path.map((key) => key || '""').join(".");
 const extensionOf = (file) => /\.[^./]+$/.exec(file)?.[0].toLowerCase();
 
 const BASE_UNKNOWN = "the history setting is not valid, so which base to compare with is not known, and nothing was compared with one";
@@ -1101,40 +1103,37 @@ const CHECKS = [
     axioms: "A2, M2",
     level: "aid",
     run: (p) => {
+      // A setting this check reads that is not valid is unknown, not absent (A6): which files are there and which are
+      // code (ignore, history, core, codeExtensions), and which are descriptions.
+      const unknown = [...new Set([["codeExtensions"], ["ignore"], ["history"], ["core"], ["codeToDocs"], ["garden", "exempt"], ["init", "replaced"], ["entries"], ["sections"], ["decisions"], ["research"], ["card"], ["log"]]
+        .flatMap((path) => p.unknown(path)).map(settingName))];
+      if (unknown.length) return { findings: [], notes: [`${unknown.join(", ")} is not valid, so whether code and descriptions are wired was not looked at`], checked: 0 };
       const findings = [];
-      const notes = [];
-      // A setting this check reads that is not valid is unknown, not absent (A6).
-      const unknownOf = (...paths) => [...new Set(paths.flatMap((path) => p.unknown(path)).map((one) => one.join(".")))];
       const looksLikeSource = p.all.filter((file) => !p.inCore(file) && !p.inHistory(file) && SOURCE.has(extensionOf(file)));
       const sample = (files) => files.slice(0, 3).join(", ") + (files.length > 3 ? ` (+${files.length - 3})` : "");
-      const extensionsUnknown = unknownOf(["codeExtensions"]);
-      if (extensionsUnknown.length) notes.push(`${extensionsUnknown.join(", ")} is not valid, so whether code extensions are set was not looked at`);
-      else if (!p.profile.codeExtensions?.length && looksLikeSource.length) {
+      if (!p.profile.codeExtensions?.length && looksLikeSource.length) {
         findings.push(found("code-extensions-empty", `docaxioms.json: codeExtensions is empty, while ${looksLikeSource.length} ${looksLikeSource.length === 1 ? "file looks" : "files look"} like source code (${sample(looksLikeSource)}); set codeExtensions, so that the checks read code`, "docaxioms.json"));
       }
       if (!p.code.length && !looksLikeSource.length) {
-        return { findings, notes: [...notes, "there is no source code in the repository, so whether descriptions are wired to code was not looked at"], checked: 0 };
-      }
-      const settingsUnknown = unknownOf(["codeToDocs"], ["garden", "exempt"], ["init", "replaced"], ["entries"], ["sections"], ["decisions"], ["research"], ["card"], ["log"], ["core"]);
-      if (settingsUnknown.length) {
-        return { findings, notes: [...notes, `${settingsUnknown.join(", ")} is not valid, so which descriptions are wired to code was not looked at`], checked: 0 };
+        return { findings, notes: ["there is no source code in the repository, so whether descriptions are wired to code was not looked at"], checked: 0 };
       }
       // Not descriptions here: agent files at any depth, the files init renamed, the roles (descriptionDocs leaves out
       // the rest), the entries and what garden.exempt lists (principle-agreed §2, item 3).
       const { entries = [], init, sections = [], garden, codeToDocs = [] } = p.profile;
       const excluded = new Set([...entries, ...Object.values(init?.replaced ?? {}), ...sections.map((one) => one.document)]);
       const exempt = makeMatcher(garden?.exempt);
-      const mapped = codeToDocs.map((mapping) => makeMatcher(mapping.docs));
+      // docs names documents, as the code-changed aid and the garden read it, not globs.
+      const mapped = new Set(codeToDocs.flatMap((mapping) => asArray(mapping.docs)));
       const docs = descriptionDocs(p).filter((file) => !agentName(file) && !excluded.has(file) && !exempt(file));
       for (const file of docs) {
         const pinned = p.markdown(file).htmlComments.some((comment) => {
           const pin = parsePinComment(comment);
           return pin && !pin.malformed;
         });
-        if (pinned || mapped.some((matches) => matches(file))) continue;
+        if (pinned || mapped.has(file)) continue;
         findings.push(found("doc-unwired", `${file}: has no code pin and is in no codeToDocs mapping, so no mechanical dependency on code is registered (this does not say it is out of date); pin the code it describes, map it in codeToDocs, or list it in garden.exempt when it describes no code`, file));
       }
-      return { findings, notes, checked: docs.length };
+      return { findings, notes: [], checked: docs.length };
     },
   },
 
@@ -1145,23 +1144,25 @@ const CHECKS = [
     run: (p) => {
       const baseline = p.baseline();
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
-      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+      const identity = (path) => actualPath(p.root, path) ?? path;
+      // A file init renamed that is still to retire records nothing, as onboard has it. What the rows of the base
+      // record is said in every state that has a base, a first onboarding too, as onboard says it (the base's
+      // decisions file is the old rows' check to note).
+      const moving = new Set(Object.values(p.profile.init?.replaced ?? {}).filter((to) => p.present(to) && !p.inHistory(to)).map(identity));
+      const record = recorded(p, moving, identity);
+      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes, ...record.notes];
       if (baseline.state === "first") return { findings: [], notes: [...notes, "the base has no docaxioms.json, a first onboarding, so no difference from the template is new since a base profile; onboard lists the ones still to confirm"], checked: 0 };
       if (!baseline.profile) return { findings: [], notes: [...notes, "the base has no usable docaxioms.json, so which differences from the template are new was not worked out; onboard lists the ones still to confirm"], checked: 0 };
       // What the comparison with the template reads, as onboard's comparison reads it.
       const invalid = invalidSettings(p.given).filter((path) => !notCompared(path));
-      if (invalid.length) return { findings: [], notes: [...notes, `${invalid.map((one) => one.join(".")).join(", ")} is not valid, so the differences from the template were not compared`], checked: 0 };
+      if (invalid.length) return { findings: [], notes: [...notes, `${invalid.map(settingName).join(", ")} is not valid, so the differences from the template were not compared`], checked: 0 };
       // N (balanced-agreed §3): the differences now less those the base's profile had, against one template.
       const { template } = templateOf(p);
       const before = new Set(differences(template, baseline.profile).map(canonical));
-      const fresh = differences(template, p.profile).filter((one) => !before.has(canonical(one)));
-      const identity = (path) => actualPath(p.root, path) ?? path;
-      // A file init renamed that is still to retire records nothing, as onboard has it.
-      const moving = new Set(Object.values(p.profile.init?.replaced ?? {}).filter((to) => p.present(to) && !p.inHistory(to)).map(identity));
-      const record = recorded(p, moving, identity);
-      const findings = fresh.filter((one) => !record.lines.has(canonical(one))).map((one) => found("difference-unrecorded",
+      const now = differences(template, p.profile);
+      const findings = now.filter((one) => !before.has(canonical(one)) && !record.lines.has(canonical(one))).map((one) => found("difference-unrecorded",
         `docaxioms.json: ${JSON.stringify(one)} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row whose section copies this line into a docaxioms-allow block (onboard --guide, step 7), or undo it`, "docaxioms.json"));
-      return { findings, notes: [...notes, ...baseline.decisionNotes, ...record.notes], checked: fresh.length };
+      return { findings, notes, checked: now.length };
     },
   },
 
