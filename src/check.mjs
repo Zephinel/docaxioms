@@ -201,10 +201,14 @@ export function project(root, given) {
   };
   // What git ignores is not part of the project; without git, the profile's `ignore` is what there is.
   const listed = inGitRepo(root) ? git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).out : undefined;
+  // A submodule is one path of the project, a folder on disk (mode 160000 in the index).
+  const submodules = new Set(listed === undefined ? [] : git(root, ["ls-files", "-z", "--stage"]).out
+    .split("\0").filter((line) => line.startsWith("160000 ")).map((line) => line.slice(line.indexOf("\t") + 1)));
+  // A file git lists that is a folder now (not staged), or a link, is not a file the checks read.
   const all = listed !== undefined
     ? listed
       .split("\0")
-      .filter((file) => file && has(file) && !lstatSync(at(file)).isSymbolicLink() && !ignoredPath(file))
+      .filter((file) => file && has(file) && (lstatSync(at(file)).isFile() || submodules.has(file)) && !ignoredPath(file))
     : walk();
   // The files that are symbolic links, which `all` leaves out: a tool still loads an agent file that is one.
   const linked = listed !== undefined
