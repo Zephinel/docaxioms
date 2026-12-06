@@ -14,7 +14,7 @@ import { citing, decisionRows, rewrittenRows, statusForm } from "./decisions.mjs
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { clash, isAddress, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { pinFindings } from "./pins.mjs";
-import { profileProblems, usableProfile } from "./profile.mjs";
+import { invalidSettings, profileProblems, usableProfile } from "./profile.mjs";
 
 export { withoutFences };
 
@@ -51,11 +51,19 @@ const found = (code, message, file, line) => ({ code, message, ...(file !== unde
  * core's folder, less what `ignore` leaves out. The same rule as `currentDocs`, applied to the base's files.
  */
 export function baseDocuments(files, profile) {
-  const ignored = new Set([".git", "node_modules", ...(profile.ignore ?? [])]);
+  const ignoredPath = ignoredBy(profile);
   const under = (dir) => (file) => Boolean(dir) && file.startsWith(`${dir}/`);
-  return files.filter((file) => file.endsWith(".md") && !under(profile.history?.dir)(file) && !under(profile.core?.dir)(file)
-    && !file.split("/").some((part, index, parts) => ignored.has(part) || ignored.has(parts.slice(0, index + 1).join("/"))));
+  return files.filter((file) => file.endsWith(".md") && !under(profile.history?.dir)(file) && !under(profile.core?.dir)(file) && !ignoredPath(file));
 }
+
+/** Whether a path is left out by a profile's `ignore`, or is under `.git` or `node_modules`: a name or a path, at any depth. */
+export function ignoredBy(profile) {
+  const ignored = new Set([".git", "node_modules", ...(profile.ignore ?? [])]);
+  return (file) => file.split("/").some((part, index, parts) => ignored.has(part) || ignored.has(parts.slice(0, index + 1).join("/")));
+}
+
+/** One setting inside another, either way round, as paths of keys. */
+const covers = (one, other) => one.every((key, at) => at >= other.length || other[at] === key);
 
 /** A SemVer 2.0 version as [major, minor, patch, pre-release identifiers], or undefined; build metadata is dropped. */
 export function semver(text) {
@@ -174,9 +182,7 @@ export function project(root, given) {
     return mdCache.get(file);
   };
   const ignored = new Set([".git", "node_modules", ...(profile.ignore ?? [])]);
-  const ignoredPath = (file) => file
-    .split("/")
-    .some((part, index, parts) => ignored.has(part) || ignored.has(parts.slice(0, index + 1).join("/")));
+  const ignoredPath = ignoredBy(profile);
   const walked = [];
   const walk = (dir = "", out = []) => {
     for (const name of readdirSync(at(dir || "."))) {
@@ -196,7 +202,8 @@ export function project(root, given) {
   const all = listed !== undefined
     ? listed
       .split("\0")
-      .filter((file) => file && has(file) && !lstatSync(at(file)).isSymbolicLink() && !ignoredPath(file))
+      // A file git lists that is a folder now (unstaged), or a link, is not a file the checks read.
+      .filter((file) => file && has(file) && lstatSync(at(file)).isFile() && !ignoredPath(file))
     : walk();
   // The files that are symbolic links, which `all` leaves out: a tool still loads an agent file that is one.
   const linked = listed !== undefined
@@ -259,10 +266,27 @@ export function project(root, given) {
     })
     .filter(Boolean);
 
+  // Whether anything stands at a path: a file, a folder, or a link, whether it leads inside the repository or not.
+  const present = (file) => {
+    try { lstatSync(at(file)); return true; } catch { return false; }
+  };
+  // The settings the checks drop as not valid: unknown, not absent (A6). Whether one of them covers `path`.
+  const invalid = invalidSettings(given);
+  const unknown = (path) => invalid.filter((one) => covers(one, path));
+  // The baseline, read once for every check that compares with it. The base is chosen by history.base: when that
+  // setting is not valid, which base is not known, and nothing is compared.
+  let base;
+  const baseline = () => (base ??= unknown(["history", "base"]).length
+    ? { state: "none", degraded: "the history setting is not valid, so which base to compare with is not known, and nothing was compared with one", notes: [] }
+    : readBaseline(root, profile));
+
   return {
     root,
     given,
     profile,
+    present,
+    unknown,
+    baseline,
     read,
     bytes,
     has,
@@ -780,7 +804,7 @@ const CHECKS = [
     axioms: "A5",
     level: "gate",
     run: (p) => {
-      const baseline = readBaseline(p.root, p.profile);
+      const baseline = p.baseline();
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
       const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
       const settings = p.profile.decisions;
@@ -924,7 +948,7 @@ const CHECKS = [
     level: "aid",
     run: (p) => {
       if (!p.profile.log) return { findings: [], checked: 0 };
-      const baseline = readBaseline(p.root, p.profile);
+      const baseline = p.baseline();
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
       // The base's files the project does not ignore; a log named by a file the base has is that file only.
       const all = baseline.files();
@@ -951,28 +975,48 @@ const CHECKS = [
     axioms: "A3, A5, M2",
     level: "aid",
     run: (p) => {
+      const named = (paths) => paths.map((one) => one.join(".")).join(", ");
+      // A setting this check reads that is not valid is unknown, not absent (A6).
+      const historyUnknown = p.unknown(["history", "dir"]);
+      if (historyUnknown.length) return { findings: [], notes: [`${named(historyUnknown)} is not valid, so whether the base's current documents were kept or retired was not compared`], checked: 0 };
       if (!p.profile.history) return { findings: [], notes: ["docaxioms.json sets no history, so whether the base's current documents were kept or retired was not compared"], checked: 0 };
-      const baseline = readBaseline(p.root, p.profile);
+      const baseline = p.baseline();
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
-      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+      const notes = baseline.degraded ? [baseline.degraded] : [];
+      // Which files were current documents is read with the base's profile; without a usable one, with the current one.
+      const settingsUnknown = [...new Map([...(baseline.profile ? [] : [["ignore"], ["core", "dir"]]), ["init", "replaced"]]
+        .flatMap((path) => p.unknown(path)).map((path) => [JSON.stringify(path), path])).values()];
+      if (settingsUnknown.length) return { findings: [], notes: [...notes, `${named(settingsUnknown)} is not valid, so which files of the base were current documents, or where init moved them, is not known, and nothing was compared`], checked: 0 };
       const all = baseline.files();
       const there = new Set(all);
       const documents = baseDocuments(all, baseline.profile ?? p.profile);
       // A file init renamed is kept under its new name, until that is retired.
       const renamed = p.profile.init?.replaced ?? {};
       const read = new Set(p.all);
-      const kept = (file) => p.has(file) && (p.currentDocs.includes(file) || (p.inHistory(file) && read.has(file)));
-      // Retired: a file of the same name that this batch added to history, and that the checks read.
-      const retired = (file) => p.all.some((one) => p.inHistory(one) && !there.has(one) && one.split("/").pop() === file.split("/").pop());
+      const markdownHistory = (file) => p.inHistory(file) && file.endsWith(".md") && read.has(file);
+      const kept = (file) => p.has(file) && (p.currentDocs.includes(file) || markdownHistory(file));
+      // Retired: a Markdown file of the same name that this batch added to history, and that the checks read.
+      const retired = (file) => p.all.some((one) => markdownHistory(one) && !there.has(one) && one.split("/").pop() === file.split("/").pop());
+      // Renamed: a current document this batch added that holds the same text as the base's file.
+      const added = p.currentDocs.filter((file) => !there.has(file));
+      let texts;
+      const movedTo = (file) => {
+        texts ??= new Map(added.map((one) => [one, toLf(p.read(one))]));
+        const text = toLf(baseline.read(file));
+        return added.find((one) => texts.get(one) === text);
+      };
       const findings = documents.flatMap((file) => {
         const names = [file, ...(Object.hasOwn(renamed, file) ? [renamed[file]] : [])];
         if (names.some(kept) || names.some(retired)) return [];
-        if (names.some((one) => p.has(one))) {
-          return [found("current-doc-unread", `${file}: a current document of the base is no longer read by the checks (ignored, under the core's folder, a link, or not a file git lists); keep it a current document, or retire it into ${p.profile.history.dir}`, file)];
+        const moved = movedTo(file);
+        if (moved) { notes.push(`${file}: renamed to ${moved}, with the same text`); return []; }
+        const where = names.length > 1 ? `${file} (renamed by init to ${names[1]})` : file;
+        if (names.some(p.present)) {
+          return [found("current-doc-unread", `${where}: a current document of the base is there, but no longer read by the checks (ignored by docaxioms.json or git, under the core's folder, a link, a folder, or outside the repository); keep it a current document, or retire it into ${p.profile.history.dir}`, file)];
         }
         // The root CLAUDE.md only points at AGENTS.md: removing it removes no document.
         if (file === "CLAUDE.md") return [];
-        return [found("current-doc-deleted", `${file}: a current document of the base is gone and was not retired; move it into ${p.profile.history.dir} with the banner, or put it back`, file)];
+        return [found("current-doc-deleted", `${where}: a current document of the base is no longer at this path, and no file of its name was added to ${p.profile.history.dir}; retire it there with the banner (also when it was renamed and changed), or put it back`, file)];
       });
       return { findings, notes, checked: documents.length };
     },
@@ -980,19 +1024,18 @@ const CHECKS = [
 
   {
     name: "the core version of the base is kept and does not go down",
-    axioms: "A6, M2",
+    axioms: "A2, A6, M2",
     level: "aid",
     run: (p) => {
-      const baseline = readBaseline(p.root, p.profile);
+      const baseline = p.baseline();
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
-      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+      const notes = baseline.degraded ? [baseline.degraded] : [];
       const was = baseline.profile?.core?.version;
       if (was === undefined) return { findings: [], notes, checked: 0 };
+      // A version the profile check drops as not valid, or in a core that is not valid, is unknown, not removed (A6).
+      const invalid = p.unknown(["core", "version"]);
+      if (invalid.length) return { findings: [], notes: [...notes, `${invalid.map((one) => one.join(".")).join(", ")} is not valid now, so whether core.version went down was not compared`], checked: 0 };
       const now = p.profile.core?.version;
-      // A version the profile check drops as not valid is unknown, not removed (A6).
-      if (now === undefined && p.given?.core !== undefined && (p.given.core?.version !== undefined || p.profile.core === undefined)) {
-        return { findings: [], notes: [...notes, "core.version is not valid now, so whether it went down was not compared"], checked: 0 };
-      }
       if (now === undefined) return { findings: [found("core-version-removed", `docaxioms.json: core.version ${was} of the base was removed; keep it, as the version of the core the project uses`, "docaxioms.json")], notes, checked: 1 };
       const [before, after] = [semver(was), semver(now)];
       if (!before) return { findings: [], notes: [...notes, `core.version ${was} of the base is not a version (SemVer), so whether it went down was not compared`], checked: 0 };

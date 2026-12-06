@@ -2,7 +2,7 @@
 // core version of the base is kept and does not go down. Both are aids until `retire` lands.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -10,6 +10,7 @@ import { check, semver, semverOrder } from "../src/check.mjs";
 
 const KEPT = "a current document of the base is still read, or retired into history";
 const VERSION = "the core version of the base is kept and does not go down";
+const LOG = "a log keeps its head and its earlier records, adding new ones after or before them";
 
 const PROFILE = {
   entries: ["README.md"],
@@ -28,7 +29,10 @@ const FILES = {
  * A repository whose base (main) holds `files` and `base` as its profile; `change` edits a branch from it, and the
  * profile it returns (or `base`) is the one checked. Returns the two checks' codes, notes and counts.
  */
-async function run(change = () => {}, { files = {}, base = PROFILE } = {}) {
+async function run(change = () => {}, options = {}) {
+  // `base: undefined` is a base without docaxioms.json, not the default.
+  const { files = {} } = options;
+  const base = Object.hasOwn(options, "base") ? options.base : PROFILE;
   const root = mkdtempSync(join(tmpdir(), "docaxioms-invariant-"));
   try {
     const put = (file, text) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
@@ -40,7 +44,7 @@ async function run(change = () => {}, { files = {}, base = PROFILE } = {}) {
     git("add", "-A");
     git("commit", "-qm", "base");
     git("switch", "-qc", "work");
-    const profile = change({ put, drop, git }) ?? base;
+    const profile = change({ put, drop, git, root }) ?? base;
     put("docaxioms.json", JSON.stringify(profile));
     const results = await check(root, profile);
     const pick = (name) => {
@@ -49,7 +53,8 @@ async function run(change = () => {}, { files = {}, base = PROFILE } = {}) {
       assert.equal(one.level, "aid");
       return { codes: one.findings.map((finding) => `${finding.code} ${finding.file}`), notes: one.notes, checked: one.checked };
     };
-    return { kept: pick(KEPT), version: pick(VERSION) };
+    const kept = pick(KEPT);
+    return { kept, version: pick(VERSION), log: pick(LOG), messages: results.find((result) => result.name === KEPT).findings.map((one) => one.message) };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -167,4 +172,87 @@ test("SemVer precedence follows the specification, pre-release identifiers inclu
   }
   assert.equal(semverOrder(semver("1.0.0+build.1"), semver("1.0.0+build.2")), 0);
   for (const bad of ["1.0", "01.0.0", "1.0.0-", "1.0.0-01", "v1.0.0", ""]) assert.equal(semver(bad), undefined, bad);
+});
+
+test("a document renamed to another current path with the same text is kept, and a note says where it went", async () => {
+  const same = await run(({ git }) => { git("mv", "docs/a.md", "docs/guide.md"); });
+  assert.deepEqual(same.kept.codes, []);
+  assert.deepEqual(same.kept.notes, ["docs/a.md: renamed to docs/guide.md, with the same text"]);
+  // Renamed and changed: the old path is to be retired.
+  const changed = await run(({ git, put }) => { git("mv", "docs/a.md", "docs/guide.md"); put("docs/guide.md", "# Guide\n"); });
+  assert.deepEqual(changed.kept.codes, ["current-doc-deleted docs/a.md"]);
+});
+
+test("only a Markdown file in history retires a document", async () => {
+  const profile = { ...PROFILE, init: { docs: "docs", replaced: { "docs/a.md": "docs/a.txt" } } };
+  const { kept } = await run(({ drop, put }) => { drop("docs/a.md"); put("docs/old/a.txt", "A\n"); return profile; }, { base: profile });
+  assert.deepEqual(kept.codes, ["current-doc-deleted docs/a.md"]);
+});
+
+test("a path where a link, a folder, or a link out of the repository stands now is there but unread, not deleted", async () => {
+  const broken = await run(({ drop, root }) => { drop("docs/a.md"); symlinkSync("missing.md", join(root, "docs/a.md")); });
+  assert.deepEqual(broken.kept.codes, ["current-doc-unread docs/a.md"]);
+  const folder = await run(({ drop, put }) => { drop("docs/a.md"); put("docs/a.md/x.txt", "x\n"); });
+  assert.deepEqual(folder.kept.codes, ["current-doc-unread docs/a.md"]);
+  const outside = mkdtempSync(join(tmpdir(), "docaxioms-outside-"));
+  try {
+    writeFileSync(join(outside, "a.md"), "# A\n");
+    writeFileSync(join(outside, "b.md"), "# B\n");
+    const away = await run(({ root }) => { rmSync(join(root, "docs/a.md")); rmSync(join(root, "docs/b.md")); rmSync(join(root, "docs/old"), { recursive: true }); rmSync(join(root, "docs"), { recursive: true }); symlinkSync(outside, join(root, "docs")); });
+    assert.deepEqual(away.kept.codes, ["current-doc-unread docs/a.md", "current-doc-unread docs/b.md"]);
+  } finally { rmSync(outside, { recursive: true, force: true }); }
+});
+
+test("a file init renamed and no longer read is named with its new path", async () => {
+  const profile = { ...PROFILE, init: { docs: "docs", replaced: { "docs/b.md": "docs/b.transition.md" } } };
+  const out = await run(({ git }) => { git("mv", "docs/b.md", "docs/b.transition.md"); return { ...profile, ignore: ["docs/b.transition.md"] }; }, { base: profile });
+  const [message] = out.messages;
+  assert.deepEqual(out.kept.codes, ["current-doc-unread docs/b.md"]);
+  assert.match(message, /docs\/b\.md \(renamed by init to docs\/b\.transition\.md\)/);
+});
+
+test("a setting the check reads that is not valid is unknown: history, init.replaced, and in a first onboarding ignore", async () => {
+  const history = await run(({ drop }) => { drop("docs/a.md"); return { ...PROFILE, history: { ...PROFILE.history, dir: "docs/old/" } }; });
+  assert.deepEqual(history.kept.codes, []);
+  assert.match(history.kept.notes.join("\n"), /^history is not valid/);
+  const replaced = await run(({ drop }) => { drop("docs/a.md"); return { ...PROFILE, init: { docs: "docs", replaced: { "docs/a.md": 3 } } }; });
+  assert.deepEqual([replaced.kept.codes, replaced.kept.checked], [[], 0]);
+  assert.match(replaced.kept.notes.join("\n"), /init\.replaced is not valid/);
+  const ignore = await run(({ drop }) => { drop("docs/a.md"); return { ...PROFILE, ignore: "docs/a.md" }; }, { base: undefined });
+  assert.deepEqual([ignore.kept.codes, ignore.kept.checked], [[], 0]);
+  assert.match(ignore.kept.notes.join("\n"), /ignore is not valid/);
+});
+
+test("history.base not valid: the base is not known, and neither check compares with origin/main instead", async () => {
+  const out = await run(({ drop, git }) => {
+    git("update-ref", "refs/remotes/origin/main", "main");
+    drop("docs/a.md");
+    return { ...PROFILE, log: "docs/log.md", history: { ...PROFILE.history, base: "" } };
+  });
+  for (const one of [out.kept, out.version, out.log]) {
+    assert.equal(one.checked, 0);
+    assert.match(one.notes.join("\n"), /the history setting is not valid/);
+  }
+});
+
+test("a core version set to null, or a core set to null, is removed; a core that is not valid is named in the note", async () => {
+  const base = { ...PROFILE, core: { version: "1.2.0" } };
+  assert.deepEqual((await run(() => ({ ...PROFILE, core: { version: null } }), { base })).version.codes, ["core-version-removed docaxioms.json"]);
+  assert.deepEqual((await run(() => ({ ...PROFILE, core: null }), { base })).version.codes, ["core-version-removed docaxioms.json"]);
+  const dir = await run(() => ({ ...PROFILE, core: { dir: "core/", version: "1.2.0" } }), { base });
+  assert.deepEqual(dir.version.codes, []);
+  assert.deepEqual(dir.version.notes, ["core is not valid now, so whether core.version went down was not compared"]);
+  // A real comparison looked at one version.
+  assert.equal((await run(() => base, { base })).version.checked, 1);
+});
+
+test("a base profile that is not usable: the current profile says which were current documents", async () => {
+  const { kept } = await run(({ drop }) => { drop("docs/a.md"); return PROFILE; }, { base: undefined, files: { "docaxioms.json": "{ broken" } });
+  assert.deepEqual(kept.codes, ["current-doc-deleted docs/a.md"]);
+});
+
+test("notes about the base's decision rows are not this check's", async () => {
+  const profile = { ...PROFILE, decisions: { file: "docs/decisions.md", id: "D-" } };
+  const { kept, version } = await run(() => profile, { base: profile });
+  assert.deepEqual([kept.notes, version.notes], [[], []]);
 });

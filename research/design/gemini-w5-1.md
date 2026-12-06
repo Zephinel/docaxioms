@@ -1,0 +1,13 @@
+Read-only review of W5 (invariant A and core.version), round 1, by Gemini. Pasted by the owner; kept as the record.
+
+Checked by reading code and tracing inputs: mode-agreed §3 and §7 item 2, the W5 section of modes-impl.md, src/check.mjs (baseDocuments, semver, semverOrder, project(), both W5 checks), src/baseline.mjs, src/profile.mjs, src/governance.mjs, src/git.mjs, src/index.mjs, test/invariant.test.mjs. No git, builds or tests were run. Confirmed clean: baseDocuments matches currentDocs on the same tree; semver and semverOrder match SemVer 2.0.0; ordinary deletion, retirement at any depth, pre-existing same-named history files, git-ignored history files, root vs nested CLAUDE.md, and valid init.replaced renames behave as specified.
+
+1. P1. `core: { version: null }` or `core: null` bypasses core-version-removed (src/check.mjs:559-561). null is stripped by withoutNulls, but the check tests `p.given.core?.version !== undefined`, so it returns the untrue note "core.version is not valid now". Fix: use invalidSettings(p.given); note only when it covers ["core","version"]; otherwise report core-version-removed.
+2. P1. An invalid history.base, or an invalid history in the version check, silently falls back to "origin/main" (src/check.mjs:523, 552). readBaseline gets the usable profile, so `base: ""` (dropped) compares with origin/main and can pass with 0 findings. Fix: before readBaseline, when invalidSettings(p.given) covers ["history","base"], return a note that the base is not known (as src/governance.mjs does).
+3. P2. An invalid history gives the untrue note "sets no history"; an invalid ignore, core or init.replaced is silently taken as absent in invariant A (first onboarding or unusable base profile), giving false current-doc-deleted findings. Fix: check invalidSettings(p.given) and note the invalid setting.
+4. P2. A broken or out-of-repository symlink at a base document's path reports current-doc-deleted instead of current-doc-unread, because p.has rejects such links. Fix: `p.has(one) || p.isLink(one)`.
+5. P2. retired and kept accept non-Markdown files in history when init.replaced maps to a non-.md path (docs/a.md -> docs/a.txt, then docs/old/a.txt passes). Fix: require .md.
+6. P2. An unstaged folder replacing a tracked base document stays in p.all and p.currentDocs (pre-existing in project(): it filters links but not folders). Fix: filter `all` with lstat isFile.
+7. P3. Unrelated baseline.notes (the missing-decisions-file note) leak onto both W5 checks; an invalid core.dir is reported as "core.version is not valid now". Fix: carry only degraded; word the note by the invalid path.
+
+P1 or worse: 2
