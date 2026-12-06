@@ -174,7 +174,7 @@ try {
       process.exit(0);
     }
     const root = resolve(values.root ?? ".");
-    const { replaced, failing, pending, recorded, notes, inferred } = await onboard(root, loadProfile(root));
+    const { replaced, failing, pending, recorded, notes, inferred, governance } = await onboard(root, loadProfile(root));
     // First, what init replaced: a record that was cut short shows here and in the diff, nowhere else.
     const where = ({ from, to, archive, state }) => `${from} (${{ here: `still at ${to}`, retired: `retired to ${archive}`, unread: `at ${archive}, unread`, gone: `${to} is gone` }[state]})`;
     console.log(`replaced at init: ${replaced === null ? "unknown (see the FAIL lines)" : replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
@@ -193,6 +193,22 @@ try {
     }
     if (recorded?.count) {
       console.log(`${recorded.count} looser than the template and recorded in ${recorded.by.join(", ")}; only the repository's record was read, not who approved it`);
+    }
+    // Read only: what this batch changed in what governs the checks. Not lines to copy into a docaxioms-allow block.
+    if (governance) {
+      const shown = (one) => JSON.stringify(one);
+      const { compared, lines, core, decisions, sameBatch, notes: why, complete } = governance;
+      const said = [
+        ...lines.map((one) => `${compared === "template" ? "looser than the template" : "changed"}: ${shown(one)}`),
+        ...core.map((one) => `core, listed and not judged: ${shown(one)}`),
+        ...decisions.map((one) => `decision row changed: ${shown(one)}`),
+        ...(sameBatch ? [`base files this batch changed while ${shown(sameBatch.sets)} changed or are not valid: ${shown(sameBatch.paths)}`] : []),
+      ];
+      // In a first onboarding only the settings are compared with the template; old decision rows are the base's.
+      const against = { template: "settings against the template", base: "against the base" }[compared];
+      const nothing = compared === "template" ? ": nothing looser than the template" : ": nothing changed";
+      console.log(`governance report, read only${against ? ` (${against}; from is its value)` : ""}${!said.length && complete ? nothing : ""}`);
+      for (const line of [...said, ...why.map((one) => `note ${one}`)]) console.log(`  ${line}`);
     }
     console.log(failing.length
       ? `${failing.length} to fix before mechanical acceptance passes`
