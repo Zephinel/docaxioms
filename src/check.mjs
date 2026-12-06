@@ -5,7 +5,7 @@
 //   - "gate": predicate is precise; fails exit code 1 on any problem.
 //   - "aid":  review aid; prints findings and counts without failing exit code (unless --strict-aids).
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
@@ -13,8 +13,9 @@ import { readBaseline, resolveBase } from "./baseline.mjs";
 import { citing, decisionRows, rewrittenRows, statusForm } from "./decisions.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { clash, isAddress, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
-import { pinFindings } from "./pins.mjs";
+import { parsePinComment, pinFindings } from "./pins.mjs";
 import { invalidSettings, profileProblems, usableProfile } from "./profile.mjs";
+import { canonical, differences, notCompared, recorded, baseline as templateOf } from "./relaxations.mjs";
 
 export { withoutFences };
 
@@ -62,6 +63,16 @@ export function ignoredBy(profile) {
   return (file) => file.split("/").some((part, index, parts) => ignored.has(part) || ignored.has(parts.slice(0, index + 1).join("/")));
 }
 
+// The extensions of source files in common languages, in lower case: what the wiring aid takes for code, whatever
+// codeExtensions says. A language not here is not seen as code by that aid.
+const SOURCE = new Set([
+  ".c", ".cc", ".cjs", ".clj", ".cljs", ".cpp", ".cs", ".cts", ".cxx", ".dart", ".erl", ".ex", ".exs", ".fs", ".go",
+  ".h", ".hh", ".hpp", ".hrl", ".hs", ".java", ".jl", ".js", ".jsx", ".kt", ".kts", ".lua", ".m", ".ml", ".mli", ".mjs",
+  ".mm", ".mts", ".nim", ".php", ".pl", ".pm", ".ps1", ".py", ".r", ".rb", ".rs", ".scala", ".sh", ".sql", ".svelte",
+  ".swift", ".ts", ".tsx", ".vb", ".vue", ".zig",
+]);
+const extensionOf = (file) => /\.[^./]+$/.exec(file)?.[0].toLowerCase();
+
 const BASE_UNKNOWN = "the history setting is not valid, so which base to compare with is not known, and nothing was compared with one";
 
 /** One setting inside another, either way round, as paths of keys. */
@@ -89,6 +100,19 @@ export function semverOrder(a, b) {
     return one < other ? -1 : 1;
   }
   return x.length - y.length;
+}
+
+/**
+ * Where `path`, from the project's `root` or the machine's, really is: through symbolic links, with each name in the
+ * case the disk has it, from the root. Undefined when nothing is there, or it is outside the project.
+ */
+export function actualPath(root, path) {
+  const realOf = (one) => {
+    try { return realpathSync.native(one); } catch { return undefined; }
+  };
+  const real = realOf(resolve(root, path));
+  const inner = real === undefined ? undefined : relative(realOf(root), real);
+  return inner === undefined || inner === ".." || inner.startsWith(`..${sep}`) || isAbsolute(inner) ? undefined : inner.split(sep).join("/");
 }
 
 /** The line of `index` in `text`. */
@@ -1069,6 +1093,75 @@ const CHECKS = [
       if (!before) return { findings: [], notes: [...notes, `core.version ${was} of the base is not a version (SemVer), so whether it went down was not compared`], checked: 0 };
       if (!after) return { findings: [found("core-version-lowered", `docaxioms.json: core.version ${now} is not a version (SemVer); the base had ${was}`, "docaxioms.json")], notes, checked: 1 };
       return { findings: semverOrder(after, before) < 0 ? [found("core-version-lowered", `docaxioms.json: core.version went down from ${was} to ${now}; a project only moves its core forward, with docaxioms update`, "docaxioms.json")] : [], notes, checked: 1 };
+    },
+  },
+
+  {
+    name: "code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping",
+    axioms: "A2, M2",
+    level: "aid",
+    run: (p) => {
+      const findings = [];
+      const notes = [];
+      // A setting this check reads that is not valid is unknown, not absent (A6).
+      const unknownOf = (...paths) => [...new Set(paths.flatMap((path) => p.unknown(path)).map((one) => one.join(".")))];
+      const looksLikeSource = p.all.filter((file) => !p.inCore(file) && !p.inHistory(file) && SOURCE.has(extensionOf(file)));
+      const sample = (files) => files.slice(0, 3).join(", ") + (files.length > 3 ? ` (+${files.length - 3})` : "");
+      const extensionsUnknown = unknownOf(["codeExtensions"]);
+      if (extensionsUnknown.length) notes.push(`${extensionsUnknown.join(", ")} is not valid, so whether code extensions are set was not looked at`);
+      else if (!p.profile.codeExtensions?.length && looksLikeSource.length) {
+        findings.push(found("code-extensions-empty", `docaxioms.json: codeExtensions is empty, while ${looksLikeSource.length} ${looksLikeSource.length === 1 ? "file looks" : "files look"} like source code (${sample(looksLikeSource)}); set codeExtensions, so that the checks read code`, "docaxioms.json"));
+      }
+      if (!p.code.length && !looksLikeSource.length) {
+        return { findings, notes: [...notes, "there is no source code in the repository, so whether descriptions are wired to code was not looked at"], checked: 0 };
+      }
+      const settingsUnknown = unknownOf(["codeToDocs"], ["garden", "exempt"], ["init", "replaced"], ["entries"], ["sections"], ["decisions"], ["research"], ["card"], ["log"], ["core"]);
+      if (settingsUnknown.length) {
+        return { findings, notes: [...notes, `${settingsUnknown.join(", ")} is not valid, so which descriptions are wired to code was not looked at`], checked: 0 };
+      }
+      // Not descriptions here: agent files at any depth, the files init renamed, the roles (descriptionDocs leaves out
+      // the rest), the entries and what garden.exempt lists (principle-agreed §2, item 3).
+      const { entries = [], init, sections = [], garden, codeToDocs = [] } = p.profile;
+      const excluded = new Set([...entries, ...Object.values(init?.replaced ?? {}), ...sections.map((one) => one.document)]);
+      const exempt = makeMatcher(garden?.exempt);
+      const mapped = codeToDocs.map((mapping) => makeMatcher(mapping.docs));
+      const docs = descriptionDocs(p).filter((file) => !agentName(file) && !excluded.has(file) && !exempt(file));
+      for (const file of docs) {
+        const pinned = p.markdown(file).htmlComments.some((comment) => {
+          const pin = parsePinComment(comment);
+          return pin && !pin.malformed;
+        });
+        if (pinned || mapped.some((matches) => matches(file))) continue;
+        findings.push(found("doc-unwired", `${file}: has no code pin and is in no codeToDocs mapping, so no mechanical dependency on code is registered (this does not say it is out of date); pin the code it describes, map it in codeToDocs, or list it in garden.exempt when it describes no code`, file));
+      }
+      return { findings, notes, checked: docs.length };
+    },
+  },
+
+  {
+    name: "a difference from the template that is new since the base is recorded by a decision",
+    axioms: "A0, A6, M2",
+    level: "aid",
+    run: (p) => {
+      const baseline = p.baseline();
+      if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
+      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+      if (baseline.state === "first") return { findings: [], notes: [...notes, "the base has no docaxioms.json, a first onboarding, so no difference from the template is new since a base profile; onboard lists the ones still to confirm"], checked: 0 };
+      if (!baseline.profile) return { findings: [], notes: [...notes, "the base has no usable docaxioms.json, so which differences from the template are new was not worked out; onboard lists the ones still to confirm"], checked: 0 };
+      // What the comparison with the template reads, as onboard's comparison reads it.
+      const invalid = invalidSettings(p.given).filter((path) => !notCompared(path));
+      if (invalid.length) return { findings: [], notes: [...notes, `${invalid.map((one) => one.join(".")).join(", ")} is not valid, so the differences from the template were not compared`], checked: 0 };
+      // N (balanced-agreed §3): the differences now less those the base's profile had, against one template.
+      const { template } = templateOf(p);
+      const before = new Set(differences(template, baseline.profile).map(canonical));
+      const fresh = differences(template, p.profile).filter((one) => !before.has(canonical(one)));
+      const identity = (path) => actualPath(p.root, path) ?? path;
+      // A file init renamed that is still to retire records nothing, as onboard has it.
+      const moving = new Set(Object.values(p.profile.init?.replaced ?? {}).filter((to) => p.present(to) && !p.inHistory(to)).map(identity));
+      const record = recorded(p, moving, identity);
+      const findings = fresh.filter((one) => !record.lines.has(canonical(one))).map((one) => found("difference-unrecorded",
+        `docaxioms.json: ${JSON.stringify(one)} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row whose section copies this line into a docaxioms-allow block (onboard --guide, step 7), or undo it`, "docaxioms.json"));
+      return { findings, notes: [...notes, ...baseline.decisionNotes, ...record.notes], checked: fresh.length };
     },
   },
 
