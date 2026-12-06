@@ -66,6 +66,10 @@ test("the base's files this batch changed are named once beside the settings tha
   assert.equal(gone.sameBatch, null);
   const untouched = report(() => ({ ...PROFILE, ignore: ["build", "vendor"] }));
   assert.equal(untouched.sameBatch, null);
+  // gonePaths not valid lists no path as gone, so it is not exempt: the files this batch changed are named.
+  const { gonePaths, ...noGone } = PROFILE;
+  const invalidGone = report(({ swap }) => { swap("docs/a.md", "A", "B"); return noGone; }, { invalid: [["gonePaths"]] });
+  assert.deepEqual(invalidGone.sameBatch, { sets: ["gonePaths"], paths: ["docs/a.md"] });
 });
 
 test("the core is listed, not judged: a version or a copy changed is a line", () => {
@@ -89,6 +93,14 @@ test("a first onboarding is compared with the template, and says so", () => {
   assert.equal(out.baseline, "first");
   assert.ok(out.notes.some((one) => /first onboarding: settings compared with the template/.test(one)));
   assert.ok(out.lines.some((one) => one.set === "ignore" && one.now === "build"));
+  // A setting the profile does not write has no now, though differences() fills a default to compare it.
+  for (const set of ["log", "reachable"]) {
+    const line = out.lines.find((one) => one.set === set);
+    assert.ok(line && "from" in line && !("now" in line), JSON.stringify(out.lines));
+  }
+  // An entry added has no from, as every name added to a set of names.
+  const entry = report(() => ({ ...PROFILE, entries: [...PROFILE.entries, "EXTRA.md"], init: { docs: "docs" } }), { files: { "docaxioms.json": undefined } });
+  assert.deepEqual(entry.lines.filter((one) => one.set === "entries" && one.now === "EXTRA.md"), [{ set: "entries", now: "EXTRA.md" }]);
 });
 
 test("a base profile that is not usable leaves what was loosened unknown, and says so", () => {
