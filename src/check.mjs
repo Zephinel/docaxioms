@@ -177,8 +177,12 @@ export function project(root, given) {
   };
   // has, isFile and isFolder look only inside the repository: a path that leads outside is never there.
   const has = (file) => inside(file) && existsSync(at(file));
-  const isFile = (file) => has(file) && statSync(at(file)).isFile();
-  const isFolder = (file) => has(file) && statSync(at(file)).isDirectory();
+  // A path that goes away between the two looks is not there; it does not stop the run.
+  const statOf = (file) => {
+    try { return has(file) ? statSync(at(file)) : undefined; } catch { return undefined; }
+  };
+  const isFile = (file) => Boolean(statOf(file)?.isFile());
+  const isFolder = (file) => Boolean(statOf(file)?.isDirectory());
   const markdown = (file) => {
     if (!mdCache.has(file)) mdCache.set(file, parseMarkdown(read(file)));
     return mdCache.get(file);
@@ -190,9 +194,10 @@ export function project(root, given) {
     for (const name of readdirSync(at(dir || "."))) {
       const path = dir ? `${dir}/${name}` : name;
       if (ignored.has(name) || ignored.has(path) || name === ".DS_Store") continue;
-      const stat = lstatSync(at(path));
+      const stat = lstatOf(path);
+      if (!stat) continue;
       if (stat.isSymbolicLink()) walked.push(path);
-      else if (stat.isDirectory()) walk(path, out); else out.push(path);
+      else if (stat.isDirectory()) walk(path, out); else if (stat.isFile()) out.push(path);
     }
     return out;
   };
@@ -201,11 +206,23 @@ export function project(root, given) {
   };
   // What git ignores is not part of the project; without git, the profile's `ignore` is what there is.
   const listed = inGitRepo(root) ? git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).out : undefined;
+  const lstatOf = (file) => {
+    try { return lstatSync(at(file)); } catch { return undefined; }
+  };
+  // The files the checks read: what lstat says is a regular file, however the list was made. A path git lists that is
+  // a folder now (not staged), a link, or anything else is not one; a file that cannot be read still fails the check
+  // that reads it.
   const all = listed !== undefined
     ? listed
       .split("\0")
-      .filter((file) => file && has(file) && !lstatSync(at(file)).isSymbolicLink() && !ignoredPath(file))
+      .filter((file) => file && has(file) && lstatOf(file)?.isFile() && !ignoredPath(file))
     : walk();
+  // The submodules, which `all` leaves out: a path of the project the index has as one (mode 160000) and whose folder is
+  // there, once, though a conflicted index lists it once per stage. Only checks that look for a path of the project, not
+  // read it, take them.
+  const submodules = listed === undefined ? [] : [...new Set(git(root, ["ls-files", "-z", "--stage"]).out
+    .split("\0").filter((line) => line.startsWith("160000 ")).map((line) => line.slice(line.indexOf("\t") + 1))
+    .filter((file) => has(file) && lstatOf(file)?.isDirectory() && !ignoredPath(file)))];
   // The files that are symbolic links, which `all` leaves out: a tool still loads an agent file that is one.
   const linked = listed !== undefined
     ? listed.split("\0").filter((file) => file && isLink(file) && !ignoredPath(file))
@@ -300,6 +317,7 @@ export function project(root, given) {
     notOwnFile,
     ignoredPath,
     all,
+    submodules,
     linked,
     inHistory,
     inCore,
@@ -432,7 +450,7 @@ const CHECKS = [
     name: "core files are the pinned version",
     axioms: "A4, A6",
     level: "gate",
-    run: ({ at: at_, bytes, inside, isFile, isFolder, all, inCore, profile }) => {
+    run: ({ at: at_, bytes, inside, isFile, isFolder, all, submodules, inCore, profile }) => {
       const { dir = "", files = {}, version, commit } = profile.core ?? {};
       const at = (file) => (dir ? `${dir}/${file}` : file);
       const versionProblem = version && version !== PACKAGE_VERSION
@@ -458,7 +476,7 @@ const CHECKS = [
       const attributesProblem = there && !(there.isFile() && toLf(bytes(attributes).toString("utf8")) === ATTRIBUTES)
         ? [found("core-attributes", `${attributes}: does not hold the line docaxioms writes there (${ATTRIBUTES.trim()}); remove it, then run docaxioms update`, attributes)]
         : [];
-      const extra = all.filter((file) => inCore(file) && file !== attributes && !(file.slice(dir.length + 1) in files));
+      const extra = [...all, ...submodules].filter((file) => inCore(file) && file !== attributes && !(file.slice(dir.length + 1) in files));
       const findings = [
         ...attributesProblem,
         ...versionProblem,
@@ -1075,7 +1093,7 @@ const CHECKS = [
         const matchCode = makeMatcher(mapping.code);
         const { files: changed, degraded } = getChanged(mapping.base);
         // A file deleted on this branch still counts: its deletion is a change.
-        const matches = p.all.some(matchCode) || [...(changed ?? [])].some(matchCode);
+        const matches = [...p.all, ...p.submodules].some(matchCode) || [...(changed ?? [])].some(matchCode);
         if (!matches) notes.push(`codeToDocs code ${JSON.stringify(mapping.code)} matches no file, so no change can be noticed`);
         if (degraded && !notedDegraded.has(degraded)) {
           notedDegraded.add(degraded);
