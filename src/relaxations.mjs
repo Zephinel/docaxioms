@@ -98,6 +98,9 @@ export function differences(template, now) {
     if (after !== undefined && after !== before) out.push(allowed(set, after));
   }
 
+  // A mode above direct lets the agent decide more; not written, it is direct.
+  if (["balanced", "delegated"].includes(now.autonomy) && now.autonomy !== template.autonomy) out.push(allowed("autonomy", now.autonomy));
+
   // One more entry makes more documents reachable, and one fewer leaves some unchecked as an entry.
   for (const one of unique(template.entries).filter((entry) => !list(now.entries).includes(entry))) out.push(difference("entries", one, null));
   for (const one of unique(now.entries).filter((entry) => !list(template.entries).includes(entry))) out.push(difference("entries", null, one));
