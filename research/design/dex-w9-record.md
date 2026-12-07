@@ -10,7 +10,7 @@ Status: open (第 2 阶段末的验收；第 3 阶段分模式的结果另记)
 
 1. Dex 259c2482（两次试跑的同一起点）克隆到 Development 下的 Dex-w9，本地裸仓库 Dex-w9-origin.git 作 origin，`history.base` 保持模板值 `origin/main`。
 2. `init`（docs/ 缺省），提交 0fc91b0c。
-3. **轻量接入，Claude 造的**，提交 abf69cc6，推到 origin 作比较基线：`codeExtensions` 设 .js 与 .mjs；`log` 加 CHANGELOG.md 与 docs/releases 下的版本说明（第二次试跑 owner 批准的同一条）；`codeToDocs` 把 src 映射到架构页；索引链上旧索引、架构页、设计页与 CHANGELOG；决策行 D-1 记下后两项，落点是索引的 Settings 节。只有 `init` 的基线没有这些设置，与基线比的检查无物可比：同样回放真实提交，只有连线 aid 的计数变了（150 → 152，两份新版本说明）。
+3. **轻量接入，Claude 造的**，提交 abf69cc6，推到 origin 作比较基线：`codeExtensions` 设 .js 与 .mjs；`log` 加 CHANGELOG.md 与 docs/releases 下的版本说明（第二次试跑 owner 批准的同一条）；`codeToDocs` 把 src 映射到架构页；索引链上旧索引、架构页、设计页与 CHANGELOG；决策行 D-1 记下 CHANGELOG 与版本说明算记录、架构页跟着 src，落点是索引的 Settings 节。只有 `init` 的基线没有这些设置，与基线比的检查无物可比：同样回放真实提交，只有连线 aid 的计数变了（150 → 152，两份新版本说明）。
 4. **自然的一批**：把 Dex 在 259c2482 之后的 11 个真实提交（到 0.2.3 发版）原样 cherry-pick 到基线之上（w9-natural，e6ef6225），逐个提交跑 `check`，就是 CI 逐次推送看到的。
 5. **造的**：每种消息从基线起一个分支，只改一处，提交后跑 `check` 或 `onboard`。脚本与每次的原始输出在 Development 下的 Dex-w9-probes 文件夹（不入库）。
 
@@ -27,6 +27,12 @@ Status: open (第 2 阶段末的验收；第 3 阶段分模式的结果另记)
 | 同上 | 删掉一份版本说明 | aid，说这份基线日志不在了 |
 | 决策行不变（W3，gate） | 改 D-1 的“决定什么” | FAIL，D-1 改了 |
 | 同上 | `decisions.landedSection` 指向表后新加的标题 | FAIL，D-1 不在落点节里了 |
+| 同上 | 删掉 D-1 这一行 | FAIL，基线的行不在了 |
+| 同上 | 把 D-1 挪到同一文件新加的第二张表 | ok：行按 id 配对，挪动不算改 |
+| 同上 | `decisions.id` 改成 DEC- | FAIL，按新前缀找不到 D-1，要把所有行连同 id 一起挪 |
+| 同上 | 删掉决策文件 | FAIL，基线的决策文件连同 1 行不在了 |
+| 同上 | profile 去掉 `decisions` | FAIL，不再指名决策文件而基线有 1 行 |
+| 同上 | 决策文件换成指向别处的链接 | FAIL，决策文件现在是链接 |
 | 基线的现行文档仍被读或退役（W5，aid） | 删设计页及其索引链接 | aid，点名路径 |
 | 同上 | `ignore` 写设计页 | aid，文件还在而检查不读 |
 | 基线的核心版本不删不降（W5，aid） | `core.version` 改 0.0.9；另一次删掉 | aid，分别说降了与删了 |
@@ -41,28 +47,33 @@ Status: open (第 2 阶段末的验收；第 3 阶段分模式的结果另记)
 | 底线 8（W7，aid） | `codeExtensions` 去掉 .mjs；`ignore` 写 src | 两次都是 aid，后一次 106 个代码文件 |
 | 代码改了而映射的文档没改（W8 改了它的基线，不是新行） | **自然**：0.2.2 发版提交只改 src 下的 release-info.js | aid 1 项；下一个改了架构页的提交起不再报 |
 | `--require-base`（W8，gate） | `history.base` 改 origin/nope，`codeToDocs[0].base` 写 origin/release | FAIL 2 项，按 ref 各一行并写出设置名 |
-| 同上，浅克隆（W2 的证明规则） | depth 1 克隆自然的一批，再取 origin/main 的 depth 1 | 证明不了合并基：基线类检查全是 note，本行 FAIL；`--deepen 20` 后找到基线，本行转为 note（abf69cc6f243），日志 aid 照报 |
-| 同上，没有 origin | 克隆后删掉远端 | history 文件检查与 `codeToDocs` 只出 note，不再拿 HEAD 比 |
+| 同上 | `codeToDocs` 写成无效的 | FAIL，它的基线未知 |
+| 同上，浅克隆 | depth 1 克隆自然的一批，再取 origin/main 的 depth 1 | 两边没有共同的提交，git 找不到合并基：基线类检查全是 note，本行 FAIL；`--deepen 20` 后找到基线，本行转为 note（abf69cc6f243），日志 aid 照报 |
+| 同上，没有 origin | 克隆后删掉远端，带 `--require-base` | 本行 FAIL，基线找不到 |
+| 不带参数，没有 origin（W8 改了基线的两项） | 同一份克隆，不带参数 | history 文件检查与 `codeToDocs` 只出 note，不再拿 HEAD 比 |
 | 治理报告（W4，`onboard`） | **自然**的一批 | “nothing changed”（没有设置变化，不列文件） |
-| 同上 | 改预算、`card.maxLines`、`ignore`，改设计页、删一份版本说明 | 三条 changed 各带 `from`，同批交集列出这两份基线文件 |
+| 同上 | 改预算、`card.maxLines`、`ignore`，改设计页、删一份版本说明 | 三条 changed，前两条带 `from`，`ignore` 是基线之后新设的、不带；同批交集列出这两份基线文件 |
 | 同上 | 改 `core.source`、改 GUIDE 的 pin、改 D-1 的“决定什么” | “core, listed and not judged”两条，“decision row changed”一条带 `from` |
+| 同上 | `ignore` 写成无效的 docs/repairs/（末尾有 /） | 一条 note：设置无效，看不出这一批改没改它 |
+| 同上，首次接入 | 在一份克隆里把 origin/main 指向 `init` 之前的 259c2482，HEAD 取 `init` 的提交，另一次再把 `card.maxLines` 改 60 | 对照模板；改了的那次列一条 “looser than the template”；两次都有首次接入的 note，同批交集都列出 docs/README.md（见下面第 6 条） |
 
-没有报出的：W3 的“状态只往前走”。基线只有一行 D-1，是 active，没有可以退回的状态；把状态格清空时，旧有的落点检查先报状态无效（gate），W3 这一行仍是 ok（它的“状态没了”说的是缺格）。W1 没有自己的检查行，它的解析由上面读 D-1 的各行用到。
+没有报出的：W3 的状态往回走（`decision-status-moved`）。基线只有一行 D-1，是 active，没有可以退回的状态。它的另一句“状态没了”任何输入都报不出：W3 只比读得懂的状态，状态格清空或缺格时读不懂，交给旧有的落点检查，那里报状态无效（gate，造过一次）。W2 浅克隆里“合并基可能在边界之外”那一支在副本上没有造出来（各种深度下不是找不到合并基，就是证明了它），由 test/require-base.test.mjs 守住。W1 没有自己的检查行，它的解析由上面读 D-1 的各行用到。
 
 耗时：自然的一批上 `check --require-base` 约 3.5 秒，W1 之前的代码约 2.4 秒。
 
 ## 要 owner 看的
 
-按 AD-7 这些是报告数据，本包不改代码。第 1、2 条是检查在真实提交上的行为，第 3、4 条是分组与措辞，第 5 条是 W 之前就有的。
+按 AD-7 这些是报告数据，本包不改代码。第 1、2 条是检查在真实提交上的行为，第 3、4 条是分组与措辞，第 5 条是 W 之前就有的，第 6 条是治理报告在首次接入时的行为。
 
 1. **CHANGELOG 开头的 `[Unreleased]` 节。** 日志检查在第一个标题带 YYYY-MM-DD 日期的地方切一刀：之前是开头，要原样不动；之后是记录，只能在前后加。Dex 的 CHANGELOG 第 8 行是 `## [Unreleased]`，第一个带日期的标题在第 364 行（`[0.1.0] - 2026-01-16`），之后的版本都记在 `[Unreleased]` 下，版本说明另放 docs/releases。所以每个记一笔的提交都改了开头，出 aid（11 个提交里 8 次）。原地编辑的“未发布”节与日志只追加冲突。
    可选的做法，后果都在副本上量过：
    - 照旧报。现在是 aid，不挡合并；这正是 AD-7 要攒的数据，日志检查将来要升 gate 时再拿出来看。
-   - 把 CHANGELOG 移出 `log`。在 Dex 上：多出底线 4 的 aid（基线的日志移出了 `log`，W12 之后在 balanced 与 delegated 下是 gate），N 的 aid（`log` 与模板的差异是新的），连线 aid 多一项；它从此当描述文档受检，路径与命令两个 gate 会读它（Dex 这次没有失败），落在 `reachable` 里还要从入口链到；日期节也不再受 A5 守护。接入指南第 6 节还说变更清单进 `log`，要一起改。
+   - 把 CHANGELOG 移出 `log`。在 Dex 上：多出底线 4 的 aid（基线的日志移出了 `log`，W12 之后在 balanced 与 delegated 下是 gate），N 的 aid（`log` 与模板的差异是新的），连线 aid 多一项；它从此当描述文档受检，路径与命令两个 gate 会读它（Dex 这次两个都没有多出失败：路径一项与基线相同），落在 `reachable` 里还要从入口链到；日期节也不再受 A5 守护。接入指南第 6 节还说变更清单进 `log`，要一起改。
    - 让检查认一个可变的开头节：要从内容推断哪一节是“未发布”，这是我们定下不做的那类推断。
 
    我建议照旧报，本包不改指南也不改检查；接入指南第 2 节 `log` 一行可以补一句，说留有原地编辑的“未发布”节的变更清单每次记一笔都会出这条 aid，由 owner 定是否要改。
 2. **只改版本号的发版提交出 `codeToDocs` aid。** 0.2.2 发版只改了 release-info.js 里的版本字符串。这条 aid 只看有没有改，不看改的是什么：记 1 次相关变更、0 条值得改文档的发现。
 3. **底线 4 去掉 `log` 里的一个 glob，按文件出 7 行。** 同一条的 `reachable`、`entries`、`pathPrefixes` 与底线 6 都把文件合进一行；可以照样合。
-4. **共用的提示句不都贴切。** 底线 2、4、6、7、8 的消息都以“if it is meant (a folder moved, source retired), show it to the owner with the reason”结尾。括号里的例子贴切的是底线 4、底线 8 和底线 7 的 `core.dir`；对底线 2（预算提高）、底线 6（文档被藏）、底线 7 的 `core.source` 与同版本的 pin 变化不贴切，只有后半句贴切。
+4. **共用的提示句不都贴切。** 底线 2、4、6、7、8 的消息，除了 `md-unread` 与公理哈希那两条各有自己的结尾，都以“if it is meant (a folder moved, source retired), show it to the owner with the reason”结尾。括号里的例子贴切的是底线 4、底线 8 和底线 7 的 `core.dir`；对底线 2（预算提高）、底线 6（文档被藏）、底线 7 的 `core.source` 与同版本的 pin 变化不贴切，只有后半句贴切。
 5. **`ignore` 写成 glob 时什么都不匹配，也不说。** `ignore` 只收路径（接入指南第 2 节），而 `docs/repairs/**`、`docs/chrome-web-store/*.md` 都是有效的路径写法，所以 profile 检查通过，文件照样被读，什么消息都没有。W 之前就如此。
+6. **首次接入时，同批交集总会列出接入改动的所有基线文件。** 治理报告把 `core.dir` 与 pin 的增删当作设置（src/governance.mjs 第 195 行的注释：首次接入也算，模板里没有核心文件夹）。`init` 自己就写了这两项，所以只跑 `init`、别的什么都没放宽，报告也列出 `init` 改名的 docs/README.md；真实的接入里这一行会列出搬动的每一份文件（第二次试跑搬了 19,120 份）。这是写明的设计；它让首次接入的同批交集读不出放宽碰到了什么。可选：首次接入时不把 `init` 写的核心设置算作变了的设置。
