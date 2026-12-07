@@ -7,7 +7,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentName, baseDocuments, found, ignoredBy, logFiles, resolveTarget, semver, semverOrder, settingName } from "./check.mjs";
-import { commitOf, git, inGitRepo } from "./git.mjs";
+import { commitOf, git, GitError, inGitRepo } from "./git.mjs";
 import { AXIOMS, CORE_SOURCE } from "./manage.mjs";
 import { isAddress, parseMarkdown } from "./markdown.mjs";
 import { canonical, looserBudgets, looserCaps, baseline as templateOf } from "./relaxations.mjs";
@@ -39,7 +39,7 @@ function against(p, settings, what, first) {
 
 /** Floor 2: the card's caps and the budgets of the base are not raised or removed, and a budget exempts nothing more. */
 export function budgetsKept(p) {
-  const { done, notes, was } = against(p, [["card"], ["budgets"]], "the size budgets");
+  const { done, notes, was } = against(p, [["card"], ["budgets"]], "each size budget");
   if (done) return done;
   const lines = [...(was.card ? looserCaps("card", was.card, p.profile.card ?? {}) : []), ...looserBudgets(was, p.profile)];
   const findings = lines.map((line) => found("budget-loosened", `${PROFILE}: ${JSON.stringify({
@@ -125,10 +125,13 @@ export function coverageKept(p) {
   }
   // The folder the template is made for: init.docs, or the one taken when init did not record it.
   const docs = (profile) => profile.init?.docs ?? templateOf({ profile }).inferred;
-  if (docs(was) !== docs(now)) {
+  // Not written, the folder is inferred from decisions.file and core.dir: one of them not valid leaves it unknown (A6).
+  const unread = now.init?.docs === undefined ? [...new Set([["decisions", "file"], ["core", "dir"]].flatMap((path) => p.unknown(path)).map(settingName))] : [];
+  if (unread.length) notes.push(`${unread.join(", ")} is not valid, so the documents folder the template is made for was not compared with the base`);
+  else if (docs(was) !== docs(now)) {
     findings.push(found("init-docs-changed", `${PROFILE}: the documents folder the template is made for went from ${JSON.stringify(docs(was))} to ${JSON.stringify(docs(now))} (init.docs, or the folder taken when it is not written); it names the template the differences are counted from; ${MEANT}`, PROFILE));
   }
-  return { findings, notes, checked: 5 };
+  return { findings, notes, checked: unread.length ? 4 : 5 };
 }
 
 /** Whether a revision starts at HEAD or `@`, as git reads it (balanced-agreed §4): not by its first letters. */
@@ -279,7 +282,7 @@ function walkAll(p, skip) {
  * out, is named in one line.
  */
 export function protectedRead(p) {
-  const settings = [["reachable"], ["entries"], ["card"], ["decisions"], ["research"], ["log"], ["init"], ["ignore"]];
+  const settings = [["reachable"], ["entries"], ["card", "file"], ["decisions", "file"], ["research", "items"], ["log"], ["init", "replaced"], ["ignore"]];
   const { done, baseline, notes, was } = against(p, settings, "whether a protected document is hidden from the checks", () => templateOf(p).template);
   if (done) return done;
   const now = p.profile;
@@ -297,12 +300,12 @@ export function protectedRead(p) {
     const onDisk = new Set(walked);
     const isLog = logFiles(p, (one) => there.has(one) || onDisk.has(one));
     const wasLog = logFiles({ profile: was }, (one) => there.has(one));
-    const reachable = (profile) => new RegExp(profile.reachable ?? "^docs/");
+    const [wasReachable, nowReachable] = [was, now].map((profile) => new RegExp(profile.reachable ?? "^docs/"));
     const roles = (profile) => [profile.card?.file, profile.decisions?.file, profile.research?.items, ...list(profile.entries), ...Object.values(profile.init?.replaced ?? {})];
     // P has no logs as such (mode-agreed §3, item 6): a file of the base newly made a log is named only when it is in P.
     const candidates = new Set([
-      ...baseFiles.filter((file) => (file.endsWith(".md") && reachable(was).test(file)) || agentName(file)),
-      ...walked.filter((file) => (file.endsWith(".md") && reachable(now).test(file)) || agentName(file)),
+      ...baseFiles.filter((file) => (file.endsWith(".md") && wasReachable.test(file)) || agentName(file)),
+      ...walked.filter((file) => (file.endsWith(".md") && nowReachable.test(file)) || agentName(file)),
       ...roles(was), ...roles(now),
     ].filter(Boolean));
     const read = new Set(p.all);
@@ -329,12 +332,14 @@ export function protectedRead(p) {
     }
     return { findings, notes: unread.map((dir) => `${dir || "the project's folder"} could not be read, so what is in it was not looked at`), checked: protectedNow.length };
   };
-  // When git cannot judge the base's .gitignore files, nothing is taken as left out by them (mode-agreed §8): P only grows.
+  // When git cannot judge the base's .gitignore files, nothing is taken as left out by them (mode-agreed §8): P only
+  // grows. Any other failure, such as a temporary folder that cannot be made, is an error of the check.
   const unjudged = (error) => `the base's .gitignore files could not be judged in a scratch repository (${error.message}), so nothing is taken as left out by them, and more files may be named than should be`;
   let gitignore;
   try {
     gitignore = baseGitignore(p.root, baseline.base);
   } catch (error) {
+    if (!(error instanceof GitError)) throw error;
     notes.push(unjudged(error));
   }
   let result;
