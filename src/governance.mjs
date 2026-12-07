@@ -14,7 +14,7 @@ const PROFILE = "docaxioms.json";
 // (mode-agreed §5).
 const OWN = (path) => path[0] === "core" || path[0] === "codeExtensions";
 // What a setting not set stands for, as the checks take it: an exemption pattern not set is "^$", which exempts nothing.
-const DEFAULTS = { reachable: "^docs/", pathExempt: "^$", codeDocExempt: "^$", "decisions.citeExempt": "^$", "history.base": "origin/main" };
+const DEFAULTS = { autonomy: "direct", reachable: "^docs/", pathExempt: "^$", codeDocExempt: "^$", "decisions.citeExempt": "^$", "history.base": "origin/main" };
 // The kinds of value the profile schema reads as a set of names: one name or a list, in any order, a name twice once.
 const NAMES = ["globs", "patterns", "files", "folders", "texts", "strings"];
 
