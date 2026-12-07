@@ -6,7 +6,7 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentName, baseDocuments, found, ignoredBy, logFiles, resolveTarget, settingName } from "./check.mjs";
+import { agentName, baseDocuments, found, ignoredBy, logFiles, resolveTarget, semver, semverOrder, settingName } from "./check.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { AXIOMS, CORE_SOURCE } from "./manage.mjs";
 import { isAddress, parseMarkdown } from "./markdown.mjs";
@@ -45,8 +45,8 @@ export function budgetsKept(p) {
   const findings = lines.map((line) => found("budget-loosened", `${PROFILE}: ${JSON.stringify({
     set: line.set,
     ...(line.files !== undefined && { files: line.files }),
-    ...("template" in line && { base: line.template }),
-    now: line.now,
+    // A member added to an exempt list is not a value the setting had at the base and has now.
+    ...("template" in line ? { base: line.template, now: line.now } : { added: line.now }),
   })}: a size budget of the base was raised or removed, or exempts more since the base; ${MEANT}`, PROFILE));
   return { findings, notes, checked: (was.card ? 1 : 0) + list(was.budgets).length };
 }
@@ -55,11 +55,12 @@ export function budgetsKept(p) {
 function reacher(baseline, files, profile) {
   const there = new Set(files);
   const inHistory = (file) => Boolean(profile.history) && file.startsWith(`${profile.history.dir}/`);
-  const isFolder = (path) => path === "." || files.some((file) => file.startsWith(`${path}/`));
+  const folders = new Set(files.flatMap((file) => file.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/"))));
+  const isFolder = (path) => path === "." || folders.has(path);
   const links = new Map();
   const linksOf = (file) => {
     if (!links.has(file)) {
-      links.set(file, parseMarkdown(baseline.read(file) ?? "").linkSites().flatMap(({ url }) => {
+      links.set(file, parseMarkdown(baseline.readListed(file)).linkSites().flatMap(({ url }) => {
         if (isAddress(url)) return [];
         const path = url.split("#")[0].split("?")[0];
         const target = path && resolveTarget(file, path);
@@ -90,7 +91,7 @@ function reacher(baseline, files, profile) {
  */
 export function coverageKept(p) {
   const what = "what the entries, reachable, path prefixes and log cover";
-  const { done, baseline, notes, was } = against(p, [["entries"], ["reachable"], ["pathPrefixes"], ["log"], ["init", "docs"], ["ignore"], ["history"], ["core"]], what);
+  const { done, baseline, notes, was } = against(p, [["entries"], ["reachable"], ["pathPrefixes"], ["log"], ["init", "docs"]], what);
   if (done) return done;
   const now = p.profile;
   const files = baseline.files();
@@ -110,7 +111,7 @@ export function coverageKept(p) {
   }
   const prefixes = list(now.pathPrefixes);
   const covered = (path) => prefixes.some((one) => path.startsWith(one));
-  for (const prefix of list(was.pathPrefixes)) {
+  for (const prefix of new Set(list(was.pathPrefixes))) {
     if (covered(prefix)) continue;
     const matched = files.filter((file) => file.startsWith(prefix));
     if (matched.length && matched.every(covered)) continue;
@@ -122,8 +123,10 @@ export function coverageKept(p) {
   for (const file of files.filter((one) => wasLog(one) && !wasIgnored(one) && !isLog(one))) {
     findings.push(found("log-unlisted", `${file}: a log of the base is no longer in log, so its earlier records are not guarded; ${MEANT}`, file));
   }
-  if ((was.init?.docs ?? null) !== (now.init?.docs ?? null)) {
-    findings.push(found("init-docs-changed", `${PROFILE}: init.docs went from ${JSON.stringify(was.init?.docs ?? null)} to ${JSON.stringify(now.init?.docs ?? null)}; it names the template the differences are counted from; ${MEANT}`, PROFILE));
+  // The folder the template is made for: init.docs, or the one taken when init did not record it.
+  const docs = (profile) => profile.init?.docs ?? templateOf({ profile }).inferred;
+  if (docs(was) !== docs(now)) {
+    findings.push(found("init-docs-changed", `${PROFILE}: the documents folder the template is made for went from ${JSON.stringify(docs(was))} to ${JSON.stringify(docs(now))} (init.docs, or the folder taken when it is not written); it names the template the differences are counted from; ${MEANT}`, PROFILE));
   }
   return { findings, notes, checked: 5 };
 }
@@ -165,7 +168,9 @@ export function coreKept(p) {
   if ((before.source ?? null) !== (after.source ?? null) && !(before.source == null && after.source === CORE_SOURCE)) {
     findings.push(found("core-source-changed", `${PROFILE}: core.source went from ${JSON.stringify(before.source ?? null)} to ${JSON.stringify(after.source ?? null)}, which changes where the core comes from; ${MEANT}`, PROFILE));
   }
-  const sameVersion = (before.version ?? null) === (after.version ?? null);
+  // By SemVer precedence when both are versions, so build metadata alone is the same version.
+  const [older, newer] = [semver(before.version), semver(after.version)];
+  const sameVersion = older && newer ? semverOrder(older, newer) === 0 : (before.version ?? null) === (after.version ?? null);
   const names = [...new Set([...Object.keys(before.files ?? {}), ...Object.keys(after.files ?? {})])].sort();
   const pin = (core, name) => (core.files && Object.hasOwn(core.files, name) ? core.files[name] : null);
   for (const name of names.filter((one) => pin(before, one) !== pin(after, one))) {
@@ -180,10 +185,10 @@ export function coreKept(p) {
 
 /** Floor 8: code extensions of the base are kept, and ignore does not leave out code the base's checks read. */
 export function codeKept(p) {
-  const { done, baseline, notes, was } = against(p, [["codeExtensions"], ["ignore"], ["core", "dir"]], "the code the checks read");
+  const { done, baseline, notes, was } = against(p, [["codeExtensions"], ["ignore"]], "the code the checks read");
   if (done) return done;
   const now = list(p.profile.codeExtensions);
-  const findings = list(was.codeExtensions).filter((one) => !now.includes(one)).map((one) => found("code-extensions-narrowed",
+  const findings = [...new Set(list(was.codeExtensions))].filter((one) => !now.includes(one)).map((one) => found("code-extensions-narrowed",
     `${PROFILE}: the code extension ${JSON.stringify(one)} of the base was removed, so the checks no longer read that code; ${MEANT}`, PROFILE));
   const wasIgnored = ignoredBy(was);
   const isIgnored = ignoredBy(p.profile);
@@ -205,9 +210,11 @@ export function codeKept(p) {
 function baseGitignore(root, base) {
   const scratch = mkdtempSync(join(tmpdir(), "docaxioms-ignore-"));
   try {
-    const prefix = git(root, ["rev-parse", "--show-prefix"]).out.trim();
-    const objects = git(root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]).out.trim();
-    const format = git(root, ["rev-parse", "--show-object-format"]).out.trim();
+    // Only the line's end is cut: a folder's name may start or end with a space.
+    const line = (args) => git(root, args).out.replace(/\r?\n$/, "");
+    const prefix = line(["rev-parse", "--show-prefix"]);
+    const objects = line(["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
+    const format = line(["rev-parse", "--show-object-format"]);
     const [template, excludes, tree] = [join(scratch, "template"), join(scratch, "excludes"), join(scratch, "tree")];
     mkdirSync(template);
     writeFileSync(excludes, "");
@@ -215,12 +222,12 @@ function baseGitignore(root, base) {
     mkdirSync(join(tree, ".git", "objects", "info"), { recursive: true });
     writeFileSync(join(tree, ".git", "objects", "info", "alternates"), `${objects}\n`);
     git(tree, ["read-tree", base]);
-    for (const entry of git(tree, ["ls-tree", "-r", "-z", "--full-tree", base]).out.split("\0")) {
-      const path = entry.slice(entry.indexOf("\t") + 1);
-      if (!/^100(?:644|755) blob /.test(entry) || path.split("/").pop() !== ".gitignore") continue;
-      mkdirSync(join(tree, path, ".."), { recursive: true });
-      writeFileSync(join(tree, path), git(tree, ["cat-file", "blob", `${base}:${path}`]).out);
-    }
+    const rules = git(tree, ["ls-tree", "-r", "-z", "--full-tree", base]).out.split("\0")
+      .filter((entry) => /^100(?:644|755) blob /.test(entry))
+      .map((entry) => entry.slice(entry.indexOf("\t") + 1))
+      .filter((path) => path.split("/").pop() === ".gitignore");
+    // Written from the scratch index, which is the base tree, in one call.
+    if (rules.length) git(tree, ["checkout-index", "--stdin", "-z"], [0], rules.map((one) => `${one}\0`).join(""));
     return {
       ignored: (paths) => {
         if (!paths.length) return new Set();
@@ -266,13 +273,13 @@ function walkAll(p, skip) {
 
 /**
  * Floor 6: no protected document is hidden from the checks by `ignore`, by .gitignore, or by being made a log. P is
- * the Markdown files `reachable` matches, the entries, the role files, the logs, the files init renamed and every agent
- * file, of the base and now, less what the base already left out: its profile's `ignore`, and what its .gitignore
+ * the Markdown files `reachable` matches, the entries, the role files, the files init renamed and every agent file, of
+ * the base and now, less what the base already left out: its profile's `ignore`, and what its .gitignore
  * files ignored and it did not track. Any other Markdown file the checks do not read now, and the base did not leave
  * out, is named in one line.
  */
 export function protectedRead(p) {
-  const settings = [["reachable"], ["entries"], ["card"], ["decisions"], ["research"], ["log"], ["init"], ["ignore"], ["history"], ["core"]];
+  const settings = [["reachable"], ["entries"], ["card"], ["decisions"], ["research"], ["log"], ["init"], ["ignore"]];
   const { done, baseline, notes, was } = against(p, settings, "whether a protected document is hidden from the checks", () => templateOf(p).template);
   if (done) return done;
   const now = p.profile;
@@ -281,28 +288,21 @@ export function protectedRead(p) {
   const wasIgnored = ignoredBy(was);
   // Folders that hold a file of the base: a .gitignore rule over one leaves its tracked files in.
   const held = new Set(baseFiles.flatMap((file) => file.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/"))));
-  let gitignore;
-  try {
-    gitignore = baseGitignore(p.root, baseline.base);
-  } catch (error) {
-    notes.push(`the base's .gitignore files could not be read in a scratch repository (${error.message}), so nothing is taken as left out by them, and more files may be named than should be`);
-  }
-  try {
-    const ignoredAtBase = (paths) => (gitignore ? gitignore.ignored(paths) : new Set());
+  const judge = (ignoredAtBase) => {
     const { files: walked, unread } = walkAll(p, (folders) => {
       const asked = folders.filter((one) => !wasIgnored(one) && !held.has(one));
       const ignored = ignoredAtBase(asked.map((one) => `${one}/`));
       return new Set([...folders.filter(wasIgnored), ...asked.filter((one) => ignored.has(`${one}/`))]);
     });
-    for (const dir of unread) notes.push(`${dir || "the project's folder"} could not be read, so what is in it was not looked at`);
     const onDisk = new Set(walked);
     const isLog = logFiles(p, (one) => there.has(one) || onDisk.has(one));
     const wasLog = logFiles({ profile: was }, (one) => there.has(one));
     const reachable = (profile) => new RegExp(profile.reachable ?? "^docs/");
     const roles = (profile) => [profile.card?.file, profile.decisions?.file, profile.research?.items, ...list(profile.entries), ...Object.values(profile.init?.replaced ?? {})];
+    // P has no logs as such (mode-agreed §3, item 6): a file of the base newly made a log is named only when it is in P.
     const candidates = new Set([
-      ...baseFiles.filter((file) => (file.endsWith(".md") && reachable(was).test(file)) || wasLog(file) || agentName(file)),
-      ...walked.filter((file) => (file.endsWith(".md") && reachable(now).test(file)) || isLog(file) || agentName(file)),
+      ...baseFiles.filter((file) => (file.endsWith(".md") && reachable(was).test(file)) || agentName(file)),
+      ...walked.filter((file) => (file.endsWith(".md") && reachable(now).test(file)) || agentName(file)),
       ...roles(was), ...roles(now),
     ].filter(Boolean));
     const read = new Set(p.all);
@@ -316,20 +316,41 @@ export function protectedRead(p) {
     const byGit = protectedNow.filter((file) => !isIgnored(file) && !read.has(file));
     const byLog = protectedNow.filter((file) => there.has(file) && isLog(file) && !wasLog(file));
     const findings = [];
-    const say = (code, files, how) => {
-      const one = files.length === 1;
-      if (files.length) findings.push(found(code, `${files.length} protected ${one ? "document is" : "documents are"} ${how(one ? "it" : "them", one ? "it is" : "they are")} (${sample(files)}); ${MEANT}`, one ? files[0] : PROFILE));
+    const say = (code, files, one, many) => {
+      if (files.length) findings.push(found(code, `${files.length} protected ${files.length === 1 ? one : many} (${sample(files)}); ${MEANT}`, files.length === 1 ? files[0] : PROFILE));
     };
-    say("protected-ignored", byIgnore, (them) => `left out by ignore in docaxioms.json since the base, so no check reads ${them}`);
-    say("protected-git-ignored", byGit, (them) => `ignored by git and not tracked, so no check reads ${them}`);
-    say("protected-logged", byLog, (_, they) => `of the base and made a log since, so ${they} read as records, not as current documents`);
+    say("protected-ignored", byIgnore, "document is left out by ignore in docaxioms.json since the base, so no check reads it", "documents are left out by ignore in docaxioms.json since the base, so no check reads them");
+    say("protected-git-ignored", byGit, "document is ignored by git and not tracked, so no check reads it", "documents are ignored by git and not tracked, so no check reads them");
+    say("protected-logged", byLog, "document of the base is matched by log since the base, so it is read as a record, not as a current document", "documents of the base are matched by log since the base, so they are read as records, not as current documents");
     const named = new Set([...byIgnore, ...byGit]);
     const other = unreadMd.filter((file) => !excluded(file) && !named.has(file)).sort();
     if (other.length) {
       findings.push(found("md-unread", `${other.length} Markdown ${other.length === 1 ? "file is" : "files are"} left out by ignore or git, and no check reads ${other.length === 1 ? "it" : "them"} (${sample(other)}); if ${other.length === 1 ? "it holds" : "they hold"} documentation, stop leaving ${other.length === 1 ? "it" : "them"} out`, other.length === 1 ? other[0] : PROFILE));
     }
-    return { findings, notes, checked: protectedNow.length };
+    return { findings, notes: unread.map((dir) => `${dir || "the project's folder"} could not be read, so what is in it was not looked at`), checked: protectedNow.length };
+  };
+  // When git cannot judge the base's .gitignore files, nothing is taken as left out by them (mode-agreed §8): P only grows.
+  const unjudged = (error) => `the base's .gitignore files could not be judged in a scratch repository (${error.message}), so nothing is taken as left out by them, and more files may be named than should be`;
+  let gitignore;
+  try {
+    gitignore = baseGitignore(p.root, baseline.base);
+  } catch (error) {
+    notes.push(unjudged(error));
+  }
+  let result;
+  let failed;
+  const ask = (paths) => {
+    try { return gitignore.ignored(paths); } catch (error) { failed = error; throw error; }
+  };
+  try {
+    result = gitignore ? judge(ask) : undefined;
+  } catch (error) {
+    // Only git's failure is taken this way; anything else is an error of the check.
+    if (error !== failed) throw error;
+    notes.push(unjudged(error));
   } finally {
     gitignore?.close();
   }
+  result ??= judge(() => new Set());
+  return { ...result, notes: [...notes, ...result.notes] };
 }

@@ -2,7 +2,7 @@
 // 6 (protected documents), 7 (the core) and 8 (code), each against the base, as aids in every mode. Floor 3 is N's.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -116,7 +116,8 @@ test("floor 2: a budget raised or removed, or one that exempts more, is named; o
   assert.deepEqual(removed.budgets.codes, ["budget-loosened docaxioms.json"]);
   const exempt = await run(() => ({ ...PROFILE, budgets: [{ files: ["**/AGENTS.md"], maxLines: 100, exempt: ["pkg/AGENTS.md"] }] }));
   assert.deepEqual(exempt.budgets.codes, ["budget-loosened docaxioms.json"]);
-  assert.match(exempt.budgets.messages[0], /budgets\.exempt/);
+  // The member added is not the value of a setting, so it is not written as one.
+  assert.match(exempt.budgets.messages[0], /"set":"budgets\.exempt","files":"\*\*\/AGENTS\.md","added":"pkg\/AGENTS\.md"\}/);
   const stricter = await run(() => ({ ...PROFILE, card: { file: "CURRENT.md", maxLines: 30 }, budgets: [{ files: ["**/AGENTS.md"], maxLines: 80 }] }));
   assert.deepEqual(stricter.budgets.codes, []);
 });
@@ -157,6 +158,23 @@ test("floor 4: a path prefix whose base files no prefix covers now is named; one
   // A prefix no file of the base has: what it covered cannot be measured, so it is named.
   const unused = await run(() => ({ ...PROFILE, pathPrefixes: ["docs/", "src/"] }), { base: { ...PROFILE, pathPrefixes: ["docs/", "src/", "lib/"] } });
   assert.deepEqual(unused.coverage.codes, ["path-prefixes-narrowed docaxioms.json"]);
+});
+
+test("floor 4: a setting the comparison does not read being invalid does not stop it; a value written twice is named once", async () => {
+  const floors = await run(() => ({ ...PROFILE, reachable: "^docs/a", codeExtensions: [], core: { dir: 5 } }));
+  assert.deepEqual(floors.coverage.codes, ["reachable-narrowed docaxioms.json"]);
+  assert.deepEqual(floors.code.codes, ["code-extensions-narrowed docaxioms.json"]);
+  const twice = await run(() => ({ ...PROFILE, pathPrefixes: ["src/"], codeExtensions: [] }), { base: { ...PROFILE, pathPrefixes: ["docs/", "docs/", "src/"], codeExtensions: [".mjs", ".mjs"] } });
+  assert.deepEqual(twice.coverage.codes, ["path-prefixes-narrowed docaxioms.json"]);
+  assert.deepEqual(twice.code.codes, ["code-extensions-narrowed docaxioms.json"]);
+});
+
+test("floor 4: init.docs written for the folder the base's template was already taken from is no change", async () => {
+  const { init, ...unwritten } = PROFILE;
+  const floors = await run(() => PROFILE, { base: unwritten });
+  assert.deepEqual(floors.coverage.codes, []);
+  const other = await run(() => ({ ...PROFILE, init: { docs: "documentation" } }), { base: unwritten });
+  assert.deepEqual(other.coverage.codes, ["init-docs-changed docaxioms.json"]);
 });
 
 test("floor 4: a log of the base taken out of log, and init.docs changed, are named; a moved folder is named too", async () => {
@@ -219,6 +237,74 @@ test("floor 6: a document hidden by .gitignore in this batch is named; one the b
   assert.deepEqual(tracked.hidden.codes, []);
 });
 
+test("floor 6: a folder the base's .gitignore ignored leaves out the files put in it, whether the base held files there or not", async () => {
+  const folders = await run(({ put }) => {
+    put("vendor/x.md", "# X\n");
+    put("build/y.md", "# Y\n");
+    put("docs/c.md", "# C\n");
+  }, { files: { ".gitignore": "vendor/\nbuild\ndocs/\n" } });
+  assert.deepEqual(folders.hidden.codes, []);
+});
+
+test("floor 6: a project in a folder of its repository is judged from the repository's .gitignore, its folder's name kept whole", async () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-floors-"));
+  try {
+    const project = join(root, " sub");
+    const put = (file, text) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
+    for (const [file, text] of Object.entries(FILES)) put(` sub/${file}`, text);
+    put(" sub/docaxioms.json", JSON.stringify(PROFILE));
+    put(".gitignore", "/ sub/docs/c.md\n");
+    const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+    git("init", "-q", "-b", "main");
+    git("add", "-A");
+    git("commit", "-qm", "base");
+    git("switch", "-qc", "work");
+    put(" sub/docs/c.md", "# C\n");
+    put(" sub/docs/d.md", "# D\n");
+    put(" sub/.gitignore", "d.md\n");
+    const hidden = (await check(project, PROFILE)).find((result) => result.name === FLOORS.hidden);
+    assert.deepEqual(hidden.errors, []);
+    assert.deepEqual(hidden.findings.map((one) => `${one.code} ${one.file}`), ["protected-git-ignored docs/d.md"]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("floor 6: when git cannot judge the base's .gitignore, nothing is left out by it, with a note; no error", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "docaxioms-git-"));
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  writeFileSync(join(bin, "git"), `#!/bin/sh\ncase " $* " in *" check-ignore "*) echo "fatal: refused" >&2; exit 128;; esac\nexec "${real}" "$@"\n`);
+  chmodSync(join(bin, "git"), 0o755);
+  const path = process.env.PATH;
+  try {
+    const floors = await run(({ put }) => {
+      put("docs/c.md", "# C\n");
+      process.env.PATH = `${bin}:${path}`;
+    }, { files: { ".gitignore": "docs/c.md\n" } });
+    assert.deepEqual(floors.hidden.codes, ["protected-git-ignored docs/c.md"]);
+    assert.ok(floors.hidden.notes.some((one) => /could not be judged/.test(one) && /refused/.test(one)));
+  } finally {
+    process.env.PATH = path;
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test("floor 6: the scratch repository is removed after use, and a base profile that is not usable only gives a note", async () => {
+  const temp = mkdtempSync(join(tmpdir(), "docaxioms-temp-"));
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = temp;
+  try {
+    const floors = await run(({ put }) => { put("docs/c.md", "# C\n"); }, { files: { ".gitignore": "docs/c.md\n" } });
+    assert.deepEqual(floors.hidden.codes, []);
+    assert.deepEqual(readdirSync(temp), []);
+  } finally {
+    process.env.TMPDIR = before;
+    if (before === undefined) delete process.env.TMPDIR;
+    rmSync(temp, { recursive: true, force: true });
+  }
+  const unusable = await run(() => ({ ...PROFILE, ignore: ["docs/b.md"] }), { base: { ...PROFILE, entries: 5 } });
+  assert.deepEqual(unusable.hidden.codes, []);
+  assert.ok(unusable.hidden.notes.some((one) => /no usable docaxioms\.json/.test(one)));
+});
+
 test("floor 6: the base's exclusions are read from its tree, not from this machine's exclude files", async () => {
   // Excluded only on this machine: the base did not leave it out, so it is protected, and git hides it now.
   const local = await run(({ put }) => {
@@ -234,6 +320,10 @@ test("floor 6: the base's exclusions are read from its tree, not from this machi
 test("floor 6: a document of the base made a log is named; a new file made a log is not", async () => {
   const logged = await run(() => ({ ...PROFILE, log: ["docs/log.md", "docs/b.md"] }));
   assert.deepEqual(logged.hidden.codes, ["protected-logged docs/b.md"]);
+  assert.match(logged.hidden.messages[0], /^1 protected document of the base is matched by log since the base, so it is read as a record/);
+  // A log is not protected as such: a file of the base outside P made a log is not named.
+  const changelog = await run(() => ({ ...PROFILE, log: ["docs/log.md", "CHANGELOG.md"] }), { files: { "CHANGELOG.md": "# Changes\n" } });
+  assert.deepEqual(changelog.hidden.codes, []);
   const fresh = await run(({ put }) => { put("docs/2026.md", "# 2026\n"); return { ...PROFILE, log: ["docs/log.md", "docs/2026.md"] }; });
   assert.deepEqual(fresh.hidden.codes, []);
 });
@@ -261,6 +351,9 @@ const CORE = { dir: "spec", source: CORE_SOURCE, version: "1.0.0", files: { "AXI
 test("floor 7: a pinned copy changed at the same version is named; update moving the version forward is not", async () => {
   const same = await run(() => ({ ...PROFILE, core: { ...CORE, files: { ...CORE.files, "GUIDE.md": HASH("c") } } }), { base: { ...PROFILE, core: CORE } });
   assert.deepEqual(same.core.codes, ["core-pin-changed docaxioms.json"]);
+  // Build metadata alone does not move the version (SemVer precedence, as the core version aid reads it).
+  const build = await run(() => ({ ...PROFILE, core: { ...CORE, version: "1.0.0+1", files: { ...CORE.files, "GUIDE.md": HASH("c") } } }), { base: { ...PROFILE, core: CORE } });
+  assert.deepEqual(build.core.codes, ["core-pin-changed docaxioms.json"]);
   const update = await run(() => ({ ...PROFILE, core: { ...CORE, version: "1.1.0", commit: "f".repeat(40), files: { ...CORE.files, "GUIDE.md": HASH("c") } } }), { base: { ...PROFILE, core: CORE } });
   assert.deepEqual(update.core.codes, []);
 });
