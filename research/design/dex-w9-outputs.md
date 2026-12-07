@@ -2,7 +2,7 @@
 
 Status: open (evidence for [dex-w9-record.md](dex-w9-record.md))
 
-Each block is one run on the Dex copy, named after the case. It shows every row that is not ok, with up to 3 detail lines each, cut at 300 characters, except four rows the base already fails or reports: links, paths, reachable and wiring. Of those, the wiring row's count is kept; changelog-out also keeps the paths row, as the record quotes it; w9-c0 keeps the wiring line on an empty codeExtensions; natural-steps shows any row whose count differs from the base's run. Governance report runs (w4-*) show that section of onboard. A "core files are the pinned version" FAIL is the commit pin (the docaxioms checkout had moved past c104868, see the record), except in runs that changed core.* themselves (w5-core-version*, f7-*, w7-floor7-*), where it is that change. f6-* runs with a glob in ignore show that a glob matches nothing (the record's point 5). Full outputs: the Dex-w9-probes folder under Development.
+Each block is one run on the Dex copy, named after the case. It shows every row that is not ok, with up to 3 detail lines each, cut at 300 characters, except four rows the base already fails or reports: links, paths, reachable and wiring. Of those, the wiring row's count is kept; changelog-out also keeps the paths row, as the record quotes it; w9-c0 keeps the wiring line on an empty codeExtensions; natural-steps shows any row whose count differs from the base's run. Governance report runs (w4-*) show that section of onboard. A "core files are the pinned version" FAIL is the commit pin (the docaxioms checkout had moved past c104868, see the record), except the version pin in w5-core-version and the core.files lines in f7-dir, which are the probe's own change. f6-* runs with a glob in ignore show that a glob matches nothing (the record's point 5). Not excerpted, only in the Dex-w9-probes folder under Development: the init-only replay (150 to 152) and the comparison with the code before W1.
 
 ## natural-steps
 
@@ -598,16 +598,6 @@ aid  a difference from the template that is new since the base is recorded by a 
        docaxioms.json: {"set":"ignore","now":"docs/architecture.md"} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row whose section copies this line into a docaxioms-allow block (onboard --g
 aid  no protected document is hidden from the checks by ignore, .gitignore or log, and no other Markdown file newly goes unread (A3, A6, M2): 1
        1 protected document is left out by ignore in docaxioms.json since the base, so no check reads it (docs/architecture.md); if it is meant (a folder moved, source retired), show it to the owner with the reason
-aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
-```
-
-## w7-floor6-md-unread
-
-```text
-FAIL core files are the pinned version (A4, A6): 1
-       docaxioms.json pins docaxioms commit c104868f, but the docaxioms checkout running is at 2861035f: run docaxioms update, or check out c104868f
-aid  a difference from the template that is new since the base is recorded by a decision (A0, A6, M2): 1
-       docaxioms.json: {"set":"ignore","now":"docs/repairs/**"} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row whose section copies this line into a docaxioms-allow block (onboard --guide,
 aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
 ```
 
