@@ -33,7 +33,7 @@ const PROFILE = {
   sections: [{ cite: "\\bdesign (\\d+(?:\\.\\d+)*)\\b", files: "^src/", document: "docs/design.md" }],
   commands: [{ prefix: "make ", makefile: "Makefile" }],
   research: { dir: "docs/research", items: "docs/plan.md" },
-  history: { dir: "docs/old", banner: "OUT OF DATE", erratum: "## Erratum " },
+  history: { dir: "docs/old", banner: "OUT OF DATE", erratum: "## Erratum ", base: "main" },
   card: { file: "NOW.md", maxLines: 1 },
   budgets: [{ files: "README.md", maxChars: 1 }, { files: "nothing/*.md", maxLines: 1 }],
   codeToDocs: [{ code: "src/**", docs: "docs/missing.md" }],
@@ -51,6 +51,7 @@ async function run(files = FILES, profile = PROFILE) {
     execFileSync("git", ["-C", root, "init", "-q", "-b", "main"]);
     execFileSync("git", ["-C", root, "add", "-A"]);
     execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base"]);
+    execFileSync("git", ["-C", root, "switch", "-q", "-c", "work"]);
     if (files["docs/old/o.md"]) writeFileSync(join(root, "docs/old/o.md"), "# O\n\nchanged\n");
     if (files["src/a.py"]) writeFileSync(join(root, "src/a.py"), `${files["src/a.py"]}y = 2\n`);
     return await check(root, profile);
@@ -110,19 +111,19 @@ test("each check of its own says how many objects it looked at", async () => {
     "open research is linked from an open item, and every history file has its banner": 2,
     "every current document is reachable from an entry point": 5,
     "a decision links to where it landed, and that passage mentions it": 2,
-    "a decision row of the base keeps what was asked and decided, and its status only moves forward": 0,
+    "a decision row of the base keeps what was asked and decided, and its status only moves forward": 2,
     "the stage card stays within its size limits": 1,
     "documents with a size budget stay within it": 1,
     "a history file changes only in link targets, or grows by a dated erratum": 1,
     "a log keeps its head and its earlier records, adding new ones after or before them": 0,
-    "a current document of the base is still read, or retired into history": 0,
+    "a current document of the base is still read, or retired into history": 7,
     "the core version of the base is kept and does not go down": 0,
     "code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping": 2,
     "a difference from the template that is new since the base is recorded by a decision": 0,
     "a size budget of the base is not raised or removed, and exempts nothing more": 0,
     "what the base's entries, reachable, path prefixes and log cover does not shrink, and init.docs is kept": 0,
     "history.base names a base that resolves, not one counted from HEAD": 1,
-    "no protected document is hidden from the checks by ignore, .gitignore or log, and no other Markdown file newly goes unread": 0,
+    "no protected document is hidden from the checks by ignore, .gitignore or log, and no other Markdown file newly goes unread": 8,
     "the core's folder, source and axioms are kept, and a pinned copy changes only with the core version": 0,
     "the code the base's checks read is still read: no code extension removed, none of it ignored": 0,
     "code changed, but the documents mapped to it did not": 1,
