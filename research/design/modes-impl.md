@@ -97,6 +97,7 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 - 测试 `test/require-base.test.mjs`：没有参数时无此行；按 ref 去重、顺序与设置名；推送后只剩找不到的；都找到时 PASS 并出说明（CLI 退出码 0 与 1）；没有检查要比时也求基线；`history` 或 `codeToDocs` 无效；profile 不是对象；没有基线时 history 文件检查与 `codeToDocs` 不拿 HEAD 比；浅克隆里合并基证明不了时这两项与本行都说明原因。原先依赖 HEAD 回退的四个测试按新行为改了：`findings.test.mjs` 的夹具补上基线分支，因而几项与基线比的检查的计数变大。
 
 **W9 在 Dex 副本上各报出一次。** 合入前每个新检查在真实项目上报出一次；自然出现不了的（如公理哈希变），在副本上临时改动造出来，并记下是造的。
+做了（2026-12-07，记录见 [dex-w9-record.md](dex-w9-record.md)）：上次的副本已不在，重建一份，`init` 后由 Claude 造一次轻量接入作基线，再回放 Dex 之后的 11 个真实提交。W2–W8 新加的 14 行与 W4 的治理报告、W6 的旧行 note 都报出了一次：日志与连线是真实提交自然报出的（W8 改了基线的 `codeToDocs` 也是），其余是造的。没有改代码。要 owner 看的一条：Keep a Changelog 的 `[Unreleased]` 节原地编辑，日志 aid 每次都报。
 
 ## 3. 第 3 阶段：共同规程、模式权限与交互式 `init`
 同一次发版；改 `core/` 的部分前进包版本，项目 `update` 一次后看到。
