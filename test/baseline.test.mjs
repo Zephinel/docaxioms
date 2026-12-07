@@ -39,7 +39,7 @@ inRepo("without the base ref (no remote, an empty remote, or not fetched) there 
   const empty = readBaseline(root, PROFILE);
   assert.equal(empty.base, null);
   assert.match(empty.degraded, /origin\/main" was not found/);
-  assert.doesNotMatch(empty.degraded, /HEAD was used/);
+  assert.match(empty.degraded, /so there is no baseline and nothing was compared with one/);
   git("remote", "remove", "origin");
   assert.equal(readBaseline(root, PROFILE).base, null);
 });
