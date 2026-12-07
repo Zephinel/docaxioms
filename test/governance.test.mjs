@@ -83,9 +83,14 @@ test("the core is listed, not judged: a version or a copy changed is a line", ()
 
 test("autonomy not written reads as direct: writing direct is no change, and a change of mode is listed", () => {
   assert.deepEqual(report(() => ({ ...PROFILE, autonomy: "direct" })).lines, []);
-  assert.deepEqual(report(() => ({ ...PROFILE, autonomy: "balanced" })).lines.map(({ path, ...line }) => line), [{ set: "autonomy", now: "balanced" }]);
+  assert.deepEqual(report(() => ({ ...PROFILE, autonomy: "balanced" })).lines, [{ set: "autonomy", now: "balanced" }]);
   const back = report(() => ({ ...PROFILE }), { files: { "docaxioms.json": JSON.stringify({ ...PROFILE, autonomy: "delegated" }) } });
-  assert.deepEqual(back.lines.map(({ path, ...line }) => line), [{ set: "autonomy", from: "delegated" }]);
+  assert.deepEqual(back.lines, [{ set: "autonomy", from: "delegated" }]);
+  // In a first onboarding it is compared with the template, which does not write it.
+  const first = (autonomy) => report(() => ({ ...PROFILE, autonomy, init: { docs: "docs" } }), { files: { "docaxioms.json": undefined } })
+    .lines.filter((one) => one.set === "autonomy");
+  assert.deepEqual(first("delegated"), [{ set: "autonomy", now: "delegated" }]);
+  assert.deepEqual(first("direct"), []);
 });
 
 test("a decision row of the base changed or removed is listed; a new row is not", () => {

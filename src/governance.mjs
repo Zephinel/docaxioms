@@ -108,7 +108,7 @@ function changedSettings(against, current) {
 function looserThanTemplate(template, current) {
   const same = (line) => {
     const path = line.set.split(".");
-    // An exemption pattern spelt out as its default "^$" is no line.
+    // A setting spelt out as its default, such as an exemption pattern "^$" or autonomy "direct", is no line.
     if (DEFAULTS[line.set] !== undefined) return unchanged(path, at(template, path), at(current, path), true, true);
     return isSet(path) && typeof line.now === "string" && normal(path, at(template, path)).includes(normal(path, line.now)[0]);
   };

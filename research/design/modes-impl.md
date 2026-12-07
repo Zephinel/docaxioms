@@ -103,7 +103,7 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 同一次发版；改 `core/` 的部分前进包版本，项目 `update` 一次后看到。
 
 **W10 profile 的 `autonomy`。** 完整实现 mode-agreed 第 8 节“profile”与 balanced-agreed 第 1 节第一条：`src/profile.mjs` 的 KINDS 加只认 `direct`、`balanced`、`delegated` 的类型，SCHEMA 加 `autonomy`；`differences()` 在当前值为 balanced 或 delegated 时出 autonomy 行。
-实现（2026-12-07）：值不在三者之内是无效设置，按 A6 丢掉并报出，读作缺省 direct；`differences()` 在当前值为 balanced 或 delegated、且模板没有同一个值时出 `{"set":"autonomy","now":…}`，所以 N 与接入的 pending 都列它（direct 下仍只是 aid，gate 随 W11–W13）；治理报告把没写读作 direct，写上 direct 不算改动，换模式列一行。本包不改 GUIDE、README 与模板（W14、W17）。
+实现（2026-12-07）：值不在三者之内是无效设置，按 A6 丢掉并报出，读作缺省 direct；`differences()` 在当前值为 balanced 或 delegated、且高于模板的值（没写即 direct；模板将来带上这个键时按 direct < balanced < delegated 比）时出 `{"set":"autonomy","now":…}`，所以 N 与接入的 pending 都列它（direct 下仍只是 aid，gate 随 W11–W13）；治理报告把没写读作 direct，写上 direct 不算改动，换模式列一行。本包不改 GUIDE、README 与模板（W14、W17）。
 
 **W11 By 列与授权。** 完整实现 mode-agreed 第 2 节（By 列、直管项目、委托项目有无基线 profile 的两支、gate、撤回委托、By 是声明）与 balanced-agreed 第 2 节（允许行归属、只改状态或落点的行、取代链与 `withdrawn` 的门禁、balanced 下的放宽权）。作用域按 balanced-agreed 开头一句拆开：By 的解析与读时 gate 三种模式都跑；写时 gate、允许行归属、必须写 By 看基线或当前任一 ∈ {balanced, delegated}。`onboard` 另返回 `recordedLines`。W3 的比较在有基线时把 By 格也纳入不可改（迭代方案第六节 3b 的括注）：基线 `agent (D-1)` 的行改成 `owner` 失败；比较时空、缺格与 `owner` 视为同一个值，只有 `agent (D-x)` 与它们之间的变化、或 D-x 变了，算改动。
 

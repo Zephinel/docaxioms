@@ -724,17 +724,19 @@ test("autonomy takes only direct, balanced or delegated; any other value is drop
   for (const value of ["direct", "balanced", "delegated", null]) assert.deepEqual(profileProblems({ autonomy: value }), []);
   for (const value of ["Balanced", "autonomous", "", " direct", 1, true, ["balanced"]]) {
     assert.deepEqual(profileProblems({ autonomy: value }), ['docaxioms.json: autonomy must be one of "direct", "balanced" or "delegated"'], JSON.stringify(value));
-    assert.equal(usableProfile({ autonomy: value }).autonomy, undefined);
+    assert.deepEqual(usableProfile({ autonomy: value }), {});
+    assert.deepEqual(differences({}, usableProfile({ autonomy: value })), differences({}, {}));
   }
 });
 
-test("autonomy is a difference only when it is above direct and the template does not hold the same value", () => {
+test("autonomy is a difference only when it is above the template's, which is direct when not written", () => {
   const line = (template, now) => differences(template, now).filter((one) => one.set === "autonomy");
   assert.deepEqual(line({}, {}), []);
   assert.deepEqual(line({}, { autonomy: "direct" }), []);
   assert.deepEqual(line({}, { autonomy: "balanced" }), [{ set: "autonomy", now: "balanced" }]);
   assert.deepEqual(line({ autonomy: "balanced" }, { autonomy: "balanced" }), []);
   assert.deepEqual(line({ autonomy: "balanced" }, { autonomy: "delegated" }), [{ set: "autonomy", now: "delegated" }]);
+  assert.deepEqual(line({ autonomy: "delegated" }, { autonomy: "balanced" }), []);
   assert.deepEqual(line({ autonomy: "balanced" }, { autonomy: "direct" }), []);
 });
 

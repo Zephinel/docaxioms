@@ -393,6 +393,8 @@ inProject("autonomy above direct is listed against a template without it; direct
   project.set((p) => { p.autonomy = "Balanced"; });
   const out = await project.run();
   assert.match(out.failing.map((one) => one.message).join("\n"), /autonomy must be one of "direct", "balanced" or "delegated"/);
+  // It leaves the comparison with the template unknown, rather than read as direct.
+  assert.deepEqual([out.pending, out.recorded], [null, null]);
 });
 
 inProject("what is looser than the template is listed, and what is stricter is not", async (project) => {
