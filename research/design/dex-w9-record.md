@@ -2,7 +2,7 @@
 
 Status: open (第 2 阶段末的验收；第 3 阶段分模式的结果另记)
 
-2026-12-07，docaxioms 取 main 的 c104868（W8 合入后）。[modes-impl.md](modes-impl.md) 第 2 节 W9 要求每个新检查在真实项目上报出一次，自然出现不了的在副本上造出来并记下是造的。
+2026-12-07，docaxioms 取 main 的 c104868（W8 合入后）。[modes-impl.md](modes-impl.md) 第 2 节 W9 要求每个新检查在真实项目上报出一次，自然出现不了的在副本上造出来并记下是造的。验收单位是 W2–W8 新加的 13 个检查行与它们的每一种消息，另加 W4 的治理报告、W6 的旧行 note 与 W8 的 `--require-base`。
 
 ## 副本
 
@@ -12,43 +12,57 @@ Status: open (第 2 阶段末的验收；第 3 阶段分模式的结果另记)
 2. `init`（docs/ 缺省），提交 0fc91b0c。
 3. **轻量接入，Claude 造的**，提交 abf69cc6，推到 origin 作比较基线：`codeExtensions` 设 .js 与 .mjs；`log` 加 CHANGELOG.md 与 docs/releases 下的版本说明（第二次试跑 owner 批准的同一条）；`codeToDocs` 把 src 映射到架构页；索引链上旧索引、架构页、设计页与 CHANGELOG；决策行 D-1 记下后两项，落点是索引的 Settings 节。只有 `init` 的基线没有这些设置，与基线比的检查无物可比：同样回放真实提交，只有连线 aid 的计数变了（150 → 152，两份新版本说明）。
 4. **自然的一批**：把 Dex 在 259c2482 之后的 11 个真实提交（到 0.2.3 发版）原样 cherry-pick 到基线之上（w9-natural，e6ef6225），逐个提交跑 `check`，就是 CI 逐次推送看到的。
-5. **造的**：每条检查从基线起一个分支，只改一处，提交后跑 `check`。脚本与每次的原始输出在 Development 下的 Dex-w9-probes 文件夹（不入库）。
+5. **造的**：每种消息从基线起一个分支，只改一处，提交后跑 `check` 或 `onboard`。脚本与每次的原始输出在 Development 下的 Dex-w9-probes 文件夹（不入库）。
 
-副本 19,515 个受跟踪文件。基线本身 `check` 就失败（未接入：135 份文档不可达、37 处断链、1 处路径），所以退出码看不出新检查有没有改变它。改比失败的行：W1 之前的代码（760a045）与现在的代码在基线和自然的一批上，`check` 的 FAIL 行与 `onboard` 待修的项只差一项，即旧代码报核心文件与 pin 不符（副本 pin 的是新版的核心），其余相同。所以新机制在这份存量项目上只多出 aid 与 note（第 0 节第 6 条末句）。
+副本 19,515 个受跟踪文件。基线本身 `check` 就失败（未接入：135 份文档不可达、37 处断链、1 处路径），所以退出码看不出新检查有没有改变它。改比失败的行：W1 之前的代码（760a045）与现在的代码在基线和自然的一批上，`check` 的 FAIL 行与 `onboard` 待修的项只差一项，即旧代码报副本 pin 的 docaxioms 提交（c104868）与正在运行的检出（760a045）不同，与新检查无关；其余相同。所以新机制在这份存量项目上只多出 aid 与 note（第 0 节第 6 条末句）。在本分支提交之后跑的探针也报这一项（检出到了本分支的提交），同样与所测的检查无关。
 
 ## 结果
 
-| 行（W） | 怎样报出 | 自然/造的 | 结果 |
-|---|---|---|---|
-| 日志保留开头与旧记录（W3，aid） | 真实提交往 CHANGELOG 的 `## [Unreleased]` 节里加条目 | 自然 | aid，CHANGELOG.md；11 个提交里第 4 个起每次都报 |
-| 连线（W6，aid） | 未接入的 Dex 本来如此 | 自然 | 基线上 aid 140 项，都是没有代码 pin 也不在 `codeToDocs` 里的描述文档；只有 `init` 时 150 项，另有一行说 `codeExtensions` 为空而有 469 个源码文件 |
-| 代码改了而映射的文档没改（W8 改了它的基线） | 真实的 0.2.2 发版提交只改 src 下的 release-info.js | 自然 | aid 1 项；下一个改了架构页的提交起不再报 |
-| 决策行的“问什么”“决定什么”不变（W3，gate） | 改 D-1 的“决定什么” | 造的 | FAIL，D-1 |
-| 基线的现行文档仍被读或退役（W5，aid） | 删设计页及其索引链接 | 造的 | aid，点名设计页的路径 |
-| 基线的核心版本不删不降（W5，aid） | `core.version` 改成 0.0.9 | 造的 | aid，0.1.0-alpha.0 降到 0.0.9 |
-| N：相对模板的新差异有决定行（W6，aid） | `card.maxLines` 改 60，不记决定 | 造的 | aid，`{"set":"card.maxLines","template":45,"now":60}` |
-| 旧行不认领新允许行（W6，note） | 同上，再把这一行写进 D-1 落点节的 `docaxioms-allow` 块 | 造的 | N 的 aid 照报，另一条 note 点名 D-1、落点与这一行 |
-| 底线 2：预算不升（W7，aid） | AGENTS/CLAUDE 预算 100 行改 150 | 造的 | aid 2 项（两个 glob 各一） |
-| 底线 4：覆盖不缩（W7，aid） | `log` 去掉版本说明那一条 | 造的 | aid 7 项，每份版本说明一行 |
-| 底线 5：`history.base` 能解析、不从 HEAD 数（W7，aid） | `history.base` 改 HEAD~3；另一次改成解析不了的 origin/nope | 造的 | 两次都是 aid |
-| 底线 6：受保护文档不被藏（W7，aid） | `ignore` 写架构页；另一次把设计页写进 .gitignore 并取消跟踪 | 造的 | 两次都是 aid，分别说 ignore 与 git |
-| 底线 7：核心的文件夹、来源与公理（W7，aid） | `core.source` 改成别的地址；另一次给公理文件加一个换行并改 pin 的哈希 | 造的 | 两次都是 aid；公理那条要求核对有没有记下 owner 原话的决定行 |
-| 底线 8：基线读的代码仍被读（W7，aid） | `codeExtensions` 去掉 .mjs | 造的 | aid |
-| `--require-base`（W8，gate） | `history.base` 改 origin/nope，`codeToDocs[0].base` 写 origin/release | 造的 | FAIL 2 项，按 ref 各一行并写出设置名 |
-| 同上，浅克隆（W2 的证明规则） | depth 1 克隆自然的一批，再取 origin/main 的 depth 1 | 造的 | 证明不了合并基：基线类检查全是 note，本行 FAIL；`--deepen 20` 后找到基线，本行转为 note（abf69cc6f243），日志 aid 照报 |
-| 同上，没有 origin | 克隆后删掉远端 | 造的 | history 文件检查与 `codeToDocs` 只出 note，不再拿 HEAD 比 |
-| 治理报告（W4，`onboard`） | 自然的一批 | 自然 | “nothing changed”（没有设置变化，不列文件） |
-| 同上 | 改预算、`card.maxLines`、`ignore`，改设计页、删一份版本说明 | 造的 | 三条 changed 各带 `from`，同批交集列出这两份基线文件 |
+“自然”是 Dex 的真实提交报出的，其余都是造的。
 
-W1 没有自己的检查行：它的解析由 W3 与 W6 读 D-1 的几行用到。W3 的“状态只往前走”没有造：D-1 是 active，没有可以退回的状态。
+| 行（W） | 改了什么 | 结果 |
+|---|---|---|
+| 日志保留开头与旧记录（W3，aid） | **自然**：真实提交往 CHANGELOG 开头的 `## [Unreleased]` 节里加条目 | aid，CHANGELOG.md；11 个提交里第 4 个起每次都报（见下面第 1 条） |
+| 同上 | 在带日期的 `[0.1.0] - 2026-01-16` 节里加一条 | aid，同一句消息 |
+| 同上 | 删掉一份版本说明 | aid，说这份基线日志不在了 |
+| 决策行不变（W3，gate） | 改 D-1 的“决定什么” | FAIL，D-1 改了 |
+| 同上 | `decisions.landedSection` 指向表后新加的标题 | FAIL，D-1 不在落点节里了 |
+| 基线的现行文档仍被读或退役（W5，aid） | 删设计页及其索引链接 | aid，点名路径 |
+| 同上 | `ignore` 写设计页 | aid，文件还在而检查不读 |
+| 基线的核心版本不删不降（W5，aid） | `core.version` 改 0.0.9；另一次删掉 | aid，分别说降了与删了 |
+| 连线（W6，aid） | **自然**：未接入的 Dex 本来如此 | 基线上 140 项，都是没有代码 pin 也不在 `codeToDocs` 里的描述文档；只有 `init` 时 150 项，即 149 份文档加一行“`codeExtensions` 为空而有 469 个源码文件”（149 − 140 = 9：CHANGELOG、架构页与 7 份版本说明） |
+| N（W6，aid） | `card.maxLines` 改 60，不记决定 | aid，`{"set":"card.maxLines","template":45,"now":60}` |
+| 旧行不认领新允许行（W6，note） | 同上，再把这一行写进 D-1 落点节的 `docaxioms-allow` 块 | N 照报，另一条 note 点名 D-1、落点与这一行 |
+| 底线 2（W7，aid） | AGENTS/CLAUDE 预算 100 行改 150 | aid 2 项（两个 glob 各一） |
+| 底线 4（W7，aid） | `log` 去掉版本说明；`reachable` 缩成 `docs/[a-q]`；`entries` 去掉 AGENTS.md；`pathPrefixes` 换成 src/；`init.docs` 改名 | 各一次 aid；`log` 那次按文件出 7 行，其余合成一行 |
+| 底线 5（W7，aid） | `history.base` 改 HEAD~3；另一次改成解析不了的 origin/nope | 两次都是 aid |
+| 底线 6（W7，aid） | `ignore` 写架构页；`ignore` 写 chrome-web-store 文件夹；设计页写进 .gitignore 并取消跟踪；`log` 加设计页；根目录新加一份 .md 并 `ignore` 它 | 前四次是受保护文档被藏（6 份那次合成一行），最后一次是 `md-unread` |
+| 底线 7（W7，aid） | 改 `core.dir`；改 `core.source`；给公理文件加一个换行并改 pin；给 GUIDE 加一个换行并改 pin，版本不变 | 各一次 aid；公理那条要求核对有没有记下 owner 原话的决定行 |
+| 底线 8（W7，aid） | `codeExtensions` 去掉 .mjs；`ignore` 写 src | 两次都是 aid，后一次 106 个代码文件 |
+| 代码改了而映射的文档没改（W8 改了它的基线，不是新行） | **自然**：0.2.2 发版提交只改 src 下的 release-info.js | aid 1 项；下一个改了架构页的提交起不再报 |
+| `--require-base`（W8，gate） | `history.base` 改 origin/nope，`codeToDocs[0].base` 写 origin/release | FAIL 2 项，按 ref 各一行并写出设置名 |
+| 同上，浅克隆（W2 的证明规则） | depth 1 克隆自然的一批，再取 origin/main 的 depth 1 | 证明不了合并基：基线类检查全是 note，本行 FAIL；`--deepen 20` 后找到基线，本行转为 note（abf69cc6f243），日志 aid 照报 |
+| 同上，没有 origin | 克隆后删掉远端 | history 文件检查与 `codeToDocs` 只出 note，不再拿 HEAD 比 |
+| 治理报告（W4，`onboard`） | **自然**的一批 | “nothing changed”（没有设置变化，不列文件） |
+| 同上 | 改预算、`card.maxLines`、`ignore`，改设计页、删一份版本说明 | 三条 changed 各带 `from`，同批交集列出这两份基线文件 |
+| 同上 | 改 `core.source`、改 GUIDE 的 pin、改 D-1 的“决定什么” | “core, listed and not judged”两条，“decision row changed”一条带 `from` |
+
+没有报出的：W3 的“状态只往前走”。基线只有一行 D-1，是 active，没有可以退回的状态；把状态格清空时，旧有的落点检查先报状态无效（gate），W3 这一行仍是 ok（它的“状态没了”说的是缺格）。W1 没有自己的检查行，它的解析由上面读 D-1 的各行用到。
 
 耗时：自然的一批上 `check --require-base` 约 3.5 秒，W1 之前的代码约 2.4 秒。
 
 ## 要 owner 看的
 
-按 AD-7 这些是报告数据，不是待修的缺陷。第 1、2 条是检查在真实提交上的行为，第 3、4 条是分组与措辞。
+按 AD-7 这些是报告数据，本包不改代码。第 1、2 条是检查在真实提交上的行为，第 3、4 条是分组与措辞，第 5 条是 W 之前就有的。
 
-1. **CHANGELOG 的 `[Unreleased]` 节。** Dex 照 Keep a Changelog 写：新条目加进已有的 `## [Unreleased]` 节，发版时把这一节改名成版本号。日志检查把整节看作一条旧记录，所以项目每次照惯例记一笔都出 aid（11 个提交里 8 次）。这是 A5“日志只追加”和这种写法之间真实的冲突，不是解析错误。接入指南第 2 节 `log` 一行要求把 CHANGELOG、版本说明当作记录写进 `log`，但没说这种原地编辑的节。可选：照旧报，由项目改写法；在指南那一行写明，留有原地编辑的“未发布”节的变更清单不是只追加的，不写进 `log`（它照现行文档受检）；让检查认一个可变的开头节（要从内容推断哪一节是“未发布”，这正是我们定下不做的那类推断）。我建议第二种：只改指南的一句话，检查不变。
-2. **只改版本号的发版提交出 `codeToDocs` aid。** 0.2.2 发版只改了 release-info.js 里的版本字符串。这条 aid 只看有没有改，不看改的是什么，属于第 3 步依赖图的噪声数据：记 1 次相关变更、0 条值得改文档的发现。
-3. **底线 4 的日志一条去掉一个 glob，按文件出 7 行。** 一条设置的改动可以合成一行，再把文件列在里面（底线 6 已经这样写）。
-4. **底线 7 改 `core.source` 的消息结尾是通用的提示**（“if it is meant (a folder moved, source retired)”），与来源改动不贴切。底线 2、4、6、8 共用这句，在那几处是贴切的。
+1. **CHANGELOG 开头的 `[Unreleased]` 节。** 日志检查在第一个标题带 YYYY-MM-DD 日期的地方切一刀：之前是开头，要原样不动；之后是记录，只能在前后加。Dex 的 CHANGELOG 第 8 行是 `## [Unreleased]`，第一个带日期的标题在第 364 行（`[0.1.0] - 2026-01-16`），之后的版本都记在 `[Unreleased]` 下，版本说明另放 docs/releases。所以每个记一笔的提交都改了开头，出 aid（11 个提交里 8 次）。原地编辑的“未发布”节与日志只追加冲突。
+   可选的做法，后果都在副本上量过：
+   - 照旧报。现在是 aid，不挡合并；这正是 AD-7 要攒的数据，日志检查将来要升 gate 时再拿出来看。
+   - 把 CHANGELOG 移出 `log`。在 Dex 上：多出底线 4 的 aid（基线的日志移出了 `log`，W12 之后在 balanced 与 delegated 下是 gate），N 的 aid（`log` 与模板的差异是新的），连线 aid 多一项；它从此当描述文档受检，路径与命令两个 gate 会读它（Dex 这次没有失败），落在 `reachable` 里还要从入口链到；日期节也不再受 A5 守护。接入指南第 6 节还说变更清单进 `log`，要一起改。
+   - 让检查认一个可变的开头节：要从内容推断哪一节是“未发布”，这是我们定下不做的那类推断。
+
+   我建议照旧报，本包不改指南也不改检查；接入指南第 2 节 `log` 一行可以补一句，说留有原地编辑的“未发布”节的变更清单每次记一笔都会出这条 aid，由 owner 定是否要改。
+2. **只改版本号的发版提交出 `codeToDocs` aid。** 0.2.2 发版只改了 release-info.js 里的版本字符串。这条 aid 只看有没有改，不看改的是什么：记 1 次相关变更、0 条值得改文档的发现。
+3. **底线 4 去掉 `log` 里的一个 glob，按文件出 7 行。** 同一条的 `reachable`、`entries`、`pathPrefixes` 与底线 6 都把文件合进一行；可以照样合。
+4. **共用的提示句不都贴切。** 底线 2、4、6、7、8 的消息都以“if it is meant (a folder moved, source retired), show it to the owner with the reason”结尾。括号里的例子贴切的是底线 4、底线 8 和底线 7 的 `core.dir`；对底线 2（预算提高）、底线 6（文档被藏）、底线 7 的 `core.source` 与同版本的 pin 变化不贴切，只有后半句贴切。
+5. **`ignore` 写成 glob 时什么都不匹配，也不说。** `ignore` 只收路径（接入指南第 2 节），而 `docs/repairs/**`、`docs/chrome-web-store/*.md` 都是有效的路径写法，所以 profile 检查通过，文件照样被读，什么消息都没有。W 之前就如此。
