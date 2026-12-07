@@ -11,6 +11,7 @@ import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { readBaseline, resolveBase } from "./baseline.mjs";
 import { citing, decisionRows, rewrittenRows, statusForm } from "./decisions.mjs";
+import { baseRefSound, budgetsKept, codeKept, coreKept, coverageKept, protectedRead } from "./floors.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { clash, isAddress, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { parsePinComment, pinFindings } from "./pins.mjs";
@@ -45,7 +46,7 @@ const safeDecode = (text) => {
  * One finding: `code` names its kind and stays the same across versions, `message` is what a person reads, and
  * `file` and `line` say where it is, when it is in one place.
  */
-const found = (code, message, file, line) => ({ code, message, ...(file !== undefined && { file }), ...(line !== undefined && { line }) });
+export const found = (code, message, file, line) => ({ code, message, ...(file !== undefined && { file }), ...(line !== undefined && { line }) });
 
 /**
  * The current documents among a tree's files, as `profile` reads them: the Markdown files outside history and the
@@ -72,7 +73,7 @@ const SOURCE = new Set([
   ".swift", ".ts", ".tsx", ".vb", ".vue", ".zig",
 ]);
 /** A setting's path as a note names it; an empty key shows as "". */
-const settingName = (path) => path.map((key) => key || '""').join(".");
+export const settingName = (path) => path.map((key) => key || '""').join(".");
 const extensionOf = (file) => /\.[^./]+$/.exec(file)?.[0].toLowerCase();
 
 const BASE_UNKNOWN = "the history setting is not valid, so which base to compare with is not known, and nothing was compared with one";
@@ -1166,6 +1167,49 @@ const CHECKS = [
         `docaxioms.json: ${JSON.stringify(one)} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row whose section copies this line into a docaxioms-allow block (onboard --guide, step 7), or undo it`, "docaxioms.json"));
       return { findings, notes, checked: now.length };
     },
+  },
+
+  // The floors made visible (principle-agreed §2, item 10): aids in every mode; W12 makes them gates by mode.
+  {
+    name: "a size budget of the base is not raised or removed, and exempts nothing more",
+    axioms: "A3, M2",
+    level: "aid",
+    run: budgetsKept,
+  },
+
+  {
+    name: "what the base's entries, reachable, path prefixes and log cover does not shrink, and init.docs is kept",
+    axioms: "A3, A4, M2",
+    level: "aid",
+    run: coverageKept,
+  },
+
+  {
+    name: "history.base names a base that resolves, not one counted from HEAD",
+    axioms: "A5, A6, M2",
+    level: "aid",
+    run: baseRefSound,
+  },
+
+  {
+    name: "no protected document is hidden from the checks by ignore, .gitignore or log, and no other Markdown file newly goes unread",
+    axioms: "A3, A6, M2",
+    level: "aid",
+    run: protectedRead,
+  },
+
+  {
+    name: "the core's folder, source and axioms are kept, and a pinned copy changes only with the core version",
+    axioms: "A4, A6, M2",
+    level: "aid",
+    run: coreKept,
+  },
+
+  {
+    name: "the code the base's checks read is still read: no code extension removed, none of it ignored",
+    axioms: "A2, M2",
+    level: "aid",
+    run: codeKept,
   },
 
   {

@@ -36,7 +36,7 @@ const parsed = (written) => {
 };
 
 /** A cap of the template that is gone or larger. */
-const looserCaps = (set, template, now, files) => CAPS
+export const looserCaps = (set, template, now, files) => CAPS
   .filter((cap) => template[cap] !== undefined && !(now[cap] <= template[cap]))
   .map((cap) => difference(`${set}.${cap}`, template[cap], now[cap] ?? null, files));
 
@@ -44,7 +44,7 @@ const looserCaps = (set, template, now, files) => CAPS
  * The template's budgets, pattern by pattern. Every rule of the project is measured on its own, so one rule over the
  * pattern that is at least as strict holds the template's whatever else there is.
  */
-function looserBudgets(template, now) {
+export function looserBudgets(template, now) {
   return (template.budgets ?? []).flatMap((rule) => list(rule.files).flatMap((files) => {
     const over = (now.budgets ?? []).filter((one) => list(one.files).includes(files));
     const exempted = (one) => unique(one.exempt).filter((member) => !list(rule.exempt).includes(member));
