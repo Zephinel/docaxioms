@@ -1342,7 +1342,8 @@ const BASES = {
   level: "gate",
   run: (p) => {
     const named = new Map([[p.baseRef(), ["history.base"]]]);
-    const mappings = p.unknown(["codeToDocs"]).length ? [] : p.profile.codeToDocs ?? [];
+    const mappingsUnknown = p.unknown(["codeToDocs"]).length > 0;
+    const mappings = mappingsUnknown ? [] : p.profile.codeToDocs ?? [];
     mappings.forEach(({ base }, index) => {
       if (base !== undefined) named.set(base, [...(named.get(base) ?? []), `codeToDocs[${index}].base`]);
     });
@@ -1355,10 +1356,10 @@ const BASES = {
       if (degraded) findings.push(found("base-degraded", `${label}: ${degraded}`, "docaxioms.json"));
       else notes.push(`${label} is ${base.slice(0, 12)}, where HEAD meets it`);
     }
-    if (p.unknown(["codeToDocs"]).length) {
+    if (mappingsUnknown) {
       findings.push(found("base-degraded", "codeToDocs is not valid, so which bases its mappings compare with is not known", "docaxioms.json"));
     }
-    return { findings, notes: findings.length ? [] : notes, checked: named.size };
+    return { findings, notes: findings.length ? [] : notes, checked: named.size + (mappingsUnknown ? 1 : 0) };
   },
 };
 

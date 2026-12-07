@@ -86,7 +86,7 @@ inRepo("--require-base fails for each base that is not found, once per base in a
   assert.match(ok.stdout, /note every check that compares with a base had one/);
 });
 
-inRepo("--require-base resolves the base even when no check has anything to compare", async ({ root, write, commit }) => {
+inRepo("--require-base fails without a base even when the profile sets nothing that compares with one", async ({ root, write, commit }) => {
   const bare = { entries: ["README.md"] };
   write("docaxioms.json", JSON.stringify(bare));
   write("README.md", "# x\n");
@@ -112,6 +112,7 @@ inRepo("--require-base fails when codeToDocs is not valid, since which bases its
   const out = row(await check(root, broken, { requireBase: true }));
   assert.equal(out.problems.length, 1);
   assert.match(out.problems[0], /codeToDocs is not valid/);
+  assert.equal(out.checked, 2);
 });
 
 inRepo("--require-base reports a check that could not run when the profile is not an object", async ({ root, write, commit }) => {
@@ -167,4 +168,17 @@ inRepo("in a shallow clone whose merge base cannot be proved, the history file c
   assert.match(notesOf(results, "a history file changes only").join("\n"), /where they meet may be past an edge/);
   assert.match(notesOf(results, "code changed").join("\n"), /where they meet may be past an edge/);
   assert.match(row(results).problems.join("\n"), /where they meet may be past an edge/);
+});
+
+inRepo("in a shallow clone at the base, a baseline profile that cannot be told fails --require-base though the base commit is found", async ({ dir, root, write, commit, push }) => {
+  project(write);
+  commit();
+  write("docaxioms.json", "{ broken");
+  commit();
+  push();
+  const shallow = join(dir, "shallow");
+  execFileSync("git", ["clone", "-q", "--depth", "1", `file://${join(dir, "origin.git")}`, shallow]);
+  const out = row(await check(shallow, PROFILE, { requireBase: true }));
+  assert.equal(out.problems.length, 1);
+  assert.match(out.problems[0], /^base "origin\/main" \(history\.base\): .*does not have all of the base's history/);
 });
