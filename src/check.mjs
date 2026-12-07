@@ -9,7 +9,7 @@ import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "no
 import { fileURLToPath, pathToFileURL } from "node:url";
 import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
-import { readBaseline, resolveBase } from "./baseline.mjs";
+import { findBase, readBaseline } from "./baseline.mjs";
 import { citing, decisionRows, rewrittenRows, statusForm } from "./decisions.mjs";
 import { baseRefSound, budgetsKept, codeKept, coreKept, coverageKept, protectedRead } from "./floors.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
@@ -153,9 +153,8 @@ export function makeMatcher(patterns) {
   return picomatch(list, { dot: true });
 }
 
-/** Changed files relative to base (including untracked files in working tree), reporting any fallback (A6). */
-function changedFiles(root, baseRef) {
-  const { base, degraded } = resolveBase(root, baseRef);
+/** Changed files relative to the base `found` gives (including untracked files in working tree); none without a base (A6). */
+function changedFiles(root, { base, degraded }) {
   if (!base) return { files: null, degraded };
   const files = new Set();
   // Paths from the project's root, also when it is a folder inside a larger repository, as `ls-files` gives them.
@@ -321,11 +320,18 @@ export function project(root, given) {
   // The branch every check that compares with the base compares with: history.base, else origin/main. When that
   // setting is not valid, which base is not known, and nothing is compared (A6): undefined.
   const baseRef = () => (unknown(["history", "base"]).length ? undefined : profile.history?.base ?? "origin/main");
+  // The commit each base ref gives, found once per ref for every check that compares with it (undefined: not known).
+  const commits = new Map();
+  const baseCommit = (ref) => {
+    if (ref === undefined) return { base: null, ref, degraded: BASE_UNKNOWN };
+    if (!commits.has(ref)) commits.set(ref, findBase(root, ref));
+    return commits.get(ref);
+  };
   // The baseline, read once for every check that reads its profile or files.
   let base;
   const baseline = () => (base ??= baseRef() === undefined
     ? { state: "none", degraded: BASE_UNKNOWN, notes: [], decisionNotes: [] }
-    : readBaseline(root, profile));
+    : readBaseline(root, profile, baseCommit(baseRef())));
 
   return {
     root,
@@ -334,6 +340,7 @@ export function project(root, given) {
     present,
     unknown,
     baseRef,
+    baseCommit,
     baseline,
     read,
     bytes,
@@ -960,10 +967,8 @@ const CHECKS = [
     run: (p) => {
       const { history } = p.profile;
       if (!history) return { findings: [], checked: 0 };
-      if (p.baseRef() === undefined) return { findings: [], notes: [BASE_UNKNOWN], checked: 0 };
-      const { base, degraded } = resolveBase(p.root, p.baseRef());
-      const notes = degraded ? [degraded] : [];
-      if (!base) return { findings: [], notes, checked: 0 };
+      const { base, degraded } = p.baseCommit(p.baseRef());
+      if (!base) return { findings: [], notes: [degraded], checked: 0 };
       // Only a link's target may change: titles, code and prose are compared as they are, with CRLF read as LF.
       const bare = (text) => withoutLinkTargets(toLf(text)).replace(/\n+$/, "");
       const diff = git(p.root, ["diff", "--name-status", "--no-renames", "--relative", "--diff-filter=MD", "-z", base, "--", history.dir]).out;
@@ -986,7 +991,7 @@ const CHECKS = [
         ) return [];
         return [found("history-changed", `${file}: a history file may change only in its link targets, or by adding a dated erratum at its end`, file)];
       });
-      return { findings, notes, checked: changed.length };
+      return { findings, checked: changed.length };
     },
   },
 
@@ -1222,8 +1227,7 @@ const CHECKS = [
       const notedDegraded = new Set();
       const getChanged = (baseRef) => {
         const key = baseRef ?? p.baseRef();
-        if (key === undefined) return { files: null, degraded: BASE_UNKNOWN };
-        if (!diffCache.has(key)) diffCache.set(key, changedFiles(p.root, key));
+        if (!diffCache.has(key)) diffCache.set(key, changedFiles(p.root, p.baseCommit(key)));
         return diffCache.get(key);
       };
       const findings = [];
@@ -1326,14 +1330,47 @@ async function runCheck(one, p, outcomeOf = (outcome) => outcome) {
   }
 }
 
-export async function check(root, given) {
+/**
+ * With --require-base: each base that a check compares with, once per base ref, the history base first and then the
+ * codeToDocs bases in the order written. One that is not found, or whose baseline profile cannot be told, fails; when
+ * every one is found, each is a note (mode-agreed section 4). It looks only at whether there is a base, not at what
+ * the checks found, so it resolves the base even when no check has anything to compare.
+ */
+const BASES = {
+  name: "every check that compares with a base had one (--require-base)",
+  axioms: "A6",
+  level: "gate",
+  run: (p) => {
+    const named = new Map([[p.baseRef(), ["history.base"]]]);
+    const mappings = p.unknown(["codeToDocs"]).length ? [] : p.profile.codeToDocs ?? [];
+    mappings.forEach(({ base }, index) => {
+      if (base !== undefined) named.set(base, [...(named.get(base) ?? []), `codeToDocs[${index}].base`]);
+    });
+    const findings = [];
+    const notes = [];
+    for (const [ref, settings] of named) {
+      const label = ref === undefined ? settings.join(", ") : `base ${JSON.stringify(ref)} (${settings.join(", ")})`;
+      // The history base is the baseline's: a profile there that cannot be told is degraded too.
+      const { base, degraded } = ref === p.baseRef() ? p.baseline() : p.baseCommit(ref);
+      if (degraded) findings.push(found("base-degraded", `${label}: ${degraded}`, "docaxioms.json"));
+      else notes.push(`${label} is ${base.slice(0, 12)}, where HEAD meets it`);
+    }
+    if (p.unknown(["codeToDocs"]).length) {
+      findings.push(found("base-degraded", "codeToDocs is not valid, so which bases its mappings compare with is not known", "docaxioms.json"));
+    }
+    return { findings, notes: findings.length ? [] : notes, checked: named.size };
+  },
+};
+
+export async function check(root, given, { requireBase = false } = {}) {
+  const asked = requireBase ? [BASES] : [];
   // When docaxioms.json is not a JSON object, no check can run, so each one gets an error and even --report exits 1 (A6).
   const invalid = profileProblems(given);
   if (!usableProfile(given)) {
     const [first, ...rest] = CHECKS;
     return [
       result(first.name, first.axioms, first.level, { findings: invalid.map((message) => found("profile-invalid", message, "docaxioms.json")), checked: 1 }),
-      ...rest.map(({ name, axioms, level = "gate" }) => result(name, axioms, level, { errors: ["not run: docaxioms.json is not a JSON object"] })),
+      ...[...rest, ...asked].map(({ name, axioms, level = "gate" }) => result(name, axioms, level, { errors: ["not run: docaxioms.json is not a JSON object"] })),
     ];
   }
   // When the repository cannot be read, for instance git fails to list its files, no check can run (A6).
@@ -1341,11 +1378,11 @@ export async function check(root, given) {
   try {
     p = project(resolve(root), given);
   } catch (error) {
-    return CHECKS.map(({ name, axioms, level = "gate" }) => result(name, axioms, level, { errors: [`not run: ${why(error)}`] }));
+    return [...CHECKS, ...asked].map(({ name, axioms, level = "gate" }) => result(name, axioms, level, { errors: [`not run: ${why(error)}`] }));
   }
   const { profile } = p;
   const results = [];
-  for (const one of CHECKS) results.push(await runCheck(one, p));
+  for (const one of [...CHECKS, ...asked]) results.push(await runCheck(one, p));
   if (profile.projectChecks) {
     const file = profile.projectChecks;
     // Project checks are code that runs: load them only from a file inside the repository, never through a link out.

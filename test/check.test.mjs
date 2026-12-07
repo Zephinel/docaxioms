@@ -69,7 +69,7 @@ async function runFixture(change, profile = PROFILE) {
     const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
     git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "base"); git("checkout", "-qb", "work");
     const swap = (file, from, to) => { const text = readFileSync(at(file), "utf8"); assert.ok(text.includes(from), `${file} has no "${from}"`); writeFileSync(at(file), text.replace(from, to)); };
-    change({ root, at, put, swap, add: (file, text) => appendFileSync(at(file), text), drop: (file) => rmSync(at(file)), bare: () => {} });
+    change({ root, at, put, swap, add: (file, text) => appendFileSync(at(file), text), drop: (file) => rmSync(at(file)) });
     return await check(root, profile);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
@@ -232,7 +232,7 @@ FAULTS.push(
   ["a decision links", ({ add }) => add("docs/adr.md", "\n## Now\n\n| ADR-4 | x | y | active | [d](design.md#1-cache) |\n\n## Then\n\n| ADR-5 | x | y | done | - |\n"), { ...PROFILE, decisions: { ...PROFILE.decisions, landedSection: "## Now" } }],
   ["cited sections", ({ add, swap }) => { add("docs/design.md", "\n### 1.2 Rows\n\n| 1 | a |\n\n### 1.3 Other\n\n| 2 | b |\n"); swap("weather/cli.py", "design 1.1", "design 1.2-2"); }, "rows"],
   ["a history file", ({ add, swap }) => { add("docs/old/first.md", "\n## Erratum 2026-11-23\n\nIt was two hours.\n"); swap("docs/old/first.md", "Old text,", "It was two hours.\n\nOld text,"); }],
-  ["a history file", ({ swap, bare }) => { swap("docs/old/first.md", "Old text,", "New text,"); bare(); }, { ...PROFILE, history: { ...PROFILE.history, base: "origin/main" } }],
+  ["a history file", ({ swap }) => swap("docs/old/first.md", "Old text,", "New text,")],
 );
 // W3: a reference link made into text is a change, though relabeling one with its definition is not.
 FAULTS.push(
@@ -792,7 +792,7 @@ test("a check that throws something other than an Error is still reported, and t
   assert.deepEqual(results.find((r) => r.name === "second").errors, []);
 });
 
-test("history gate says when its base is missing instead of comparing silently against HEAD (A6)", async () => {
+test("history gate says when its base is missing, and does not compare against HEAD instead (A6)", async () => {
   const history = (results) => results.find((r) => r.name.startsWith("a history file"));
   const found = history(await runFixture(() => {}));
   assert.deepEqual(found.notes, []);
@@ -801,8 +801,9 @@ test("history gate says when its base is missing instead of comparing silently a
   assert.equal(missing.notes.length, 1);
   assert.match(missing.notes[0], /base "origin\/missing" was not found/);
   const changed = history(await runFixture(({ swap }) => swap("docs/old/first.md", "Old text,", "New text,"), { ...PROFILE, history: { ...PROFILE.history, base: "origin/missing" } }));
-  assert.equal(changed.problems.length, 1);
+  assert.deepEqual(changed.problems, []);
   assert.equal(changed.notes.length, 1);
+  assert.match(changed.notes[0], /there is no baseline/);
   const unset = history(await runFixture(() => {}, { ...PROFILE, history: { ...PROFILE.history, base: null } }));
   assert.match(unset.notes[0], /base "origin\/main" was not found/);
 });

@@ -31,7 +31,7 @@ Set these in the profile before you move text. "The profile" in `GUIDE.md` has e
 | `codeExtensions` | The endings of the project's code files, with the dot, such as `.py`. The checks that look for names inside code read only these files |
 | `commands` | The files or lists that define the project's commands, so that documents name only real ones |
 | `pathPrefixes` | The folders whose paths documents name, each ending in `/`. Keep the ones that are there |
-| `history.base` | The remote's default branch, as `origin/<branch>`. If there is no remote, or no such branch, keep the value `init` wrote: the checks then compare with HEAD and print a note |
+| `history.base` | The remote's default branch, as `origin/<branch>`. If there is no remote, or no such branch, keep the value `init` wrote: the checks that compare with a base then print a note instead |
 | `history.dir` | The folder for documents that are no longer current. Keep `history.banner` and `history.erratum` as `init` wrote them |
 | `research` | The folder for notes on open items, and the document that lists the items |
 | `log` | The dated log of finished steps. Keep the log `init` made. A change list for users, such as `CHANGELOG.md` or release notes, records what changed, so it is a record too: list it beside that log, as an array. If `reachable` covers it, also link it (see below) |

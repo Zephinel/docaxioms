@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Unified CLI for docaxioms:
-//   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--json]
+//   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
 //   docaxioms pin    [--root <dir>] [--relocate] [--write --file <doc>... | --pin <doc:line>... | --all]
 //   docaxioms garden [--root <dir>] [--json]
 //   docaxioms init   <project> [--docs <folder>] [--core <folder>] [-d]
@@ -18,7 +18,7 @@ import { syncPins } from "../src/pins.mjs";
 import { profileProblems } from "../src/profile.mjs";
 
 const USAGE = `usage:
-  docaxioms check  [--root <dir>] [--report] [--strict-aids] [--json]
+  docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
   docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)]
   docaxioms garden [--root <dir>] [--json]
   docaxioms init   <project> [--docs <folder>] [--core <folder>] [-d]
@@ -50,11 +50,12 @@ try {
         root: { type: "string", default: "." },
         report: { type: "boolean", default: false },
         "strict-aids": { type: "boolean", default: false },
+        "require-base": { type: "boolean", default: false },
         json: { type: "boolean", default: false },
       },
     });
     const root = resolve(values.root);
-    const results = await check(root, loadProfile(root));
+    const results = await check(root, loadProfile(root), { requireBase: values["require-base"] });
     if (values.json) {
       console.log(JSON.stringify(results, null, 2));
     } else {
