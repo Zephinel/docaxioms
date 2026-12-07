@@ -19,12 +19,18 @@ function options() {
   return { encoding: "utf8", env, maxBuffer: 1 << 30 };
 }
 
-const failure = (args, run) => new Error(`git ${args.join(" ")} failed: ${run.stderr.trim().split("\n")[0] || `exit code ${run.status}`}`);
+/** A git command that failed or could not run, told apart from any other error. */
+export class GitError extends Error {}
 
-/** Runs git in `root`. An exit code not in `expected` throws. Returns the exit code and what git printed. */
-export function git(root, args, expected = [0]) {
-  const run = spawnSync("git", ["-C", root, ...args], options());
-  if (run.error) throw new Error(`git ${args[0]} could not run: ${run.error.message}`);
+const failure = (args, run) => new GitError(`git ${args.join(" ")} failed: ${run.stderr.trim().split("\n")[0] || `exit code ${run.status}`}`);
+
+/**
+ * Runs git in `root`, with `input`, if given, on its standard input. An exit code not in `expected` throws. Returns the
+ * exit code and what git printed.
+ */
+export function git(root, args, expected = [0], input = undefined) {
+  const run = spawnSync("git", ["-C", root, ...args], { ...options(), ...(input !== undefined && { input }) });
+  if (run.error) throw new GitError(`git ${args[0]} could not run: ${run.error.message}`);
   if (!expected.includes(run.status)) throw failure(args, run);
   return { status: run.status, out: run.stdout, err: run.stderr };
 }
@@ -48,7 +54,7 @@ export function inGitRepo(root) {
     if (!gitAbove(root)) return false;
     throw new Error(`git was not found, but ${root} is in a git repository`);
   }
-  if (run.error) throw new Error(`git could not run: ${run.error.message}`);
+  if (run.error) throw new GitError(`git could not run: ${run.error.message}`);
   if (run.status === 0) {
     if (run.stdout.trim() !== "true") return false;
     // A project in a folder its repository ignores is not part of that repository: git lists none of its files.
