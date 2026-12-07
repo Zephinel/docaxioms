@@ -9,20 +9,6 @@ import { profileProblems, usableProfile } from "./profile.mjs";
 
 const PROFILE = "docaxioms.json";
 
-/** The commit to compare with: the merge base with `wantedBase`, else HEAD; any fallback is reported (A6). */
-export function resolveBase(root, wantedBase) {
-  const target = wantedBase ?? "origin/main";
-  const none = { base: null, ref: target, degraded: "there is no commit to compare with (this is not a git repository, or it has no commits yet), so nothing was compared" };
-  if (!inGitRepo(root)) return none;
-  const head = commitOf(root, "HEAD");
-  if (!head) return none;
-  const fallback = { base: head, ref: target, degraded: `base "${target}" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so HEAD was used instead (committed changes were not compared)` };
-  if (!commitOf(root, target)) return fallback;
-  // Exit code 1: the two share no history. Anything else is a failure.
-  const merged = git(root, ["merge-base", target, "HEAD"], [0, 1]);
-  return merged.status ? fallback : { base: merged.out.trim(), ref: target, degraded: null };
-}
-
 /**
  * The mode of the entry at `path` (from the project's root) in the tree of `commit`, or undefined when there is none.
  * `path` is written the way the checks compare paths (as a profile's paths are): from the project's root, not the
@@ -72,8 +58,37 @@ function usable(text) {
 }
 
 /**
- * The baseline of the project at `root`, whose current profile is `profile`; internal to the checks. `ref` is the base
- * ref asked for (`history.base`, else origin/main). Without a commit to compare with (no git, no commit, no base ref,
+ * The commit to compare with: the merge base of HEAD with `wanted` (else origin/main), as { base, ref, degraded }.
+ * Without one (no git, no commit, no base ref, no shared history, a shallow clone that does not reach the base, or one
+ * whose edge may hide a later meeting point of HEAD and the base ref), `base` is null and `degraded` says why: HEAD is
+ * not used in its place. Every check that compares with a base takes its commit from here.
+ */
+export function findBase(root, wanted) {
+  const ref = wanted ?? "origin/main";
+  const none = (degraded) => ({ base: null, ref, degraded });
+  if (!inGitRepo(root) || !commitOf(root, "HEAD")) {
+    return none("there is no commit to compare with (this is not a git repository, or it has no commits yet), so nothing was compared");
+  }
+  const lost = none(`base "${ref}" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one`);
+  if (!commitOf(root, ref)) return lost;
+  // Exit code 1: the two share no history. Anything else is a failure.
+  const merged = git(root, ["merge-base", ref, "HEAD"], [0, 1]);
+  if (merged.status) return lost;
+  const base = merged.out.trim();
+  // In a shallow clone, the merge base git finds may be an older meeting point than the real one, which can be past an
+  // edge. It is the merge base when it is one of the two tips (every common ancestor is below a tip that is one), or
+  // when every edge that HEAD or the base ref reaches is below it.
+  const edges = edgesBelow(root, ["HEAD", ref]);
+  const unsure = edges.length > 0 && ![commitOf(root, "HEAD"), commitOf(root, ref)].includes(base)
+    && edges.some((edge) => !isAncestor(root, edge, base));
+  if (unsure) return none(`this clone does not have all of the history of HEAD and "${ref}", so where they meet may be past an edge and there is no baseline (fetch the whole history, for example with git fetch --unshallow)`);
+  return { base, ref, degraded: null };
+}
+
+/**
+ * The baseline of the project at `root`, whose current profile is `profile`, at the commit `chosen` that `findBase`
+ * gives (by default for the profile's `history.base`); internal to the checks. `ref` is the base ref asked for
+ * (`history.base`, else origin/main). Without a commit to compare with (no git, no commit, no base ref,
  * no shared history, a shallow clone that does not reach the base, or one whose edge may hide a later meeting point of
  * HEAD and the base ref), `state` is "none", `base` is null and `degraded` says why: HEAD is not used as a baseline,
  * and reading the base tree throws. Otherwise `state` is "first" when nothing is at docaxioms.json in the base tree (a
@@ -92,22 +107,11 @@ function usable(text) {
  * `profileCommit`, `has`, `read`, `readListed`, `files` and `decisionRows`. A path that is not written from the project's
  * root, or a git command that fails, throws.
  */
-export function readBaseline(root, profile) {
-  const { base, ref, degraded: missing } = resolveBase(root, profile?.history?.base);
-  // In a shallow clone, the merge base git finds may be an older meeting point than the real one, which can be past an
-  // edge. It is the merge base when it is one of the two tips (every common ancestor is below a tip that is one), or
-  // when every edge that HEAD or the base ref reaches is below it.
-  const edges = missing ? [] : edgesBelow(root, ["HEAD", ref]);
-  const unsure = edges.length > 0 && ![commitOf(root, "HEAD"), commitOf(root, ref)].includes(base)
-    && edges.some((edge) => !isAncestor(root, edge, base));
-  if (missing || unsure) {
-    const none = () => { throw new Error(`there is no baseline: ${reason}`); };
-    const reason = unsure
-      ? `this clone does not have all of the history of HEAD and "${ref}", so where they meet may be past an edge and there is no baseline (fetch the whole history, for example with git fetch --unshallow)`
-      : base
-        ? `base "${ref}" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one`
-        : missing;
-    return { state: "none", base: null, ref, degraded: reason, notes: [], decisionNotes: [], profile: undefined, profileCommit: undefined, has: none, read: none, readListed: none, files: none, decisionRows: none };
+export function readBaseline(root, profile, chosen = findBase(root, profile?.history?.base)) {
+  const { base, ref } = chosen;
+  if (!base) {
+    const none = () => { throw new Error(`there is no baseline: ${chosen.degraded}`); };
+    return { state: "none", base: null, ref, degraded: chosen.degraded, notes: [], decisionNotes: [], profile: undefined, profileCommit: undefined, has: none, read: none, readListed: none, files: none, decisionRows: none };
   }
   const notes = [];
   // What a reader of the base's decision rows needs to know, apart from what every reader of the base does.
@@ -131,7 +135,7 @@ export function readBaseline(root, profile) {
     // below: then what is past the edges is older, and the version is a real change (its parents are here), so it is
     // the latest usable one. An edge itself may look like a change only because its parents are missing. Otherwise
     // no version is taken, and that is degraded. The base's own version needs no search.
-    const below = edges.filter((edge) => isAncestor(root, edge, base));
+    const below = edgesBelow(root, [base]);
     const cut = profileCommit !== base && below.length > 0
       && !(found && below.every((edge) => edge !== profileCommit && isAncestor(root, edge, profileCommit)));
     if (cut) { found = undefined; profileCommit = undefined; }

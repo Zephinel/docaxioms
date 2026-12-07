@@ -48,7 +48,7 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 **W5 不变量 A 与版本。** 完整实现 mode-agreed 第 3 节“不变量 A”（aid；`retire` 落地后升 gate，在依赖图第 4 步），以及“基线已有 `core.version` 时不删、不降”（aid，SemVer 含预发布段）。实现（2026-12-06）：`check` 里两个新的 aid，拿不到基线时只出说明（W8 汇总）。
 
 - 与基线比的检查共用两样：
-  - `project()` 的 `baseRef()` 给出要比的分支（`history.base`，缺省 `origin/main`）。`history.base` 无效时为未知，凡与基线比的检查（W3 的决策表与日志、history 文件、`codeToDocs`、W5 两项）都只出说明，不退回 `origin/main`。`baseline()` 用它读一次基线，供决策表、日志与 W5 两项共用；history 文件与 `codeToDocs` 仍用 `resolveBase` 自己选提交，`governance.mjs` 仍自己读基线（见下面的待办）。
+  - `project()` 的 `baseRef()` 给出要比的分支（`history.base`，缺省 `origin/main`）。`history.base` 无效时为未知，凡与基线比的检查（W3 的决策表与日志、history 文件、`codeToDocs`、W5 两项）都只出说明，不退回 `origin/main`。`baseline()` 用它读一次基线，供决策表、日志与 W5 两项共用；history 文件与 `codeToDocs` 当时仍用 `resolveBase` 自己选提交（W8 起改用 `baseCommit()`），`governance.mjs` 仍自己读基线（见下面的待办）。
   - `unknown(path)` 由 `invalidSettings()` 给出：检查读到的设置无效时按 A6 算未知，只出说明，点名那项设置。`invalidSettings()` 把列表里坏的一项记成整个列表（`budgets[0]` 记成 `budgets`），W5 里只有 `ignore` 是列表：坏一项就整项未知，不变量 A 只出说明（偏保守，profile 检查本身已失败）。
   - `readBaseline` 的说明分两种：`notes` 说用了哪一版基线 profile，读基线 profile 的检查（W5 两项、决策表、治理报告）都带；`decisionNotes` 只给读决策行的。日志检查只读基线的文件，只带 `degraded`。
 - 不变量 A（“a current document of the base is still read, or retired into history”），只按路径判（第 3 节“按路径判”）：
@@ -63,7 +63,7 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 - 本仓库没有 history 角色，自检里不变量 A 只出说明。
 - 审查中报出、不是 W5 引入的两件，负责人 2026-12-06 定另开包：
   - 没暂存的文件夹占了一个已跟踪文件的路径时，`project()` 的 `all` 曾列出它，读它的检查抛 `EISDIR`，整个 `check` 失败。已在 W5 之后的小修复包里改掉：`all` 不论有没有 git 都只收 lstat 说是普通文件的路径；子模块（暂存区里 mode 160000、磁盘上是文件夹）另列在 `submodules`，只给找路径、不读内容的两处用（`core-extra`、`codeToDocs` 的匹配），所以名字像 `.md` 或代码文件的子模块不会被读，也不会在 history 里冒充退役文件。读不了的普通文件仍让读它的检查报错；文件夹不在磁盘上的子模块不列。
-  - 浅克隆里 history 文件检查与 `codeToDocs` 用 `resolveBase` 自己选提交，可能用了 `readBaseline` 已拒绝的合并基，或退回 HEAD。放进 W8，由 `baseline()` 统一选提交。
+  - 浅克隆里 history 文件检查与 `codeToDocs` 用 `resolveBase` 自己选提交，可能用了 `readBaseline` 已拒绝的合并基，或退回 HEAD。放进 W8，由 `baseline()` 统一选提交。W8 已做（`baseCommit()`）。
 
 **W6 连线、N 与旧行归属。** 完整实现 principle-agreed 第 2 节第 3、8、9 条与 balanced-agreed 第 3 节 N 的定义（此阶段 N 三种模式一律 aid）；`recorded()` 改为未改动的基线旧行（含只改状态或落点的行）不认领本批新塞进落点的允许行，出 note；这条 note 的判定位置照 mode-agreed 第 8 节实现注（先于跳过 moving 文档与不在 currentDocs 的落点）。实现（2026-12-06）：`check` 里两个新的 aid，另改 `recorded()`。
 
@@ -89,6 +89,12 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 - 测试 `test/floors.test.mjs`：每条底线的真阳性、合法调整（文件夹整体挪走、源码退役）照报 aid、首次接入不报；`update` 前进版本只改非公理 pin 与 commit 时底线 7 不报；存量 direct 夹具上普通 `check` 退出 0、`--strict-aids` 退出 1，`onboard` 的 `failing` 里没有这些 aid。接入指南第 7 节补了一段。
 
 **W8 `check --require-base`。** 完整实现 mode-agreed 第 4 节 `--require-base` 一条：汇总 W2–W7 所有需要基线的检查的 degraded。放在消费者之后，测试才能在旧代码上失败。另：history 文件检查与 `codeToDocs` 改用 `baseline()` 选的提交，不再自己 `resolveBase`（W5 审查报出，见 W5 待办）。
+实现（2026-12-07）：
+
+- 选提交：`baseline.mjs` 的 `resolveBase` 并进新的 `findBase(root, ref)`：求合并基，浅克隆里照 W2 的证明规则判（证明不了就没有基线），拿不到时 `base` 为 null 并说明原因，不再退回 HEAD。`readBaseline` 多一个参数，接 `findBase` 的结果（缺省按 profile 的 `history.base` 求）。`project()` 加 `baseCommit(ref)`，每个 ref 只求一次；`baseline()` 用它，history 文件检查与 `codeToDocs` 也用它（W5 待办的第二件）。所以没有基线时这两项只出说明、什么都不比：此前它们拿 HEAD 比未提交的改动，现在不比（README 与接入指南里“与 HEAD 比”的说法同步改了）。
+- `check(root, profile, { requireBase })` 与 CLI 的 `--require-base`：在所有检查之后加一行 gate“every check that compares with a base had one (--require-base)”。逐个基线 ref 回报，按 ref 去重：先 `history.base`（缺省 `origin/main`），再按写的顺序是各条 `codeToDocs[].base`，消息里写出用它的设置（如 `base "nope" (codeToDocs[1].base, codeToDocs[3].base)`），`codeToDocs[].base` 与 `history.base` 相同的并进同一项。`history.base` 那一项用 `baseline()` 的 `degraded`，所以浅克隆里基线 profile 定不下来（W2 的 `unusable` 加 `degraded`）也算；其余用 `findBase` 的。`history` 无效（基线未知）是一项；`codeToDocs` 无效时它的基线未知，另报一项，不逐条列。不论有没有检查要比，基线都求一次。都找到时不失败，每个基线一条说明（基线提交的前 12 位），该行打 note。不带参数时没有这一行，退出码不变；profile 不是对象或仓库读不了时，这一行与别的检查一样报错。`--report` 照样对它生效（它是 gate 行，`--report` 下只有错误让退出码为 1）。
+- 不在本包：离开委托的 gate 在 W12，到时它的基线就是 `history.base` 这一项；`governance.mjs` 仍自己读基线（在 `onboard` 里，不属 `check`）。
+- 测试 `test/require-base.test.mjs`：没有参数时无此行；按 ref 去重、顺序与设置名；推送后只剩找不到的；都找到时 PASS 并出说明（CLI 退出码 0 与 1）；没有检查要比时也求基线；`history` 或 `codeToDocs` 无效；profile 不是对象；没有基线时 history 文件检查与 `codeToDocs` 不拿 HEAD 比；浅克隆里合并基证明不了时这两项与本行都说明原因。原先依赖 HEAD 回退的四个测试按新行为改了：`findings.test.mjs` 的夹具补上基线分支，因而几项与基线比的检查的计数变大。
 
 **W9 在 Dex 副本上各报出一次。** 合入前每个新检查在真实项目上报出一次；自然出现不了的（如公理哈希变），在副本上临时改动造出来，并记下是造的。
 
