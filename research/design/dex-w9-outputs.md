@@ -2,7 +2,7 @@
 
 Status: open (evidence for [dex-w9-record.md](dex-w9-record.md))
 
-Each block is one run on the Dex copy: every row that is not ok, except the four the base already fails or reports (links, paths, reachable, wiring; the wiring count is kept), with up to 3 detail lines each, cut at 300 characters. Governance report runs show that section of onboard. A "core files are the pinned version" FAIL in a run is the commit pin: the docaxioms checkout had moved past c104868 (see the record). f6-* runs with a glob in ignore show that a glob matches nothing (the record's point 5). Full outputs: the Dex-w9-probes folder under Development.
+Each block is one run on the Dex copy, named after the case. It shows every row that is not ok, with up to 3 detail lines each, cut at 300 characters, except four rows the base already fails or reports: links, paths, reachable and wiring. Of those, the wiring row's count is kept; changelog-out also keeps the paths row, as the record quotes it; w9-c0 keeps the wiring line on an empty codeExtensions; natural-steps shows any row whose count differs from the base's run. Governance report runs (w4-*) show that section of onboard. A "core files are the pinned version" FAIL is the commit pin (the docaxioms checkout had moved past c104868, see the record), except in runs that changed core.* themselves (w5-core-version*, f7-*, w7-floor7-*), where it is that change. f6-* runs with a glob in ignore show that a glob matches nothing (the record's point 5). Full outputs: the Dex-w9-probes folder under Development.
 
 ## natural-steps
 
@@ -60,6 +60,7 @@ aid  a log keeps its head and its earlier records, adding new ones after or befo
 note every check that compares with a base had one (--require-base) (A6)
        note: base "origin/main" (history.base) is 0fc91b0c2c76, where HEAD meets it
 aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 150
+       docaxioms.json: codeExtensions is empty, while 469 files look like source code (docs/repairs/2026-10-03-r-review/baseline-probes/adversarial-boundary-probes.mjs, docs/repairs/2026-10-03-r-review/baseline-probes/lifecycle-probes.mjs, docs/repairs/2026-10-03-r-review/baseline-probes/release-orc
 ```
 
 ## w9-b1
@@ -85,6 +86,8 @@ aid  code and descriptions are wired: code extensions are set, and each descript
 ```text
 FAIL core files are the pinned version (A4, A6): 1
        docaxioms.json pins docaxioms commit c104868f, but the docaxioms checkout running is at 2861035f: run docaxioms update, or check out c104868f
+FAIL paths named in current documents exist (A2, A7): 1
+       docs/repairs/2026-10-31-popup-reload-loop/review-prompt.md: `docs/reviews/2026-10-31-popup-reload-loop-review/report.md` does not exist
 aid  a difference from the template that is new since the base is recorded by a decision (A0, A6, M2): 1
        docaxioms.json: {"set":"log","template":["docs/log.md"],"now":["docs/log.md","docs/releases/*.md"]} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row whose section copies this line int
 aid  what the base's entries, reachable, path prefixes and log cover does not shrink, and init.docs is kept (A3, A4, M2): 1
@@ -293,6 +296,44 @@ FAIL a decision row of the base keeps what was asked and decided, and its status
 aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
 ```
 
+## w3-file-deleted
+
+```text
+FAIL core files are the pinned version (A4, A6): 1
+       docaxioms.json pins docaxioms commit c104868f, but the docaxioms checkout running is at 52520a37: run docaxioms update, or check out c104868f
+FAIL decision numbers are unique, and every cited decision exists (A4): 1
+       docs/decisions.md (decisions.file in docaxioms.json) does not exist
+FAIL a decision row of the base keeps what was asked and decided, and its status only moves forward (A5): 1
+       docs/decisions.md: the decisions file of the base, with its 1 rows, is gone; put it back, as rows are never deleted
+aid  a current document of the base is still read, or retired into history (A3, A5, M2): 1
+       docs/decisions.md: a current document of the base is no longer at this path, and no file of its name was added to docs/history; retire it there with the banner (also when it was only renamed: the old path is retired), or put it back
+aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
+```
+
+## w3-file-linked
+
+```text
+FAIL core files are the pinned version (A4, A6): 1
+       docaxioms.json pins docaxioms commit c104868f, but the docaxioms checkout running is at 52520a37: run docaxioms update, or check out c104868f
+FAIL a decision row of the base keeps what was asked and decided, and its status only moves forward (A5): 1
+       docs/decisions.md: the decisions file is a link now, or not a file git has under this name (in a folder that is a link or a submodule, ignored, or spelled in another case); keep it a file of this repository and name it as git does, so that its rows stay comparable with the base
+aid  a current document of the base is still read, or retired into history (A3, A5, M2): 1
+       docs/decisions.md: a current document of the base is there, but not read by the checks at this path (ignored by docaxioms.json or git, under the core's folder, inside a submodule, a link, a folder, outside the repository, or spelled in other letters); keep it a current document, or retire it 
+aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 141
+```
+
+## w3-id-moved
+
+```text
+FAIL core files are the pinned version (A4, A6): 1
+       docaxioms.json pins docaxioms commit c104868f, but the docaxioms checkout running is at 52520a37: run docaxioms update, or check out c104868f
+FAIL a decision row of the base keeps what was asked and decided, and its status only moves forward (A5): 1
+       D-1: this row of the base is not in docs/decisions.md with the id prefix DEC-; the decisions file or its id prefix changed since the base, and every row must keep its id: move all the rows, and keep their ids
+aid  a difference from the template that is new since the base is recorded by a decision (A0, A6, M2): 1
+       docaxioms.json: {"set":"decisions.id","template":"D-","now":"DEC-"} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row whose section copies this line into a docaxioms-allow block (onboa
+aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
+```
+
 ## w3-log-deleted
 
 ```text
@@ -312,6 +353,26 @@ FAIL core files are the pinned version (A4, A6): 1
        docaxioms.json pins docaxioms commit c104868f, but the docaxioms checkout running is at 2861035f: run docaxioms update, or check out c104868f
 aid  a log keeps its head and its earlier records, adding new ones after or before them (A5, M2): 1
        CHANGELOG.md: its head or an earlier record changed since the base; put them back as they were, add new records after or before the earlier ones, and correct a mistake with a dated erratum at the end
+aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
+```
+
+## w3-row-deleted
+
+```text
+FAIL core files are the pinned version (A4, A6): 1
+       docaxioms.json pins docaxioms commit c104868f, but the docaxioms checkout running is at 52520a37: run docaxioms update, or check out c104868f
+FAIL decision numbers are unique, and every cited decision exists (A4): 1
+       docs/README.md: cites D-1, which is not in docs/decisions.md
+FAIL a decision row of the base keeps what was asked and decided, and its status only moves forward (A5): 1
+       D-1: this row of the base is gone; rows are never deleted: put it back, and end a decision by its status instead
+aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
+```
+
+## w3-row-moved
+
+```text
+FAIL core files are the pinned version (A4, A6): 1
+       docaxioms.json pins docaxioms commit c104868f, but the docaxioms checkout running is at 52520a37: run docaxioms update, or check out c104868f
 aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
 ```
 
@@ -337,6 +398,18 @@ aid  a difference from the template that is new since the base is recorded by a 
 aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
 ```
 
+## w3-unset
+
+```text
+FAIL core files are the pinned version (A4, A6): 1
+       docaxioms.json pins docaxioms commit c104868f, but the docaxioms checkout running is at 52520a37: run docaxioms update, or check out c104868f
+FAIL a decision row of the base keeps what was asked and decided, and its status only moves forward (A5): 1
+       docaxioms.json no longer names a decisions file (or its setting is not valid), while the base has 1 decision rows; keep naming the file, so that its rows stay comparable with the base
+aid  a difference from the template that is new since the base is recorded by a decision (A0, A6, M2): 1
+       docaxioms.json: {"set":"decisions","template":{"file":"docs/decisions.md","id":"D-"},"now":null} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row whose section copies this line into a
+aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 141
+```
+
 ## w4-core-rows
 
 ```text
@@ -345,6 +418,33 @@ governance report, read only (against the base; from is its value)
   core, listed and not judged: {"set":"core.files","files":"GUIDE.md","from":"b35f209fb917b02bae5fa8a63b4ac58cd6e070be408948df4c11881ec1b5d744","now":"81492fda89a09b5c61abbfb8ae5cf6c3e0fefd7d7bd862022db8605ecd75cfd4"}
   decision row changed: {"set":"decisions","row":"D-1","from":"D-1 | Which files are records, and which document follows the source? | The changelog and release notes are records; the architecture page follows `src/`. | active | [Settings](README.md#settings)","now":"D-1 | Which files are records, a
 180 to fix before mechanical acceptance passes
+```
+
+## w4-first-none
+
+```text
+governance report, read only (settings against the template; from is its value)
+  base files this batch changed while ["core.dir","core.files"] changed or are not valid: ["docs/README.md"]
+  note the base has no docaxioms.json, a first onboarding: settings compared with the template; the core is listed only against a base's docaxioms.json
+179 to fix before mechanical acceptance passes
+```
+
+## w4-first
+
+```text
+governance report, read only (settings against the template; from is its value)
+  looser than the template: {"set":"card.maxLines","from":45,"now":60}
+  base files this batch changed while ["card.maxLines","core.dir","core.files"] changed or are not valid: ["docs/README.md"]
+  note the base has no docaxioms.json, a first onboarding: settings compared with the template; the core is listed only against a base's docaxioms.json
+179 to fix before mechanical acceptance passes
+```
+
+## w4-invalid
+
+```text
+governance report, read only (against the base; from is its value)
+  note docaxioms.json has an invalid setting (ignore), so whether this batch changed it cannot be told
+183 to fix before mechanical acceptance passes
 ```
 
 ## w4-natural
@@ -535,6 +635,18 @@ aid  the code the base's checks read is still read: no code extension removed, n
 aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
 ```
 
+## w8-bad-codetodocs
+
+```text
+FAIL the profile has only known keys and valid values (A6): 2
+       docaxioms.json: codeToDocs[0].code must be a glob pattern or a non-empty list of glob patterns, none of them empty
+       docaxioms.json: codeToDocs[0].docs is required
+FAIL core files are the pinned version (A4, A6): 1
+       docaxioms.json pins docaxioms commit c104868f, but the docaxioms checkout running is at 52520a37: run docaxioms update, or check out c104868f
+FAIL every check that compares with a base had one (--require-base) (A6): 1
+       codeToDocs is not valid, so which bases its mappings compare with is not known
+```
+
 ## w8-deepened
 
 ```text
@@ -577,6 +689,40 @@ note code changed, but the documents mapped to it did not (A2, A6, M2)
 FAIL every check that compares with a base had one (--require-base) (A6): 2
        base "origin/nope" (history.base): base "origin/nope" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
        base "origin/release" (codeToDocs[0].base): base "origin/release" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
+```
+
+## w8-noorigin-require
+
+```text
+FAIL core files are the pinned version (A4, A6): 1
+       docaxioms.json pins docaxioms commit c104868f, but the docaxioms checkout running is at 52520a37: run docaxioms update, or check out c104868f
+note a decision row of the base keeps what was asked and decided, and its status only moves forward (A5)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+note a history file changes only in link targets, or grows by a dated erratum (A5)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+note a log keeps its head and its earlier records, adding new ones after or before them (A5, M2)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+note a current document of the base is still read, or retired into history (A3, A5, M2)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+note the core version of the base is kept and does not go down (A2, A6, M2)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+note a difference from the template that is new since the base is recorded by a decision (A0, A6, M2)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+note a size budget of the base is not raised or removed, and exempts nothing more (A3, M2)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+note what the base's entries, reachable, path prefixes and log cover does not shrink, and init.docs is kept (A3, A4, M2)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+note no protected document is hidden from the checks by ignore, .gitignore or log, and no other Markdown file newly goes unread (A3, A6, M2)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+note the core's folder, source and axioms are kept, and a pinned copy changes only with the core version (A4, A6, M2)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+note the code the base's checks read is still read: no code extension removed, none of it ignored (A2, M2)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+note code changed, but the documents mapped to it did not (A2, A6, M2)
+       note: base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
+FAIL every check that compares with a base had one (--require-base) (A6): 1
+       base "origin/main" (history.base): base "origin/main" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one
 aid  code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping (A2, M2): 140
 ```
 
