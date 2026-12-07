@@ -280,7 +280,8 @@ test("floor 6: a project in a folder of its repository is judged from the reposi
 test("floor 6: when git cannot judge the base's .gitignore, nothing is left out by it, with a note; no error", async () => {
   const bin = mkdtempSync(join(tmpdir(), "docaxioms-git-"));
   const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-  writeFileSync(join(bin, "git"), `#!/bin/sh\ncase " $* " in *" check-ignore "*) echo "fatal: refused" >&2; exit 128;; esac\nexec "${real}" "$@"\n`);
+  // It reads what it is given before it fails, as git does: a child that exits first can make the write fail (EPIPE).
+  writeFileSync(join(bin, "git"), `#!/bin/sh\ncase " $* " in *" check-ignore "*) cat >/dev/null; echo "fatal: refused" >&2; exit 128;; esac\nexec "${real}" "$@"\n`);
   chmodSync(join(bin, "git"), 0o755);
   const path = process.env.PATH;
   try {
@@ -289,7 +290,7 @@ test("floor 6: when git cannot judge the base's .gitignore, nothing is left out 
       process.env.PATH = `${bin}:${path}`;
     }, { files: { ".gitignore": "docs/c.md\n" } });
     assert.deepEqual(floors.hidden.codes, ["protected-git-ignored docs/c.md"]);
-    assert.ok(floors.hidden.notes.some((one) => /could not be judged/.test(one) && /refused/.test(one)));
+    assert.ok(floors.hidden.notes.some((one) => /could not be judged/.test(one) && /refused/.test(one)), floors.hidden.notes.join("\n"));
   } finally {
     process.env.PATH = path;
     rmSync(bin, { recursive: true, force: true });
