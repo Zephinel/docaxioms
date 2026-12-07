@@ -1,0 +1,53 @@
+# Review: W9 round 4 — the stage-2 checks reported once on a Dex copy
+
+## What I checked
+
+Read in full: `research/design/dex-w9-record.md`, `research/design/dex-w9-outputs.md` (all 56 blocks), the W9 note (`research/design/modes-impl.md:99-100`) and the W2–W8 notes it rests on, round 3 (`pi-w9-3.md`), and the code each claim rests on: `src/check.mjs` (`logFiles`, `logParts` :416-427, the log guard :1001-1026, `baseDocuments`, `ignoredBy` :62-65, `currentDocs` :271, `reachableFrom` :456-470, the decision guard :859-931, the current-document aid :1029-1081, the core-version aid :1084-1105, the wiring aid :1108-1143, N :1148-1180, `codeToDocs` aid :1224-1264), `src/decisions.mjs`, `src/floors.mjs` (all six floors, `MEANT` :23, `against`, `reacher`, `baseGitignore`), `src/governance.mjs` (`leaves`, `normal`, `unchanged`, `changedSettings`, `looserThanTemplate` :108-119, `touchedFiles` :139-149, `made` :150-216, esp. :195-197 and :211-214), `src/baseline.mjs`, `src/relaxations.mjs` (`baseline`, `differences`), `src/profile.mjs` (`isPath` :17-18, `SCHEMA`), `src/manage.mjs` (`templateProfile`), `templates/docaxioms.json`, `bin/docaxioms.mjs` (how a row's number is printed :62-68, the governance section :198-212), `src/onboarding.md` §2 and §7, `docs/decisions.md` (AD-21, AD-22), `research/迭代方案.md` (3b, `#status-moves`, `#log-records`), and the tests each row's messages rest on (`test/rewrite.test.mjs`, `test/floors.test.mjs`, `test/invariant.test.mjs`, `test/wiring.test.mjs`, `test/require-base.test.mjs`, `test/findings.test.mjs`).
+
+Could not check (outside the repository, and no git/build/test runs per the brief): `Development/Dex-w9`, `Dex-w9-origin.git`, `Dex-w9-probes`; therefore every raw-output number — 19,515 tracked files, 469 source files, 135 unreachable / 37 links / 1 path, 150 / 152 / 140 / 141 / 139 / 134 / 143 / 147 / 106, 7 release notes, 8 log aids in 11 commits, CHANGELOG lines 8 and 364, 19,120 moved files, 3.5 s / 2.4 s, the commit ids, the "只差一项" comparison with the pre-W1 code — and whether the unit tests pin each message text (I read the tests, I did not run them).
+
+## Findings
+
+**1. P2 — point 1 presents the `[Unreleased]` aid as an open design consequence, though AD-22 already decided it, and one of its options would reverse that decision.**
+`research/design/dex-w9-record.md:68-74` (point 1), with `:70-72` (the options).
+AD-22 (`docs/decisions.md:27`, owner, 2026-12-03) reads: "what comes before is the log's head, which does not change … A Keep a Changelog `## [Unreleased]` section falls in the head, so editing it is reported." `research/迭代方案.md:125` says the same and adds "升 gate 等模板与 GUIDE 写定日志格式" — which is exactly point 1's "将来要升 gate 时再拿出来看". `src/check.mjs:416-427` implements it, and the W3 note (`modes-impl.md:35`) says the log guard follows AD-22. The record's point 1 never mentions AD-22 or `#log-records`; it calls the aid a conflict with "日志只追加" and offers three options as if undecided, and the third ("让检查认一个可变的开头节", `:72`) would reverse AD-22 — the record attributes it only to "我们定下不做的那类推断". The owner reading item 1 can spend a decision on something already decided, or reverse AD-22 without being told.
+Fix: open point 1 with AD-22 / `#log-records`; say option 1 is what that decision settled (and that the log guard's move to gate is also part of it), that option 2 is a project-level profile choice, and that option 3 reverses AD-22. Keep the recommendation as it is.
+
+**2. P3 — point 6's "只要有一项设置变了（或无效）" omits the `gonePaths`-only exemption.**
+`research/design/dex-w9-record.md:79`.
+`src/governance.mjs:212`: `const sets = changed.some((set) => set !== "gonePaths") || unread(["gonePaths"]) ? changed : []` — a batch that changed only `gonePaths` prints no same-batch list. `src/onboarding.md:115` states it ("when a setting other than the paths listed as gone changed or is not valid"), and the W4 note the point cites says it too (`modes-impl.md:44`, "只变了 `gonePaths` 的不算，它豁免"). The rest of point 6 is right: `paths` is `touchedFiles(p, base)` (:139-149, :213), every base file the batch changed, not narrowed by setting; `moved` (:202-208) counts `core.dir` and the pins against the template, which has no `core` (`templates/docaxioms.json`), as `w4-first-none` shows; `log` alone makes a line through `looserThanTemplate` (:113, an array `now` is not "same"), so `changelog-out` agrees; and the option offered is a cap.
+Fix: "除只改了 `gonePaths` 之外，只要有一项设置变了（或无效）……".
+
+**3. P3 — point 5's "什么消息都没有" is contradicted by the runs it rests on.**
+`research/design/dex-w9-record.md:78`.
+The probes for that point do print messages about the same `ignore` value: `dex-w9-outputs.md:195-203` (`f6-docs_repairs___`) and `:154-162` (`f6-docs_chrome-web-store___`) each carry "a difference from the template that is new since the base is recorded by a decision … `{"set":"ignore","now":"docs/repairs/**"}`". What is missing is a message that the glob matched nothing — the substance of the point (`src/profile.mjs:17-18` accepts `*`/`**` as a path; `src/check.mjs:62-65` matches whole path segments only).
+Fix: "……profile 检查通过，文件照样被读，也没有一条消息说这个 glob 什么都没匹配（`ignore` 这项设置本身仍由 N 与 `onboard` 报出）".
+
+**4. P3 — "后果都在副本上量过" is not true of the third option.**
+`research/design/dex-w9-record.md:69`, with `:72`.
+Options 1 and 2 have measurements behind them (`natural-steps`, `changelog-out`); option 3's "consequence" is a reason (it needs an inference), not a measurement, and no probe for it exists.
+Fix: "前两项的后果在副本上量过" or drop the sentence.
+
+**5. P3 — the excerpt's "Each block is one run" is false for `natural-steps`.**
+`research/design/dex-w9-outputs.md:5` against `:7-9`.
+`natural-steps` is 11 runs merged ("check after each replayed Dex commit: the rows that differ from the base's run"), and `w9-natural` in the record (`:14`) is a branch, not a block.
+Fix: "each block is one case; `natural-steps` gives one run per replayed commit".
+
+**6. P3 — "各行的每一种消息由单元测试守住" is stronger than what the tests do.**
+`research/design/dex-w9-record.md:5`; `research/design/modes-impl.md:100`.
+The test helpers assert finding codes, not message texts (`test/rewrite.test.mjs:72`, `test/floors.test.mjs:76`, `test/invariant.test.mjs:54`); some texts share one code and only the code is asserted — the two `log-deleted` texts (`src/check.mjs:1015`), for example, are covered by `test/rewrite.test.mjs:351` as `["log-deleted"]` only, and the singular form of `md-unread` (`floors.mjs:331`) is exercised nowhere I found (`floors.test.mjs:349` asserts the plural). A message can therefore be reworded without a test failing.
+Fix: "各行的每一种消息（按 code）由单元测试守住" — or add text assertions for the texts that share a code.
+
+## Checked and sound
+
+- The unit the brief names: each of the 13 rows has a block where it reports. W3 gate (`w3-decision`, `w3-unlanded`, `w3-row-deleted`, `w3-id-moved`, `w3-file-deleted`, `w3-unset`, `w3-file-linked`, `w3-row-moved` ok), W3 log (`natural-steps`, `w3-log-old-record`, `w3-log-deleted`), W5 current document (`w5-current-doc-unread`, `w5-invariant-a`), W5 core version (`w5-core-version`, `w5-core-version-removed`), W6 wiring (`w9-c0`, `w9-b1`), W6 N (`w6-n`), floors 2/4/5/6/7/8 (`w6-n`+`w7-floor2-budget`; `f4-*`+`w7-floor4-cover`; `w7-floor5-base`+`w8-missing`; `f6-*`+`w7-floor6-*`; `f7-*`+`w7-floor7-*`; `f8-ignored`+`w7-floor8-code`), W8 `--require-base` (`w8-missing`, `w8-shallow`, `w8-noorigin-require`, `w8-bad-codetodocs`). No row is said reported and absent.
+- The number after a row is `problems.length` (`bin/docaxioms.mjs:64`), so the counts are finding counts, and the arithmetic holds: 150 = 149 `doc-unwired` + one `code-extensions-empty` (`check.mjs:1120-1121`, `w9-c0`); 149 − 140 = 9 = CHANGELOG + architecture page + 7 release notes; `changelog-out` 141 (+1 for CHANGELOG leaving `log`), `w7-floor4-cover` 147 (+7 release notes leaving `log`), `f6-docs_design.md`/`f6-logged` 139, `f6-folder` 134 (−6), `f7-dir` 143 (+3 when `docaxioms/` stops being the core), `f8-ignored` 106 code files.
+- Point 1's mechanism: `logParts` cuts at the first heading whose text holds `YYYY-MM-DD`, and `kept` requires the head to be equal and the records to be a prefix or a suffix (`check.mjs:420-427`, `:1019-1022`); AD-22 states the same rule. 8 aids from the 4th of 11 commits matches `natural-steps` exactly, and "11 个提交里 8 次" is consistent with "每个记一笔的提交都改了开头".
+- Point 2: the `codeToDocs` aid filters the changed files by the mapping's code and reports a mapped document that did not change (`check.mjs:1240-1260`); it does not look at what changed — the excerpt's 1 for the 0.2.2 release commit agrees.
+- Point 3: `log-unlisted` is one finding per file (`floors.mjs:205-208`) while `reachable`/`entries`/`pathPrefixes` and floor 6 use `sample()` in one finding (`floors.mjs:118-131`, `:316-323`) — as stated.
+- Point 4: `MEANT` (`floors.mjs:23`) ends the messages of floors 2, 4, 6, 7 and 8, except `md-unread` (`:331`) and `axioms-changed` (`:181`); the examples in the parenthesis fit floors 4 and 8 and floor 7's `core.dir`, and fit floor 2, floor 6, and floor 7's `core.source` and same-version pin change only in the second clause.
+- Point 5's substance: `ignore` accepts `*`/`**` (`profile.mjs:17-18`) while `ignoredBy` matches whole segments (`check.mjs:62-65`), so those globs match nothing and nothing says so (`f6-docs_repairs___`, `f6-docs_chrome-web-store___`); `f6-docs_repairs_` shows the trailing-slash form is rejected by the profile check.
+- Point 6's citation: the comment at `src/governance.mjs:195-197` does say the core's folder counts in a first onboarding, and `moved` (:202-208) compares against the template's absent `core`, which is why `w4-first-none` lists `docs/README.md` with `["core.dir","core.files"]`; `w4-probe` shows the list is the batch's changed base files, unrelated to which setting changed.
+- The round-3 P3s are closed: the header now names `w5-core-version` and `f7-dir`'s `core.files` lines as the probe's own change (`dex-w9-outputs.md:5`); the duplicate `w7-floor6-md-unread` block is gone; the init-only replay and the pre-W1 comparison are named as not excerpted (`:5`, record `:13`, `:17`); the note says the wiring aid and the `codeToDocs` row come from Dex itself and that wiring reports in any state (`modes-impl.md:100`); the cross-reference names `modes-impl.md` (record `:17`). The 13-row count is right (W3 2, W5 2, W6 2, W7 6, W8 1), and the one message this baseline cannot produce (`decision-status-moved`) is named with its reason (record `:62`), as is the unreachable "status is gone" text (`check.mjs:902-903`, `w3-status-gone`).
+
+P1 or worse: 0
