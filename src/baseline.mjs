@@ -83,12 +83,13 @@ function usable(text) {
  * reaches is not strictly below the version found, or none was found). The usable one is the base's own (a regular
  * file) or else the latest usable one in `git rev-list --full-history <base> -- docaxioms.json` order (`profileCommit`,
  * with a note); `profile` is what it sets and nothing else. `has`, `read` and `files` (all of them, from the project's
- * root, in one git call) look at the files of the base tree, as stored (CRLF is not changed); `decisionRows` reads the
+ * root, listed in one git call per baseline) look at the files of the base tree, as stored (CRLF is not changed), and
+ * `readListed` reads one that `files` lists, without asking first whether it is there; `decisionRows` reads the
  * decisions file there, with the baseline profile's `decisions` settings (none when it has no such key) or, when there
  * is no usable baseline profile, the current ones, and gives none when the file is not there (a note says so when the
  * settings are the baseline profile's; it is in `decisionNotes`, apart from `notes`, which every reader of the base
  * needs). The returned keys are always `state`, `base`, `ref`, `degraded`, `notes`, `decisionNotes`, `profile`,
- * `profileCommit`, `has`, `read`, `files` and `decisionRows`. A path that is not written from the project's
+ * `profileCommit`, `has`, `read`, `readListed`, `files` and `decisionRows`. A path that is not written from the project's
  * root, or a git command that fails, throws.
  */
 export function readBaseline(root, profile) {
@@ -106,7 +107,7 @@ export function readBaseline(root, profile) {
       : base
         ? `base "${ref}" was not found, or it shares no history with HEAD (in a shallow clone, fetch its history), so there is no baseline and nothing was compared with one`
         : missing;
-    return { state: "none", base: null, ref, degraded: reason, notes: [], decisionNotes: [], profile: undefined, profileCommit: undefined, has: none, read: none, files: none, decisionRows: none };
+    return { state: "none", base: null, ref, degraded: reason, notes: [], decisionNotes: [], profile: undefined, profileCommit: undefined, has: none, read: none, readListed: none, files: none, decisionRows: none };
   }
   const notes = [];
   // What a reader of the base's decision rows needs to know, apart from what every reader of the base does.
@@ -147,6 +148,7 @@ export function readBaseline(root, profile) {
   if (found && settings && !inTree(root, base, settings.file)) {
     decisionNotes.push(`the baseline profile${profileCommit === base ? "" : `, from ${profileCommit.slice(0, 12)},`} names ${settings.file} as the decisions file, which is not a file in the base tree, so the base has no decision rows`);
   }
+  let listed;
   return {
     state,
     base,
@@ -157,10 +159,11 @@ export function readBaseline(root, profile) {
     profile: found,
     profileCommit,
     has: (path) => inTree(root, base, path),
-    files: () => git(root, ["ls-tree", "-r", "-z", base, "--", "."]).out.split("\0")
+    files: () => (listed ??= git(root, ["ls-tree", "-r", "-z", base, "--", "."]).out.split("\0")
       .filter((entry) => /^100(?:644|755) blob /.test(entry))
-      .map((entry) => entry.slice(entry.indexOf("\t") + 1)),
+      .map((entry) => entry.slice(entry.indexOf("\t") + 1))).slice(),
     read: (path) => readAt(root, base, path),
+    readListed: (path) => git(root, ["show", `${base}:./${path}`]).out,
     decisionRows: () => {
       const text = settings && readAt(root, base, settings.file);
       return text === undefined || !settings ? [] : parseDecisionRows(parseMarkdown(text), settings);

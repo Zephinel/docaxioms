@@ -240,8 +240,8 @@ inRepo("a base profile with a byte order mark or CRLF line endings is usable", (
 
 inRepo("without a baseline every reading method throws, and the keys are those of a baseline", ({ root }) => {
   const baseline = readBaseline(root, PROFILE);
-  assert.deepEqual(Object.keys(baseline).sort(), ["base", "decisionNotes", "decisionRows", "degraded", "files", "has", "notes", "profile", "profileCommit", "read", "ref", "state"]);
-  for (const method of [() => baseline.has("a.md"), () => baseline.read("a.md"), () => baseline.files(), () => baseline.decisionRows()]) assert.throws(method, /there is no baseline/);
+  assert.deepEqual(Object.keys(baseline).sort(), ["base", "decisionNotes", "decisionRows", "degraded", "files", "has", "notes", "profile", "profileCommit", "read", "readListed", "ref", "state"]);
+  for (const method of [() => baseline.has("a.md"), () => baseline.read("a.md"), () => baseline.readListed("a.md"), () => baseline.files(), () => baseline.decisionRows()]) assert.throws(method, /there is no baseline/);
 });
 
 inRepo("in a shallow clone at the base, a profile that is not usable there is degraded, not a search that found nothing", ({ dir, root, write, commit, push }) => {
