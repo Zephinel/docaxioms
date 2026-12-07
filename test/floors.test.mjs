@@ -90,6 +90,7 @@ test("a first onboarding has no base profile: what init wrote is no change, and 
     assert.deepEqual(floors[key].codes, [], key);
     assert.ok(floors[key].notes.some((one) => /first onboarding/.test(one) && /not a change/.test(one)), key);
   }
+  assert.ok(floors.budgets.notes.some((one) => /so each size budget was not compared/.test(one)));
 });
 
 test("without a base, every floor that compares only says why; a base that is not valid is unknown", async () => {
@@ -175,6 +176,11 @@ test("floor 4: init.docs written for the folder the base's template was already 
   assert.deepEqual(floors.coverage.codes, []);
   const other = await run(() => ({ ...PROFILE, init: { docs: "documentation" } }), { base: unwritten });
   assert.deepEqual(other.coverage.codes, ["init-docs-changed docaxioms.json"]);
+  // Not written, the folder is inferred from decisions.file: one that is not valid leaves it unknown, not "docs".
+  const decisions = { file: "documentation/decisions.md", id: "D-" };
+  const invalid = await run(() => ({ ...unwritten, decisions: { ...decisions, file: 123 } }), { base: { ...unwritten, decisions }, files: { "documentation/decisions.md": "# D\n" } });
+  assert.deepEqual(invalid.coverage.codes, []);
+  assert.ok(invalid.coverage.notes.some((one) => /^decisions\S* is not valid/.test(one)), invalid.coverage.notes.join("\n"));
 });
 
 test("floor 4: a log of the base taken out of log, and init.docs changed, are named; a moved folder is named too", async () => {
@@ -221,6 +227,9 @@ test("floor 6: ignore that leaves out a protected document is named", async () =
   assert.deepEqual(ignored.hidden.codes, ["protected-ignored docs/b.md"]);
   // An agent file anywhere, and an entry, are protected wherever they are.
   const agents = await run(({ put }) => { put("pkg/AGENTS.md", "# Pkg\n"); return { ...PROFILE, ignore: ["pkg"] }; });
+  // A setting floor 6 does not read being invalid does not stop it.
+  const capless = await run(() => ({ ...PROFILE, card: { file: "CURRENT.md", maxLines: 45, maxChars: "many" }, ignore: ["docs/b.md"] }));
+  assert.deepEqual(capless.hidden.codes, ["protected-ignored docs/b.md"]);
   assert.deepEqual(agents.hidden.codes, ["protected-ignored pkg/AGENTS.md"]);
 });
 
@@ -300,6 +309,11 @@ test("floor 6: the scratch repository is removed after use, and a base profile t
     if (before === undefined) delete process.env.TMPDIR;
     rmSync(temp, { recursive: true, force: true });
   }
+  // A temporary folder that cannot be made is an error of the check, not git's failure to judge.
+  await assert.rejects(run(() => { process.env.TMPDIR = join(temp, "gone"); }, { files: { ".gitignore": "docs/c.md\n" } }).finally(() => {
+    process.env.TMPDIR = before;
+    if (before === undefined) delete process.env.TMPDIR;
+  }), /ENOENT/);
   const unusable = await run(() => ({ ...PROFILE, ignore: ["docs/b.md"] }), { base: { ...PROFILE, entries: 5 } });
   assert.deepEqual(unusable.hidden.codes, []);
   assert.ok(unusable.hidden.notes.some((one) => /no usable docaxioms\.json/.test(one)));
