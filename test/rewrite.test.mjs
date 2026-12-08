@@ -100,7 +100,7 @@ for (const [name, from, to] of [
   ["a link target in a row from before the landed section", "[the note](a.md)", "[the note](notes/a.md)"],
   ["the landing", "| active | [design](design.md#cache) |", "| active | [arch](arch.md#cache) |"],
   ["the padding and the order of rows", "| D-4 | Port default | 9090 | withdrawn | - |\n| D-5 | Name | weather | superseded by D-2 | - |", "| D-5 |   Name | weather | superseded by D-2 | - |\n| D-4 | Port default | 9090 | withdrawn | - |"],
-  ["a sixth cell (By comes with W11)", "| 8080 | partly superseded (the default by D-4) | [design](design.md#port) |", "| 8080 | partly superseded (the default by D-4) | [design](design.md#port) | owner |"],
+  ["a sixth cell that says owner, the By an empty one reads as", "| 8080 | partly superseded (the default by D-4) | [design](design.md#port) |", "| 8080 | partly superseded (the default by D-4) | [design](design.md#port) | owner |"],
 ]) {
   test(`changing ${name} passes`, async () => {
     const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", from, to));
