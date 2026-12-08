@@ -10,7 +10,8 @@ import test from "node:test";
 import { check, project, withoutFences } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
 import { hashSourceSlice, syncPins } from "../src/pins.mjs";
-import { usableProfile, withoutNulls } from "../src/profile.mjs";
+import { profileProblems, usableProfile, withoutNulls } from "../src/profile.mjs";
+import { differences } from "../src/relaxations.mjs";
 
 const CLI_PY = "# ADR-2: the cache is kept on disk (design 1.1)\ndef ttl():\n    return 3600\n";
 const CLI_PIN = hashSourceSlice(CLI_PY, 2, 3).short;
@@ -717,6 +718,26 @@ test("an invalid setting that limits its object, such as core.dir or an exempt l
   // Left with core.files but no core.dir, the check would look for LAW.md at the root and count law/ as current.
   assert.deepEqual(results.filter((r) => r.name !== results[0].name && (r.problems.length || r.errors.length)).map((r) => r.name), []);
   assert.equal(usableProfile({ evolutionary: { phrases: ["used to"], exempt: [""] } }).evolutionary, undefined);
+});
+
+test("autonomy takes only direct, balanced or delegated; any other value is dropped, so direct is read", () => {
+  for (const value of ["direct", "balanced", "delegated", null]) assert.deepEqual(profileProblems({ autonomy: value }), []);
+  for (const value of ["Balanced", "autonomous", "", " direct", 1, true, ["balanced"]]) {
+    assert.deepEqual(profileProblems({ autonomy: value }), ['docaxioms.json: autonomy must be one of "direct", "balanced" or "delegated"'], JSON.stringify(value));
+    assert.deepEqual(usableProfile({ autonomy: value }), {});
+    assert.deepEqual(differences({}, usableProfile({ autonomy: value })), differences({}, {}));
+  }
+});
+
+test("autonomy is a difference only when it is above the template's, which is direct when not written", () => {
+  const line = (template, now) => differences(template, now).filter((one) => one.set === "autonomy");
+  assert.deepEqual(line({}, {}), []);
+  assert.deepEqual(line({}, { autonomy: "direct" }), []);
+  assert.deepEqual(line({}, { autonomy: "balanced" }), [{ set: "autonomy", now: "balanced" }]);
+  assert.deepEqual(line({ autonomy: "balanced" }, { autonomy: "balanced" }), []);
+  assert.deepEqual(line({ autonomy: "balanced" }, { autonomy: "delegated" }), [{ set: "autonomy", now: "delegated" }]);
+  assert.deepEqual(line({ autonomy: "delegated" }, { autonomy: "balanced" }), []);
+  assert.deepEqual(line({ autonomy: "balanced" }, { autonomy: "direct" }), []);
 });
 
 test("a project's own x- values are passed on unchanged, even ones that cannot be copied", () => {

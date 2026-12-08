@@ -14,7 +14,7 @@ const PROFILE = "docaxioms.json";
 // (mode-agreed §5).
 const OWN = (path) => path[0] === "core" || path[0] === "codeExtensions";
 // What a setting not set stands for, as the checks take it: an exemption pattern not set is "^$", which exempts nothing.
-const DEFAULTS = { reachable: "^docs/", pathExempt: "^$", codeDocExempt: "^$", "decisions.citeExempt": "^$", "history.base": "origin/main" };
+const DEFAULTS = { autonomy: "direct", reachable: "^docs/", pathExempt: "^$", codeDocExempt: "^$", "decisions.citeExempt": "^$", "history.base": "origin/main" };
 // The kinds of value the profile schema reads as a set of names: one name or a list, in any order, a name twice once.
 const NAMES = ["globs", "patterns", "files", "folders", "texts", "strings"];
 
@@ -108,7 +108,7 @@ function changedSettings(against, current) {
 function looserThanTemplate(template, current) {
   const same = (line) => {
     const path = line.set.split(".");
-    // An exemption pattern spelt out as its default "^$" is no line.
+    // A setting spelt out as its default, such as an exemption pattern "^$" or autonomy "direct", is no line.
     if (DEFAULTS[line.set] !== undefined) return unchanged(path, at(template, path), at(current, path), true, true);
     return isSet(path) && typeof line.now === "string" && normal(path, at(template, path)).includes(normal(path, line.now)[0]);
   };
