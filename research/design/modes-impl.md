@@ -110,6 +110,18 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 
 **W12 底线禁令、切换与同批规则。** 完整实现 mode-agreed 第 3 节底线 1–8 与同批规则、balanced-agreed 第 2 节（底线 1 与切换）、第 3 节（`init.docs` 锁）、第 4 节（底线 5 与新仓库）。作用域：底线禁令看当前值 ∈ {balanced, delegated}；**切换检查单独判，看基线值 ∈ {balanced, delegated} 且当前值不同**，含退回 direct 的那一批。在 W7 的比较之上加模式判断，不另写一套比较。
 
+实现（2026-12-08）：
+- 级别随模式：检查的 `level` 可以是项目的函数（`check.mjs` 的 `levelOf`；检查都跑不了时按 gate，反正报错）。`floors.mjs` 的 `floorLevel`：当前值 ∈ {balanced, delegated} 为 gate，否则 aid；底线 2、4、5、7（含 W5 的版本检查，移进 `floors.mjs` 的 `coreVersionKept`）、8 用它。底线 6 用 `protectedLevel`：首次接入时只作报告（mode-agreed 第 3 节）。底线 6 拆成两行：受保护文档那一行随模式；“没有检查读的其余 .md”另成一行，三种模式都是 aid（同一次计算，按项目缓存）。
+- 首次接入：direct 下照 W7 只说明；非 direct 下底线 2、3、4 以模板代基线 profile（mode-agreed 第 3 节“首次接入对照模板”），作 gate。底线 7 对模板无可比（模板不带 core），底线 8 照 W7 只说明。
+- 新检查，都只在当前值 ∈ {balanced, delegated} 时判（direct 下由 N 与治理报告看得见，这几行不出东西也不出说明）：底线 3 `exemptionsKept`（三个豁免正则新设或改写，改窄也算，写成 `^$` 与没写相同，删掉不算；`garden.exempt` 新增成员；`exemption-written`、`garden-exempt-added`）；底线 4 的角色键 `rolesKept`（`card.file`、`decisions` 的 file/id/landedSection、`research` 的 dir/items、`history` 的 dir/banner/erratum，基线写了的不许删改，基线没写的补上不算；`role-changed`）；同批规则 `sameBatchKept`（见下）。消息都写出路：owner 在同一批让项目离开该模式，再照 direct 放宽。
+- 底线 5：非 direct 下不在 git 仓库报 `not-in-git`；显式的 `history.base` 解析不了时，非 direct 下零提交也报 `base-unresolved`（balanced-agreed 第 4 节），direct 照 W7 只在有提交时报。
+- 底线 7：非 direct 下 profile 设了 `core` 而没有 `core.version` 报 `core-version-missing`，有无基线都判；基线有版本而删了的仍只报 `core-version-removed`。
+- 底线 1 `modeAuthorized`（`authority.mjs`，gate）：当前值 ∈ {balanced, delegated} 时，`recorded()` 的 `delegations` 为空报 `mode-unauthorized`；显式 owner 的 active 行收着别的 autonomy 行报 `mode-other`。有无基线、首次接入都判。两条有效委托由 W11 的 `decision-delegation-many` 报，这里不重复。
+- 切换 `modeLeft`（gate）：基线 profile 的值 ∈ {balanced, delegated} 且当前值不同（含 direct）时，本批须有一条新增、显式 `By: owner` 的行（`mode-left-unowned`），基线的委托行（`relaxations.mjs` 的 `baseDelegations`：基线 active、显式 owner、在基线树的落点收着 `{"set":"autonomy","now":<基线值>}`）现在须是 `superseded` 或 `partly superseded`（`mode-left-unsuperseded`）；取代行须是本批新增、显式 owner 的，由 W11 的 By 规则判。基线行被删由 W3 报，这里跳过。拿不到基线只出说明（`--require-base` 由 W8 的 `history.base` 一项失败）；基线 profile 不可用时说明看不出。
+- 同批规则：N 里（`differences(模板, 当前)` 减去基线的，与 W6 同一算法）由 agent 行收下的行（任一收下它的行是 agent 行即算，mode-agreed 第 5 节），`gonePaths` 除外，与本批改或删的基线文件（治理报告的 `touchedFiles`，导出共用；profile 本身除外）相交时报 `same-batch-relaxed`。“影响的路径”按读它的检查匹配文件的方式在基线树上展开：`ignore` 一项按 `ignoredBy`，`garden.exempt` 与 `budgets.exempt` 成员按 glob，预算行按它的 `files`，卡的上限按卡文件；其余设置从值看不出触及哪些文件，算触及全部，所以 agent 不能在改了任何基线文件的一批里收下它们（记录行本身就改决策文件），只能由 owner 收下：漏列只会更严，不会放过。首次接入、基线 profile 不可用时算不出 N，只出说明。balanced 下 agent 行不收任何放宽（W11），这条实际只在 delegated 下有对象。
+- 不在本包：N 升 gate（W13）；GUIDE、接入指南（`src/onboarding.md` 第 7 节仍写“review aids”，描述的是 direct）、模板与 README 的模式文字（W17）。
+- 测试 `test/modes.test.mjs`：三种模式下各底线的级别与真阳性；不受保护的 .md 在 delegated 下仍是 aid；`onboard` 在 delegated 下因底线失败、direct 下不失败；底线 1 的未授权、空 By、owner 只批了 balanced 而值改成 delegated、撤回后、首次接入与无基线；底线 3 的新设、改窄、`^$`、删除与 direct；角色键的改、删、补；底线 5 的不在 git 与零提交；底线 7 的缺版本；首次接入时底线 2、3 对模板作 gate、底线 6 只报告、direct 不比；切换到 direct 与 balanced 的合法写法、委托行没被取代、被 agent 行取代、进入模式不算；同批规则的命中、不触及、owner 收下、`gonePaths`、看不出范围的设置；检查都跑不了时级别仍是字符串。15 条测试在旧代码上都失败。
+
 **W13 N 在非 direct 下升 gate。** 完整实现 balanced-agreed 第 3 节第 1、2、3、5 条（第 4 条 `init.docs` 锁在 W12，验收单第 5 行在 W15）。AD-16 与迭代方案 `#confirmed` 的收尾归 W17。
 
 **W14 交互式 `init`。** 完整实现 balanced-agreed 第 5 节（顺序、两问、选择器、取消、旗标、落盘、测试；“接入指南”一条的文字归 W17），另：

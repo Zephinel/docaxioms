@@ -4,7 +4,7 @@
 import { found, recordedIn, settingName } from "./check.mjs";
 import { citing, decisionRows, pairs, rewrittenRows, statusForm } from "./decisions.mjs";
 import { invalidSettings } from "./profile.mjs";
-import { notCompared } from "./relaxations.mjs";
+import { baseDelegations, canonical, notCompared } from "./relaxations.mjs";
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const none = (notes = []) => ({ findings: [], notes, checked: 0 });
@@ -15,6 +15,15 @@ const sample = (names) => names.slice(0, 5).join(", ") + (names.length > 5 ? ` (
 
 /** The decision rows, or undefined where there is no decisions file to read (the decision numbers check says so). */
 const rowsOf = (p) => (p.profile.decisions && p.isFile(p.profile.decisions.file) ? decisionRows(p) : undefined);
+
+/**
+ * Whether a row is new in this batch, with a base profile: the base has no row with its id; when the base's decisions
+ * file holds no row, its id does not appear in it (mode-agreed §3).
+ */
+function newness(baseline, before, paired, was) {
+  const baseText = !before.length && was?.file && baseline.has(was.file) ? baseline.read(was.file) : "";
+  return (row) => !paired.has(row) && (before.length > 0 || !new RegExp(citing(escape(row.name))).test(baseText));
+}
 
 /** Each row whose By cell is of no form, and each row with more cells than its table's header. */
 export function byWritten(p) {
@@ -84,9 +93,7 @@ export function byRules(p) {
   const was = (baseline.profile ?? p.profile).decisions;
   const paired = pairs(before, rows);
   if (baseline.state === "profile") {
-    // A row is new when the base has no row with its id; when the base's file holds no row, when its id is not in it.
-    const baseText = !before.length && was?.file && baseline.has(was.file) ? baseline.read(was.file) : "";
-    const isNew = (row) => !paired.has(row) && (before.length > 0 || !new RegExp(citing(escape(row.name))).test(baseText));
+    const isNew = newness(baseline, before, paired, was);
     const changed = new Set(rewrittenRows(before, rows, was?.id, id).filter(({ change }) => change === "cells" || change === "by").map(({ now }) => now));
     for (const row of rows.filter((one) => isNew(one) || changed.has(one))) {
       if (row.byForm?.kind === "agent") {
@@ -152,4 +159,68 @@ export function byRules(p) {
     }
   }
   return { findings, notes, checked: rows.length };
+}
+
+/** Whether what decisions record can be read: a setting it reads that is not valid leaves it unknown, as N reads it (A6). */
+const unreadable = (p) => invalidSettings(p.given).filter((path) => !notCompared(path));
+
+/**
+ * Floor 1, under balanced or delegated mode, with a base or without one: an active row whose By is written owner
+ * records `{"set":"autonomy","now":<mode>}`, and no row whose By is written owner records another mode
+ * (balanced-agreed §2). Two delegations are the By rules' to report.
+ */
+export function modeAuthorized(p) {
+  if (p.unknown(["autonomy"]).length) return none(["autonomy is not valid, so whether the owner decided the mode was not checked"]);
+  const mode = p.profile.autonomy;
+  if (!DELEGATING.has(mode)) return none();
+  const invalid = unreadable(p);
+  if (invalid.length) return none([`${invalid.map(settingName).join(", ")} is not valid, so whether the owner decided the mode was not checked`]);
+  const record = recordedIn(p);
+  const line = canonical({ set: "autonomy", now: mode });
+  const file = p.profile.decisions?.file;
+  const findings = [];
+  if (!record.delegations.length) {
+    findings.push(found("mode-unauthorized", `docaxioms.json: autonomy is ${mode}, and no active decision row whose By is owner records ${line}; the mode holds only once the owner decides it: record it with a row of the owner (By: owner) whose landing copies that line into a docaxioms-allow block (onboard --guide), or set autonomy back`, "docaxioms.json"));
+  }
+  for (const { row, keys } of record.rows.filter(({ row: one }) => explicit(one))) {
+    for (const key of keys.filter((one) => modeLine(one) && one !== line)) {
+      findings.push(found("mode-other", `${row.name}: its landing records ${key}, and the mode is ${mode}; one mode is decided at a time: supersede this row, or take that line out of its landing`, file, row.line));
+    }
+  }
+  return { findings, notes: [], checked: 1 + record.rows.length };
+}
+
+/**
+ * Leaving a mode (balanced-agreed §2): where the base's mode is balanced or delegated and the mode now is another,
+ * including direct, this batch adds a row whose By is written owner, and each delegation of the base is now superseded
+ * (wholly or in part). The By rules hold that a row of the base is superseded by a new row, and the owner's by the
+ * owner's. Without a base this cannot be told; `check --require-base` fails then.
+ */
+export function modeLeft(p) {
+  if (p.unknown(["autonomy"]).length) return none(["autonomy is not valid, so whether this change leaves a mode was not checked"]);
+  const baseline = p.baseline();
+  const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+  if (baseline.state === "none") return none(notes);
+  if (baseline.state === "first") return none(notes);
+  if (!baseline.profile) return none([...notes, "the base has no usable docaxioms.json, so whether this change leaves balanced or delegated mode is not known"]);
+  const [was, mode] = [baseline.profile.autonomy ?? "direct", p.profile.autonomy ?? "direct"];
+  if (!DELEGATING.has(was) || was === mode) return none(notes);
+  const rows = rowsOf(p) ?? [];
+  const before = baseline.decisionRows();
+  const paired = pairs(before, rows);
+  const isNew = newness(baseline, before, paired, baseline.profile.decisions);
+  const file = p.profile.decisions?.file ?? "docaxioms.json";
+  const findings = [];
+  if (!rows.some((row) => isNew(row) && explicit(row))) {
+    findings.push(found("mode-left-unowned", `docaxioms.json: the mode went from ${was} to ${mode}, and no new decision row whose By is owner decides it; only the owner changes the mode: add a row of the owner (By: owner) that decides the change and supersedes the delegation`, file));
+  }
+  const now = new Map([...paired].map(([row, old]) => [old, row]));
+  const prefix = p.profile.decisions?.id;
+  for (const old of baseDelegations(p, baseline, was, before)) {
+    const row = now.get(old);
+    // A row of the base that is gone is the decision guard's to report.
+    if (!row || ["superseded", "partly"].includes(statusForm(row.statusText ?? "", prefix)?.kind)) continue;
+    findings.push(found("mode-left-unsuperseded", `${row.name}: the owner's delegation for ${was} mode at the base, and the mode is now ${mode}: mark it superseded by the new row of the owner that decides the change`, file, row.line));
+  }
+  return { findings, notes, checked: 1 };
 }

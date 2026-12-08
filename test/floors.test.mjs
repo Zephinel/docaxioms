@@ -16,7 +16,8 @@ const FLOORS = {
   budgets: "a size budget of the base is not raised or removed, and exempts nothing more",
   coverage: "what the base's entries, reachable, path prefixes and log cover does not shrink, and init.docs is kept",
   base: "history.base names a base that resolves, not one counted from HEAD",
-  hidden: "no protected document is hidden from the checks by ignore, .gitignore or log, and no other Markdown file newly goes unread",
+  hidden: "no protected document is hidden from the checks by ignore, .gitignore or log",
+  unread: "no other Markdown file newly goes unread, left out by ignore or git",
   core: "the core's folder, source and axioms are kept, and a pinned copy changes only with the core version",
   code: "the code the base's checks read is still read: no code extension removed, none of it ignored",
 };
@@ -345,10 +346,10 @@ test("floor 6: a document of the base made a log is named; a new file made a log
 
 test("floor 6: any other Markdown file newly left out is named in one line; one the base left out is not", async () => {
   const notes = await run(({ put }) => { put("notes/n.md", "# N\n"); put("notes/m.md", "# M\n"); return { ...PROFILE, ignore: ["notes"] }; });
-  assert.deepEqual(notes.hidden.codes, ["md-unread docaxioms.json"]);
-  assert.match(notes.hidden.messages[0], /2 Markdown files/);
+  assert.deepEqual([notes.hidden.codes, notes.unread.codes], [[], ["md-unread docaxioms.json"]]);
+  assert.match(notes.unread.messages[0], /2 Markdown files/);
   const old = await run(({ put }) => { put("notes/n.md", "# N\n"); }, { base: { ...PROFILE, ignore: ["notes"] } });
-  assert.deepEqual(old.hidden.codes, []);
+  assert.deepEqual([old.hidden.codes, old.unread.codes], [[], []]);
 });
 
 test("floor 6: in a first onboarding the template stands for the base's profile, so init's log is no change", async () => {
