@@ -1,9 +1,10 @@
 // Who decided a decision row, by its By cell, and what the agent may decide (mode-agreed §2, balanced-agreed §2). The
 // form of the cell is an aid and the read-time gate runs in every mode; the rest runs where the base's mode or the
 // current one is balanced or delegated. By is what the row says, not a proof (A6).
-import { actualPath, found, movingFiles } from "./check.mjs";
+import { found, recordedIn, settingName } from "./check.mjs";
 import { citing, decisionRows, pairs, rewrittenRows, statusForm } from "./decisions.mjs";
-import { recorded } from "./relaxations.mjs";
+import { invalidSettings } from "./profile.mjs";
+import { notCompared } from "./relaxations.mjs";
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const none = (notes = []) => ({ findings: [], notes, checked: 0 });
@@ -23,7 +24,7 @@ export function byWritten(p) {
   const findings = rows.flatMap((row) => [
     ...(row.byForm ? [] : [found("decision-by-invalid", `${row.name}: its By "${row.byText}" is not one of: empty or owner (the owner decided), agent (${id}<n>) (the agent decided under the owner's delegation ${id}<n>)`, file, row.line)]),
     ...(row.columns !== undefined && row.width > row.columns
-      ? [found("decision-by-unheaded", `${row.name}: the row has ${row.width} cells and its table's header ${row.columns}, so ${row.columns < 6 ? "the header has no By column: add By as its sixth cell, after Landing" : "the cells past the header are not part of the table: remove them"}`, file, row.line)]
+      ? [found("decision-by-unheaded", `${row.name}: the row has ${row.width} cells and its table's header has ${row.columns}, so ${row.columns === 5 ? "the header has no By column: add By as its sixth cell, after Landing" : "the cells past the header are not part of the table: remove them"}`, file, row.line)]
       : []),
   ]);
   return { findings, notes: [], checked: rows.length };
@@ -51,8 +52,9 @@ export function agentFounded(p) {
  * The By rules where the base's mode or the current one is balanced or delegated: a new or changed row says who made
  * it, and one of the agent names the current delegation (with a base profile); a mode line only from a row whose By is
  * written owner; one delegation at most; under balanced, no row of the agent records an allowed line; a row of the base
- * newly superseded by a new row, one of the owner by a row whose By is written owner; one newly withdrawn by the owner
- * or under the current delegation.
+ * newly superseded by a new row, and a row of the owner (one of the base whose By is not the agent's, a new one whose By
+ * is written owner) by a row whose By is written owner; a row of the base newly withdrawn by the owner or under the
+ * current delegation.
  */
 export function byRules(p) {
   const rows = rowsOf(p);
@@ -61,15 +63,20 @@ export function byRules(p) {
   const baseline = p.baseline();
   const mode = p.profile.autonomy ?? "direct";
   const baseMode = baseline.state === "profile" ? baseline.profile.autonomy ?? "direct" : baseline.state === "first" ? "direct" : undefined;
-  const notes = [...(baseline.degraded ? [baseline.degraded] : [])];
+  const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes, ...baseline.decisionNotes];
   if (!DELEGATING.has(mode) && !DELEGATING.has(baseMode)) {
-    return none(baseMode === undefined ? [`the base's mode is not known (it has no usable profile, or could not be read), so the By rules ran by the current mode, direct, which has none`] : []);
+    return none([...notes, ...(baseMode === undefined ? ["the base's mode is not known (it has no usable profile, or could not be read), and the current one is direct, so the By rules of balanced and delegated mode did not run"] : [])]);
   }
-  const identity = (path) => actualPath(p.root, path) ?? path;
-  const record = recorded(p, movingFiles(p, identity), identity);
+  // What decisions record is read as N reads it: a setting it reads that is not valid leaves it unknown (A6).
+  const invalid = invalidSettings(p.given).filter((path) => !notCompared(path));
+  if (invalid.length) return none([...notes, `${invalid.map(settingName).join(", ")} is not valid, so the By rules were not checked`]);
+  const record = recordedIn(p);
   const findings = [];
   const say = (code, row, message) => findings.push(found(code, `${row.name}: ${message}`, file, row.line));
-  const delegation = `an active row whose By is owner and whose landing records {"set":"autonomy","now":"${mode}"}`;
+  // Under direct mode, which a batch leaving delegation is in, the owner decides and there is no delegation.
+  const undelegated = (ref) => (mode === "direct"
+    ? `the mode is now direct, where the owner decides and the agent has no delegation`
+    : `${ref} is not now the owner's delegation for ${mode} mode (an active row whose By is owner and whose landing records {"set":"autonomy","now":"${mode}"})`);
 
   const before = baseline.state === "none" ? [] : baseline.decisionRows();
   const was = (baseline.profile ?? p.profile).decisions;
@@ -81,13 +88,15 @@ export function byRules(p) {
     const changed = new Set(rewrittenRows(before, rows, was?.id, id).filter(({ change }) => change === "cells" || change === "by").map(({ now }) => now));
     for (const row of rows.filter((one) => isNew(one) || changed.has(one))) {
       if (row.byForm?.kind === "agent") {
-        if (!record.delegations.includes(row.byForm.ref)) say("decision-agent-undelegated", row, `a new or changed row of the agent names ${row.byForm.ref}, which is not now the owner's delegation for ${mode} mode (${delegation})`);
+        if (!record.delegations.includes(row.byForm.ref)) say("decision-agent-undelegated", row, `a new or changed row of the agent names ${row.byForm.ref}, but ${undelegated(row.byForm.ref)}; ${mode === "direct" ? "write owner in its By cell for a decision of the owner" : "the agent decides only under that delegation"}`);
       } else if (!explicit(row)) {
-        say("decision-by-missing", row, `a new or changed row says who decided it under ${mode === "direct" ? `the base's ${baseMode}` : mode} mode: write owner in its By cell, or agent (${id}<n>) for a decision of the agent under the owner's delegation ${id}<n>`);
+        say("decision-by-missing", row, mode === "direct"
+          ? `a new or changed row, in a change leaving the base's ${baseMode} mode, says who decided it: write owner in its By cell`
+          : `a new or changed row under ${mode} mode says who decided it: write owner in its By cell, or agent (${id}<n>) for a decision of the agent under the owner's delegation ${id}<n>`);
       }
     }
   } else {
-    const unwritten = rows.filter((row) => row.by === "").map((row) => row.name);
+    const unwritten = rows.filter((row) => row.byText === "").map((row) => row.name);
     if (unwritten.length) notes.push(`there is no base profile, so new rows cannot be told from earlier ones, and rows without a By are read as the owner's: ${sample(unwritten)}`);
   }
 
@@ -105,32 +114,36 @@ export function byRules(p) {
     }
   }
 
-  // A status names a row by `by <id>`.
-  const namedBy = (status, prefix) => [...(status ?? "").matchAll(new RegExp(`\\bby (${escape(prefix)}\\d+)(?![\\w-])`, "g"))].map((match) => match[1]);
-  if (before.length) {
-    for (const old of before) {
-      const now = paired.get(old);
-      if (!now || !old.landed || !now.landed || (old.bare[3] ?? "") === (now.bare[3] ?? "")) continue;
-      const to = statusForm(now.statusText ?? "", id);
-      const from = statusForm(old.status ?? "", was.id);
-      const ofOwner = old.byForm?.kind !== "agent";
-      for (const by of namedBy(now.statusText, id).filter((one) => !namedBy(old.status, was.id).includes(one))) {
-        const named = rows.filter((one) => one.name === by);
-        if (!named.length) continue;
-        if (named.some((one) => paired.has(one))) say("decision-superseded-by-old", now, `is now superseded by ${by}, a row the base has; a row is superseded by a row new in the same change`);
-        else if (ofOwner && !named.some(explicit)) say("decision-superseded-unowned", now, `a decision of the owner is now superseded by ${by}, whose By is not written owner; only the owner supersedes the owner's decision`);
-      }
-      if (to?.kind === "withdrawn" && from?.kind !== "withdrawn") {
-        if (!ofOwner && !record.delegations.includes(old.byForm.ref)) say("decision-withdrawn-undelegated", now, `a decision of the agent under ${old.byForm.ref} is withdrawn, which is not now the owner's delegation for ${mode} mode; supersede it with a new row instead`);
-        if (ofOwner && !/^withdrawn \(.*\bby owner\b/i.test(now.statusText)) say("decision-withdrawn-unowned", now, `a decision of the owner is withdrawn; say in its status that the owner withdrew it, as in withdrawn (<when>, by owner: <why>)`);
-      }
+  // The rows a status says supersede it: the id of `superseded by <id>`, each `by <id>` in the parts of `partly
+  // superseded (…)`; none for any other status.
+  const supersededBy = (status, prefix) => {
+    const form = statusForm(status ?? "", prefix);
+    if (form?.kind === "superseded") return [status.slice("superseded by ".length)];
+    if (form?.kind !== "partly") return [];
+    return [...form.parts.matchAll(new RegExp(`\\bby (${escape(prefix)}\\d+)(?![\\w-])`, "g"))].map((match) => match[1]);
+  };
+  for (const now of rows.filter((one) => one.landed)) {
+    const old = paired.get(now);
+    const ofBase = old && old.landed;
+    // A row of the base names only what it newly names; parts it gave already, only while it stays partly superseded.
+    if (ofBase && (old.bare[3] ?? "") === (now.bare[3] ?? "")) continue;
+    const kept = ofBase && statusForm(old.status ?? "", was.id)?.kind === "partly" && statusForm(now.statusText ?? "", id)?.kind === "partly"
+      ? supersededBy(old.status, was.id) : [];
+    // A row of the base is the owner's unless it names the agent; a new one, only where its By is written owner.
+    const ofOwner = ofBase ? old.byForm?.kind !== "agent" : explicit(now);
+    for (const by of supersededBy(now.statusText, id).filter((one) => !kept.includes(one))) {
+      const named = rows.filter((one) => one.name === by);
+      if (!named.length) continue;
+      if (ofBase && named.some((one) => paired.has(one))) say("decision-superseded-by-old", now, `is now superseded by ${by}, a row the base has; a row of the base is superseded by a row new in the same change`);
+      else if (ofOwner && !named.some(explicit)) say("decision-superseded-unowned", now, `a decision of the owner is superseded by ${by}, whose By is not written owner; only the owner supersedes the owner's decision`);
     }
-  } else {
-    for (const row of rows.filter((one) => one.landed && explicit(one))) {
-      for (const by of namedBy(row.statusText, id)) {
-        const named = rows.filter((one) => one.name === by);
-        if (named.length && !named.some(explicit)) say("decision-superseded-unowned", row, `a decision whose By is written owner is superseded by ${by}, whose By is not; only the owner supersedes it`);
-      }
+    if (!ofBase) continue;
+    const to = statusForm(now.statusText ?? "", id);
+    if (to?.kind !== "withdrawn" || statusForm(old.status ?? "", was.id)?.kind === "withdrawn") continue;
+    if (old.byForm?.kind === "agent") {
+      if (!record.delegations.includes(old.byForm.ref)) say("decision-withdrawn-undelegated", now, `a decision of the agent under ${old.byForm.ref} is withdrawn, but ${undelegated(old.byForm.ref)}; supersede it with a new row instead`);
+    } else if (!/^withdrawn \(.*\bby owner\b/i.test(now.statusText)) {
+      say("decision-withdrawn-unowned", now, `a decision of the owner is withdrawn; say in its status that the owner withdrew it, as in withdrawn (<when>, by owner: <why>)`);
     }
   }
   return { findings, notes, checked: rows.length };

@@ -180,16 +180,16 @@ function heldAtBase(p, baseline, row, atBase, inBase) {
  * under delegated mode and when the decision it names is a delegation for that mode; a row whose By is of no form
  * records nothing. A delegation for a mode is an active row whose By is written `owner` and that records
  * `{"set":"autonomy","now":<mode>}`. Paths are compared as `identity` gives them. Returns { lines: canonical line ->
- * ids, notes, rows, delegations, mode }: `rows` is each active row with the lines it would record by its place
+ * ids, notes, rows, delegations, mode, holders }: `rows` is each active row with the lines it would record by its place
  * (`keys`, canonical) whoever made it, `delegations` the names of the delegations for the current mode (`mode`, the
- * profile's `autonomy`, direct when not set).
+ * profile's `autonomy`, direct when not set), `holders` each recorded line's rows.
  */
 export function recorded(p, moving, identity) {
   const lines = new Map();
   const notes = [];
   const { decisions } = p.profile;
   const mode = p.profile.autonomy ?? "direct";
-  if (!decisions || !p.isFile(decisions.file)) return { lines, notes, rows: [], delegations: [], mode };
+  if (!decisions || !p.isFile(decisions.file)) return { lines, notes, rows: [], delegations: [], mode, holders: new Map() };
   const current = new Set(p.currentDocs.map(identity));
   const rows = decisionRows(p);
   const baseline = p.baseline();
@@ -224,18 +224,24 @@ export function recorded(p, moving, identity) {
     .filter(({ row, keys }) => explicit(row) && keys.includes(canonical({ set: "autonomy", now: mode })) && mode !== "direct")
     .map(({ row }) => row.name);
   const records = ({ row }, key) => (row.byForm?.kind === "owner" && (explicit(row) || !modeLine(key)))
-    || (row.byForm?.kind === "agent" && mode === "delegated" && delegations.includes(row.byForm.ref));
+    || (row.byForm?.kind === "agent" && !modeLine(key) && mode === "delegated" && delegations.includes(row.byForm.ref));
+  // The rows that record each line, apart from their names, which two rows may share.
+  const holders = new Map();
   for (const one of active) {
-    for (const key of one.keys) if (records(one, key)) lines.set(key, (lines.get(key) ?? new Set()).add(one.row.name));
+    for (const key of one.keys) {
+      if (!records(one, key)) continue;
+      lines.set(key, (lines.get(key) ?? new Set()).add(one.row.name));
+      holders.set(key, [...(holders.get(key) ?? []), one.row]);
+    }
   }
   for (const { name, target, lines: under } of unheld) {
     const left = [...new Set(under.filter(({ key }) => !lines.has(key)).map(({ written }) => written))];
     if (!left.length) continue;
     const [one, it] = left.length === 1 ? ["this line is not one", "it"] : ["these lines are not ones", "them"];
-    notes.push(`${name}: a row of the base records only the lines its landing held at the base, and under ${target} ${one} it recorded at the base: ${left.join(" ")}; record ${it} with a new decision row, or take ${it} out of this block`);
+    notes.push(`${name}: a row of the base records only the lines its landing held at the base, and under ${target} ${one} it recorded at the base: ${left.join(" ")}; record ${it} with a new decision row of the owner (By: owner; under delegated mode, a row of the agent under the delegation records ${it} too), or take ${it} out of this block`);
   }
   // A row that links one heading twice says so once.
-  return { lines, notes: [...new Set(notes)], rows: active, delegations, mode };
+  return { lines, notes: [...new Set(notes)], rows: active, delegations, mode, holders };
 }
 
 /**
@@ -247,7 +253,6 @@ export function recorded(p, moving, identity) {
 export function relaxations(p, moving, identity) {
   const { template, inferred } = baseline(p);
   const found = recorded(p, moving, identity);
-  const makers = new Map(found.rows.map(({ row }) => [row.name, row]));
   const pending = [];
   const recordedLines = [];
   const by = new Set();
@@ -260,8 +265,9 @@ export function relaxations(p, moving, identity) {
     }
     count += 1;
     for (const id of ids) by.add(id);
-    const decisions = [...ids].sort().map((name) => ({ name, by: makers.get(name).byText }));
-    recordedLines.push({ line: JSON.stringify(one), decisions, agent: [...ids].some((name) => makers.get(name).byForm?.kind === "agent") });
+    const rows = found.holders.get(canonical(one));
+    const decisions = rows.map((row) => ({ name: row.name, by: row.byText })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    recordedLines.push({ line: JSON.stringify(one), decisions, agent: rows.some((row) => row.byForm?.kind === "agent") });
   }
   return { pending, recorded: { count, by: [...by].sort() }, recordedLines, notes: found.notes, inferred };
 }

@@ -69,11 +69,12 @@ function bareCells(cells, md) {
 
 /**
  * The text of each By cell as it reads: its Markdown as inline text, without formatting, link targets or HTML (so
- * without comments), in one parse. A cell is put after a word so that nothing in it starts a block.
+ * without comments), in one parse with the document's definitions (`definitionsOf`), as a table cell reads them. A
+ * cell is put after a word so that nothing in it starts a block.
  */
-function byTexts(cells) {
-  const tree = parseMarkdown(cells.map((cell) => `x ${cell}`).join("\n\n")).tree;
-  return tree.children.map((node) => toString(node, { includeHtml: false }).slice(2).trim());
+function byTexts(cells, md) {
+  const tree = parseMarkdown([...cells.map((cell) => `x ${cell}`), ...definitionsOf(md)].join("\n\n")).tree;
+  return tree.children.slice(0, cells.length).map((node) => toString(node, { includeHtml: false }).slice(2).trim());
 }
 
 /**
@@ -189,7 +190,7 @@ export function parseDecisionRows(md, { id, landedSection }) {
   let at = 0;
   for (const row of rows) { row.bare = bare.slice(at, at + row.cells.length); at += row.cells.length; }
   const written = rows.filter((row) => row.by !== "");
-  const texts = written.length ? byTexts(written.map((row) => row.by)) : [];
+  const texts = written.length ? byTexts(written.map((row) => row.by), md) : [];
   for (const row of rows) row.byText = "";
   written.forEach((row, index) => { row.byText = texts[index]; });
   for (const row of rows) row.byForm = byForm(row.byText, id);

@@ -293,3 +293,115 @@ test("a direct project on both sides runs none of the mode's By rules", async ()
   const out = await run(addRow(row("D-4", "")), { profile: direct, baseProfile: direct });
   assert.deepEqual([out.rules.codes, out.rules.notes], [[], []]);
 });
+
+test("a status names who supersedes it only as superseded or partly superseded: a withdrawal's reason names nobody", async () => {
+  const d3 = (status) => ({ swap }) => swap("docs/decisions.md", "| D-3 | Port | 8080 | active |", `| D-3 | Port | 8080 | ${status} |`);
+  let out = await run((tools) => { addRow(row("D-4", "agent (D-1)"))(tools); d3("withdrawn (2026-12-07, by owner: replaced by D-4)")(tools); });
+  assert.deepEqual(out.rules.codes, []);
+  out = await run(d3("withdrawn (2026-12-07, by owner: made moot by D-2)"));
+  assert.deepEqual(out.rules.codes, []);
+});
+
+test("a partial supersession becoming whole names its rows again: by a row of the base, it fails", async () => {
+  const files = { "docs/decisions.md": TABLE.replace("| D-3 | Port | 8080 | active |", "| D-3 | Port | 8080 | partly superseded (the default by D-2) |") };
+  let out = await run(({ swap }) => swap("docs/decisions.md", "partly superseded (the default by D-2)", "superseded by D-2"), { files });
+  assert.deepEqual(out.rules.codes, ["decision-superseded-by-old"]);
+  // Adding a part keeps the part already given.
+  out = await run(({ swap }) => swap("docs/decisions.md", "(the default by D-2) | [design](design.md#port) | |\n", `(the default by D-2, the range by D-4) | [design](design.md#port) | |\n${row("D-4", "owner")}`), { files });
+  assert.deepEqual(out.rules.codes, []);
+});
+
+test("a new row of the owner superseded in the same change is superseded by a row of the owner too", async () => {
+  const out = await run((tools) => {
+    addRow(row("D-4", "owner", "superseded by D-5"), row("D-5", "agent (D-1)"))(tools);
+    tools.swap("docs/decisions.md", "| D-3 | Port | 8080 | active |", "| D-3 | Port | 8080 | superseded by D-4 |");
+  });
+  assert.deepEqual(out.rules.codes, ["decision-superseded-unowned"]);
+  assert.match(out.rules.messages[0], /^D-4: /);
+});
+
+test("a row of the agent never records a mode line, also where it lands beside the delegation", async () => {
+  const files = { "docs/decisions.md": `${TABLE}`.replace("| D-3 | Port | 8080 | active | [design](design.md#port) | |", "| D-3 | Port | 8080 | active | [design](design.md#port) | |\n| D-4 | Mode too | x | active | [design](design.md#mode) | agent (D-1) |"), "docs/design.md": design().replace("D-1 sets the mode.", "D-1 sets the mode, and D-4 follows.") };
+  const out = await run(() => {}, { files, withOnboard: true });
+  assert.deepEqual(out.rules.codes, ["decision-mode-unowned"]);
+  assert.deepEqual(out.onboard.recordedLines.find((one) => one.line === MODE("delegated")).decisions, [{ name: "D-1", by: "owner" }]);
+});
+
+test("By reads with the document's definitions: a reference link and a footnote", async () => {
+  const defined = ({ swap }) => swap("docs/decisions.md", "| D-9 | Units | metric |\n", "| D-9 | Units | metric |\n\n[p]: design.md\n\n[^1]: The owner said so.\n");
+  for (const by of ["[agent (D-1)][p]", "owner[^1]"]) {
+    const out = await run((tools) => { addRow(row("D-4", by))(tools); defined(tools); });
+    assert.deepEqual([out.form.codes, out.founded.codes, out.rules.codes], [[], [], []], by);
+  }
+  // The same maker written another way is no change.
+  const out = await run((tools) => {
+    defined(tools);
+    tools.swap("docs/decisions.md", "| agent (D-1) |", "| [agent (D-1)][p] |");
+  });
+  assert.deepEqual(out.guard, []);
+});
+
+test("leaving delegation, a new row of the agent is told that the owner decides now", async () => {
+  const direct = { ...PROFILE, autonomy: undefined };
+  const out = await run(addRow(row("D-4", "agent (D-1)")), { profile: direct, baseProfile: PROFILE });
+  assert.deepEqual(out.rules.codes, ["decision-agent-undelegated"]);
+  assert.match(out.rules.messages[0], /the mode is now direct, where the owner decides.*write owner in its By cell/);
+});
+
+test("an id prefix such as # reads in By and in a status", async () => {
+  const hash = (text) => text.replace(/D-(\d)/g, "#$1");
+  const profile = { ...PROFILE, decisions: { ...PROFILE.decisions, id: "#" } };
+  const files = { "docs/decisions.md": hash(TABLE), "docs/design.md": hash(design()) };
+  let out = await run(({ swap }) => swap("docs/decisions.md", "| #3 | Port | 8080 | active | [design](design.md#port) | |\n", `| #3 | Port | 8080 | superseded by #4 | - | |\n${hash(row("D-4", "agent (#1)"))}`), { profile, files });
+  assert.deepEqual([out.form.codes, out.founded.codes, out.rules.codes], [[], [], ["decision-superseded-unowned"]]);
+  out = await run(({ swap }) => swap("docs/decisions.md", "| #3 | Port | 8080 | active | [design](design.md#port) | |\n", `| #3 | Port | 8080 | active | [design](design.md#port) | |\n${hash(row("D-4", "agent (#3)"))}`), { profile, files });
+  assert.deepEqual(out.rules.codes, ["decision-agent-undelegated"]);
+});
+
+test("a base profile that is not usable, or no base at all: rows are not told new from old, and the base's notes are said", async () => {
+  let out = await run(addRow(row("D-4", "")), { baseProfile: null, files: { "docaxioms.json": "{" } });
+  assert.deepEqual(out.rules.codes, []);
+  assert.match(out.rules.notes.join("\n"), /there is no base profile/);
+  const nowhere = { ...PROFILE, history: { ...PROFILE.history, base: "nowhere" } };
+  out = await run(addRow(row("D-4", "")), { profile: nowhere, baseProfile: nowhere });
+  assert.deepEqual(out.rules.codes, []);
+  assert.match(out.rules.notes.join("\n"), /nowhere/);
+  // Direct now and the base's mode not known: said, with why.
+  const direct = { ...nowhere, autonomy: undefined };
+  out = await run(() => {}, { profile: direct, baseProfile: direct });
+  assert.match(out.rules.notes.join("\n"), /nowhere[\s\S]*the base's mode is not known/);
+});
+
+test("a setting recorded() reads that is not valid leaves the By rules unchecked, with a note", async () => {
+  const out = await run(addRow(row("D-4", "")), { profile: { ...PROFILE, ignore: "vendor" } });
+  assert.deepEqual(out.rules.codes, []);
+  assert.match(out.rules.notes.join("\n"), /ignore is not valid, so the By rules were not checked/);
+});
+
+test("a row wider than a six-cell header has cells outside the table", async () => {
+  const out = await run(addRow(row("D-4", "owner").replace(/\n$/, " extra |\n")));
+  assert.deepEqual(out.form.codes, ["decision-by-unheaded"]);
+  assert.match(out.form.messages[0], /has 6, so the cells past the header are not part of the table/);
+});
+
+test("a row whose By is of no form records nothing", async () => {
+  const direct = { ...PROFILE, autonomy: undefined, ignore: ["vendor"] };
+  const files = { "docs/decisions.md": TABLE.replace("| D-3 | Port | 8080 | active | [design](design.md#port) | |", "| D-3 | Port | 8080 | active | [design](design.md#cache) | the boss |"), "docs/design.md": design("delegated", block(IGNORE)).replace("D-2 keeps it on disk.", "D-2 and D-3 keep it on disk.") };
+  const out = await run(() => {}, { profile: direct, baseProfile: direct, files, withOnboard: true });
+  assert.ok(out.onboard.pending.includes(IGNORE));
+});
+
+test("a changed row of the agent names the current delegation; a line held by the owner and the agent is the agent's too", async () => {
+  let out = await run(({ swap }) => swap("docs/decisions.md", "| agent (D-1) |", "| agent (D-3) |"));
+  assert.deepEqual([out.guard, out.rules.codes], [["decision-by-changed"], ["decision-agent-undelegated"]]);
+  const delegated = { ...PROFILE, ignore: ["vendor"] };
+  const files = { "docs/decisions.md": TABLE.replace("| D-3 | Port | 8080 | active | [design](design.md#port) | |", "| D-3 | Port | 8080 | active | [design](design.md#cache) | |"), "docs/design.md": design("delegated", block(IGNORE)).replace("D-2 keeps it on disk.", "D-2 and D-3 keep it on disk.") };
+  out = await run(() => {}, { profile: delegated, files, withOnboard: true });
+  assert.deepEqual(out.onboard.recordedLines.find((one) => one.line === IGNORE), { line: IGNORE, decisions: [{ name: "D-2", by: "agent (D-1)" }, { name: "D-3", by: "" }], agent: true });
+});
+
+test("a delegation of the base whose landing now holds another mode records only what it held: the agent has no delegation", async () => {
+  const balanced = { ...PROFILE, autonomy: "balanced" };
+  const out = await run((tools) => { tools.put("docs/design.md", design("balanced")); addRow(row("D-4", "agent (D-1)"))(tools); }, { profile: balanced, baseProfile: PROFILE });
+  assert.deepEqual(out.rules.codes, ["decision-agent-undelegated"]);
+});
