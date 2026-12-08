@@ -11,6 +11,7 @@ import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { findBase, readBaseline } from "./baseline.mjs";
 import { citing, decisionRows, rewrittenRows, statusForm } from "./decisions.mjs";
+import { agentFounded, byRules, byWritten } from "./authority.mjs";
 import { baseRefSound, budgetsKept, codeKept, coreKept, coverageKept, protectedRead } from "./floors.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { clash, isAddress, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
@@ -432,6 +433,20 @@ const startsAt = (text, part) => text.startsWith(part) && (!part || text.length 
 const endsAt = (text, part) => text.endsWith(part) && (!part || text.length === part.length || text[text.length - part.length - 1] === "\n");
 
 /** Identify K3 description documents (excluding pinned core files, decisions, logs, plans, research, history, stage card, and explicit exemptions). */
+/**
+ * What the project's decisions record (`recorded()`), with paths compared as they are on disk and the files init
+ * renamed that are still to retire recording nothing, as onboard has it; worked out once per project.
+ */
+const recordedOnce = new WeakMap();
+export function recordedIn(p) {
+  if (!recordedOnce.has(p)) {
+    const identity = (path) => actualPath(p.root, path) ?? path;
+    const moving = new Set(Object.values(p.profile.init?.replaced ?? {}).filter((to) => p.present(to) && !p.inHistory(to)).map(identity));
+    recordedOnce.set(p, recorded(p, moving, identity));
+  }
+  return recordedOnce.get(p);
+}
+
 export function descriptionDocs(p, extraExempt = []) {
   const { core, decisions, research, card } = p.profile;
   const coreDir = core?.dir ?? "";
@@ -902,6 +917,10 @@ const CHECKS = [
             ? `${row.name}: its status went from "${row.status}" to "${status}"; a status moves only forward: active may become superseded, partly superseded or withdrawn; partly superseded may add parts after its own, or become superseded or withdrawn; a bare withdrawn may gain its when and why; superseded and withdrawn are final, and nothing goes back to active. Put the status back, and record a correction or a revival as a new decision`
             : `${row.name}: its status "${row.status}" is gone; put the status cell back${now.landed ? "" : `, and keep the row from ${settings.landedSection ?? "the landed section"} on`}`, table, now.line);
         }
+        if (change === "by") {
+          const named = (one) => (one.byForm?.kind === "owner" ? "the owner" : one.byForm ? `the agent under ${one.byForm.ref}` : `"${one.by}"`);
+          return found("decision-by-changed", `${row.name}: its By went from ${named(row)} to ${named(now)}; who decided a row does not change: put it back, and record a correction as a new decision`, table, now.line);
+        }
         return found("decision-rewritten", row.landed
           ? `${row.name}: what was asked or what was decided changed since the base; put them back as they were, and record a change as a new decision${statusForm(now.status ?? "", settings.id)?.kind === "active" ? " that supersedes this one" : ""}`
           : `${row.name}: this row from before the landed section changed since the base; put it back as it was (only its link targets may change), and record a change as a new decision`, table, now.line);
@@ -911,6 +930,27 @@ const CHECKS = [
       }
       return { findings, notes, checked: before.length };
     },
+  },
+
+  {
+    name: "a decision row's By cell is empty, owner or agent (<id>), within its table's header",
+    axioms: "A0, A6",
+    level: "aid",
+    run: byWritten,
+  },
+
+  {
+    name: "a decision the agent made names a decision of the owner, not itself",
+    axioms: "A0, M1",
+    level: "gate",
+    run: agentFounded,
+  },
+
+  {
+    name: "under balanced or delegated mode, a decision says who made it, and the agent decides only under the owner's delegation",
+    axioms: "A0, A5, M1",
+    level: "gate",
+    run: byRules,
   },
 
   {
@@ -1155,11 +1195,9 @@ const CHECKS = [
       // not valid leaves both unknown (A6).
       const invalid = invalidSettings(p.given).filter((path) => !notCompared(path));
       if (invalid.length) return { findings: [], notes: [...said, `${invalid.map(settingName).join(", ")} is not valid, so the differences from the template were not compared`], checked: 0 };
-      const identity = (path) => actualPath(p.root, path) ?? path;
-      // A file init renamed that is still to retire records nothing, as onboard has it. What decisions record is said in
-      // every state, as onboard says it (the base's decisions file is the old rows' check to note).
-      const moving = new Set(Object.values(p.profile.init?.replaced ?? {}).filter((to) => p.present(to) && !p.inHistory(to)).map(identity));
-      const record = recorded(p, moving, identity);
+      // What decisions record is said in every state, as onboard says it (the base's decisions file is the old rows'
+      // check to note).
+      const record = recordedIn(p);
       const notes = [...said, ...record.notes];
       if (baseline.state === "none") return { findings: [], notes, checked: 0 };
       if (baseline.state === "first") return { findings: [], notes: [...notes, "the base has no docaxioms.json, a first onboarding, so no difference from the template is new since a base profile; onboard lists the ones still to confirm"], checked: 0 };
@@ -1169,7 +1207,7 @@ const CHECKS = [
       const before = new Set(differences(template, baseline.profile).map(canonical));
       const now = differences(template, p.profile);
       const findings = now.filter((one) => !before.has(canonical(one)) && !record.lines.has(canonical(one))).map((one) => found("difference-unrecorded",
-        `docaxioms.json: ${JSON.stringify(one)} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row whose section copies this line into a docaxioms-allow block (onboard --guide, step 7), or undo it`, "docaxioms.json"));
+        `docaxioms.json: ${JSON.stringify(one)} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row of the owner (By: owner${one.set === "autonomy" ? "" : "; under delegated mode, a row of the agent under the delegation records it too"}) whose section copies this line into a docaxioms-allow block (onboard --guide, step 7), or undo it`, "docaxioms.json"));
       return { findings, notes, checked: now.length };
     },
   },
