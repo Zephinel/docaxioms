@@ -383,6 +383,20 @@ inProject("a new project has nothing for the owner to confirm, whatever its fold
   assert.deepEqual([out.failing, out.pending, out.recorded, out.inferred], [[], [], { count: 0, by: [] }, undefined]);
 });
 
+inProject("autonomy above direct is listed against a template without it; direct, written or not, is not", async (project) => {
+  init(project.root, null);
+  for (const value of [undefined, "direct"]) assert.deepEqual(await pendingAfter(project, (p) => { p.autonomy = value; }), []);
+  for (const value of ["balanced", "delegated"]) {
+    assert.deepEqual(await pendingAfter(project, (p) => { p.autonomy = value; }), [{ set: "autonomy", now: value }]);
+  }
+  // A value docaxioms does not know is an invalid setting, not a mode: it is not taken for direct without a word.
+  project.set((p) => { p.autonomy = "Balanced"; });
+  const out = await project.run();
+  assert.match(out.failing.map((one) => one.message).join("\n"), /autonomy must be one of "direct", "balanced" or "delegated"/);
+  // It leaves the comparison with the template unknown, rather than read as direct.
+  assert.deepEqual([out.pending, out.recorded], [null, null]);
+});
+
 inProject("what is looser than the template is listed, and what is stricter is not", async (project) => {
   init(project.root, null);
   assert.deepEqual(await pendingAfter(project, (p) => {

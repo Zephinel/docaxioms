@@ -34,6 +34,8 @@ const KINDS = {
   renames: [(value) => isObject(value) && Object.entries(value).every(([from, to]) => isPath(from) && isPath(to)), "an object that maps each file's path to the path it was renamed to"],
   hashes: [(value) => isObject(value) && Object.entries(value).every(([file, hash]) => isPath(file) && isString(hash) && /^[0-9a-f]{64}$/.test(hash)), "an object that maps each file path to its SHA-256 hash (64 lowercase hex characters)"],
   headings: [(value) => isObject(value) && Object.values(value).every(isText), "an object that maps section numbers to non-empty headings (for example { \"1.2\": \"### 1.2\" })"],
+  // Who may decide what (mode-agreed §2, balanced-agreed §1): only these values, so a misspelt one is not read as a mode.
+  autonomy: [(value) => ["direct", "balanced", "delegated"].includes(value), "one of \"direct\", \"balanced\" or \"delegated\""],
 };
 
 // Field suffixes: `!` marks a required field. `^` marks an optional field that limits what the rest of its object covers
@@ -62,6 +64,7 @@ export const SCHEMA = {
   evolutionary: { phrases: "texts", exempt: "globs^" },
   garden: { exempt: "globs" },
   projectChecks: "file",
+  autonomy: "autonomy",
 };
 
 // Each problem records `path`, where it is (a list of keys and indexes), and `drop`, the part that usableProfile
