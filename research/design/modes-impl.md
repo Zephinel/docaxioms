@@ -134,7 +134,7 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 - 第 5 条：保证范围照实写在检查的注释里（有可用基线 profile 时新差异不登记过不去；不追溯存量 pending；`By: owner` 是声明不是证明）。GUIDE、接入指南与 README 的文字归 W17（`src/onboarding.md` 第 7 节仍写 N 是 review aid，描述的是 direct）。
 - 测试（`test/modes.test.mjs` 末尾一组）：做完标准第 4 条的输入（模板 45、基线 60、当前 50 不登记）balanced、delegated 下失败且失败只来自 N，direct 下是 aid；owner 行收下三种模式都过，agent 行在 delegated 下过、balanced 下仍在 N 里；基线行落点新塞的行在 delegated 下失败；基线已 pending 的与撤回委托后回到 pending 的不失败；首次接入、没有基线只出说明。前一、三、五条在旧代码上失败，另两条守住 W11 已给的归属。`test/by.test.mjs` 的 N 级别随模式。
 - 第 1 轮复审两方都无 P1（[pi-w13-1.md](pi-w13-1.md)、[gemini-w13-1.md](gemini-w13-1.md)），循环停在这里。之后补了两方 P2 的测试缺口：进入 balanced（基线 direct）时 N 是 gate、基线已 pending 的不升、模式行只由显式 owner 收下且消息不提 agent 行，退回 direct 时是 aid；`onboard` 的 `failing` 在非 direct 下含 N、direct 下不含；基线 profile 不可用时 N 是只出说明的 gate，`autonomy` 无效时是只出说明的 aid；owner 行收下的测试加了 direct，balanced 下 agent 行一支与 pending 一条断言级别是 gate，这些断言在旧代码上失败；`wiring.test.mjs` 的夹具写明不设模式所以 N 是 aid（Pi P3）。N 的消息加一句：记下它不解除底线或同批规则自己的失败，出路见它们的消息（Pi P3）。
-- 已知边界（Pi P2，未改）：基线提交上的 profile 不可用时，W2 照 mode-agreed 第 8 节“坏 JSON 进了 main 后往回找”取最近一个可用版本作基线 profile 并出说明；那之后、基线之前才出现的差异在 N 里算新的，非 direct 下失败。这是规格定下的基线 profile，W12 的底线在同一状态下同样失败；只为 N 改判会让两处读法不一。
+- 已知边界（Pi P2，未改）：基线提交上的 profile 不可用时，W2 照 mode-agreed 第 8 节“坏 JSON 进了 main 后往回找”取最近一个可用版本作基线 profile 并出说明；那之后、基线之前才出现的差异在 N 里算新的，非 direct 下失败。这是规格定下的基线 profile，W12 的底线在同一状态下同样失败；只为 N 改判会让两处读法不一。owner 2026-12-08 定：保留为已知边界，不改。
 
 **W14 交互式 `init`。** 完整实现 balanced-agreed 第 5 节（顺序、两问、选择器、取消、旗标、落盘、测试；“接入指南”一条的文字归 W17），另：
 - 菜单的解释文案逐条覆盖该节要求（谁定技术方向、agent 做什么、什么总回到人、适合谁；非 direct 两项的 Git 基线与“底线不能由 agent 放宽”；balanced 的“其余放宽也须 owner 确认”）；第二问说明这是新结构的位置、不是搬旧文档；`NO_COLOR` 与 `TERM=dumb`。
