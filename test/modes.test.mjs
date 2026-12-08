@@ -1,6 +1,7 @@
 // W12: the floors forbid under balanced or delegated mode and are aids under direct mode (mode-agreed §3,
 // principle-agreed §3); floor 1, the owner's decision of the mode (balanced-agreed §2); leaving a mode; the same-batch
-// rule. The comparisons themselves are W7's (floors.test.mjs).
+// rule. The comparisons themselves are W7's (floors.test.mjs). W13: N, a difference from the template new since the
+// base that no decision records, fails under balanced or delegated mode (balanced-agreed §3).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -27,6 +28,7 @@ const CHECKS = {
   mode: "under balanced or delegated mode, an active decision of the owner records the mode, and no other mode is recorded",
   left: "a change that leaves balanced or delegated mode is decided by the owner in a new row that supersedes the delegation",
   rules: "under balanced or delegated mode, a decision says who made it, and the agent decides only under the owner's delegation",
+  n: "a difference from the template that is new since the base is recorded by a decision",
 };
 const HASH = (digit) => digit.repeat(64);
 const GUIDE = "# Guide\n";
@@ -504,4 +506,79 @@ test("same batch: the card's caps reach the card, an exempt member reaches what 
 test("the checks that run only under balanced or delegated mode are aids under direct mode, where they find nothing", async () => {
   const out = await run(() => direct, { base: direct });
   for (const key of ["exemptions", "roles", "batch"]) assert.deepEqual([out[key].level, out[key].codes], ["aid", []], key);
+});
+
+// --- W13: N as a gate ----------------------------------------------------------------------------------------------
+
+const TIGHTER = JSON.stringify({ set: "card.maxLines", template: 45, now: 50 });
+const at60 = (profile) => ({ ...profile, card: { file: "CURRENT.md", maxLines: 60 } });
+const at50 = (profile) => ({ ...profile, card: { file: "CURRENT.md", maxLines: 50 } });
+const modeFiles = (mode) => (mode === "balanced" ? { "docs/design.md": design("balanced") } : {});
+
+test("N alone: a value tightened since the base but still looser than the template, not recorded, fails under balanced and delegated, and is an aid under direct", async () => {
+  for (const [mode, profile] of [["delegated", PROFILE], ["balanced", as("balanced")], ["direct", direct]]) {
+    const out = await run(() => at50(profile), { base: at60(profile), files: modeFiles(mode) });
+    assert.deepEqual([out.n.level, out.n.codes], [mode === "direct" ? "aid" : "gate", ["difference-unrecorded"]], mode);
+    // No floor is weakened: the failure comes from N alone.
+    assert.deepEqual(failing(out.results), mode === "direct" ? [] : [CHECKS.n], mode);
+  }
+});
+
+test("N recorded: by the owner in every mode; by the agent under the delegation only under delegated mode", async () => {
+  const recordedBy = (mode, by) => ({ swap, put }) => {
+    swap("docs/decisions.md", DELEGATION, DELEGATION + row("D-7", by));
+    put("docs/design.md", design(mode, `D-7 tightens the card.\n\n${block(TIGHTER)}`));
+    return at50(mode === "balanced" ? as("balanced") : PROFILE);
+  };
+  for (const mode of ["delegated", "balanced"]) {
+    const base = at60(mode === "balanced" ? as("balanced") : PROFILE);
+    const owner = await run(recordedBy(mode, "owner"), { base, files: modeFiles(mode) });
+    assert.deepEqual([owner.n.codes, failing(owner.results)], [[], []], mode);
+    const agent = await run(recordedBy(mode, "agent (D-1)"), { base, files: modeFiles(mode) });
+    if (mode === "delegated") assert.deepEqual([agent.n.codes, failing(agent.results)], [[], []], mode);
+    else {
+      // Under balanced the agent records no relaxation: the line stays in N, and the By rules name the row.
+      assert.deepEqual(agent.n.codes, ["difference-unrecorded"]);
+      assert.ok(agent.rules.codes.includes("decision-agent-relaxes"));
+    }
+  }
+});
+
+test("N under delegated: a row of the base does not record a line put under its landing in this change", async () => {
+  const out = await run(({ put }) => {
+    put("docs/design.md", design("delegated").replace(`${block(MODE("delegated"))}`, block(MODE("delegated"), TIGHTER)));
+    return at50(PROFILE);
+  }, { base: at60(PROFILE) });
+  assert.deepEqual([out.n.level, out.n.codes], ["gate", ["difference-unrecorded"]]);
+  assert.ok(out.n.notes.some((one) => one.startsWith("D-1:") && one.includes(TIGHTER)), out.n.notes.join("\n"));
+});
+
+test("N does not raise what was pending at the base, also a line of the agent once its delegation is gone", async () => {
+  // Pending at the base, and still pending.
+  let out = await run(() => at60(PROFILE), { base: at60(PROFILE), withOnboard: true });
+  assert.deepEqual([out.n.codes, failing(out.results)], [[], []]);
+  assert.ok(out.onboard.pending.includes(JSON.stringify({ set: "card.maxLines", template: 45, now: 60 })));
+  // The agent recorded a line under delegated mode; the owner now sets balanced, so the line goes back to pending.
+  const LOOSER = JSON.stringify({ set: "card.maxLines", template: 45, now: 60 });
+  const files = {
+    "docs/decisions.md": table(row("D-7", "agent (D-1)")),
+    "docs/design.md": design("delegated", `D-7 loosens the card.\n\n${block(LOOSER)}`),
+  };
+  out = await run(({ swap, put }) => {
+    swap("docs/decisions.md", DELEGATION, row("D-1", "owner", "superseded by D-8", "[design](design.md#mode)") + row("D-8", "owner", "active", "[design](design.md#other)"));
+    put("docs/design.md", design("delegated", `D-7 loosens the card.\n\n${block(LOOSER)}`, `D-8 sets balanced.\n\n${block(MODE("balanced"))}`));
+    return at60(as("balanced"));
+  }, { base: at60(PROFILE), files, withOnboard: true });
+  assert.deepEqual(out.n.codes, []);
+  assert.ok(!failing(out.results).includes(CHECKS.n));
+  assert.ok(out.onboard.pending.includes(LOOSER));
+});
+
+test("N under delegated mode in a first onboarding or without a base only says why it was not worked out", async () => {
+  const first = await run(() => at50(PROFILE), { base: null });
+  assert.deepEqual([first.n.level, first.n.codes], ["gate", []]);
+  assert.ok(first.n.notes.some((one) => /first onboarding/.test(one)), first.n.notes.join("\n"));
+  const none = await run(() => at50(PROFILE), { git: false });
+  assert.deepEqual([none.n.level, none.n.codes], ["gate", []]);
+  assert.ok(none.n.notes.some((one) => /which differences from the template are new was not worked out/.test(one)), none.n.notes.join("\n"));
 });

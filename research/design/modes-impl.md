@@ -126,6 +126,14 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 
 **W13 N 在非 direct 下升 gate。** 完整实现 balanced-agreed 第 3 节第 1、2、3、5 条（第 4 条 `init.docs` 锁在 W12，验收单第 5 行在 W15）。AD-16 与迭代方案 `#confirmed` 的收尾归 W17。
 
+实现（2026-12-08）：
+- N 这一行（W6 的 `difference-unrecorded`）的级别改用 `floorLevel`：当前值 ∈ {balanced, delegated} 为 gate，否则 aid。算法不变：`differences(T, 当前)` 减去 `differences(T, 基线 profile)`，同一个模板对象，按 canonical 比，再减去 `recorded()` 收下的行。
+- 第 1 条“当前有效的确认”与“有效归属”都已在 `recorded()`（W11）：balanced 下 agent 行不收任何行，delegated 下只收当前有效委托下的；基线已有的行只收它在基线时落点收着的行，本批塞进去的不算并出说明（W6）。所以本包只改级别；收下之后的底线与同批规则是别的行（W12）。
+- 第 2 条：收紧后仍宽于模板的新值 canonical 不同，在 N 里；收紧到模板值的不是差异（W6 的测试已有）。
+- 第 3 条：存量 pending（基线 profile 已有的差异）不在 N 里，撤回委托后回到 pending 的 agent 行也是基线已有的差异，照旧只由 `onboard` 列出；首次接入、基线 profile 不可用时只出说明；没有基线时原有的 degraded 说明之外，另说“算不出哪些差异是新的”，`--require-base` 由 W8 的 `history.base` 一项失败。设置无效时与 W6 同口径只出说明，不失败。
+- 第 5 条：保证范围照实写在检查的注释里（有可用基线 profile 时新差异不登记过不去；不追溯存量 pending；`By: owner` 是声明不是证明）。GUIDE、接入指南与 README 的文字归 W17（`src/onboarding.md` 第 7 节仍写 N 是 review aid，描述的是 direct）。
+- 测试（`test/modes.test.mjs` 末尾一组）：做完标准第 4 条的输入（模板 45、基线 60、当前 50 不登记）balanced、delegated 下失败且失败只来自 N，direct 下是 aid；owner 行收下三种模式都过，agent 行在 delegated 下过、balanced 下仍在 N 里；基线行落点新塞的行在 delegated 下失败；基线已 pending 的与撤回委托后回到 pending 的不失败；首次接入、没有基线只出说明。前一、三、五条在旧代码上失败，另两条守住 W11 已给的归属。`test/by.test.mjs` 的 N 级别随模式。
+
 **W14 交互式 `init`。** 完整实现 balanced-agreed 第 5 节（顺序、两问、选择器、取消、旗标、落盘、测试；“接入指南”一条的文字归 W17），另：
 - 菜单的解释文案逐条覆盖该节要求（谁定技术方向、agent 做什么、什么总回到人、适合谁；非 direct 两项的 Git 基线与“底线不能由 agent 放宽”；balanced 的“其余放宽也须 owner 确认”）；第二问说明这是新结构的位置、不是搬旧文档；`NO_COLOR` 与 `TERM=dumb`。
 - 非终端给了 `--mode` 没给 `--docs`：目录取缺省并照现有方式说明。
