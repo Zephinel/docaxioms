@@ -238,7 +238,7 @@ export function recorded(p, moving, identity) {
     const left = [...new Set(under.filter(({ key }) => !lines.has(key)).map(({ written }) => written))];
     if (!left.length) continue;
     const [one, it] = left.length === 1 ? ["this line is not one", "it"] : ["these lines are not ones", "them"];
-    notes.push(`${name}: a row of the base records only the lines its landing held at the base, and under ${target} ${one} it recorded at the base: ${left.join(" ")}; record ${it} with a new decision row of the owner (By: owner; under delegated mode, a row of the agent under the delegation records ${it} too), or take ${it} out of this block`);
+    notes.push(`${name}: a row of the base records only the lines its landing held at the base, and under ${target} ${one} it recorded at the base: ${left.join(" ")}; record ${it} with a new decision row of the owner (By: owner${left.every((written) => JSON.parse(written).set === "autonomy") ? "" : `; under delegated mode, a row of the agent under the delegation records ${it} too`}), or take ${it} out of this block`);
   }
   // A row that links one heading twice says so once.
   return { lines, notes: [...new Set(notes)], rows: active, delegations, mode, holders };

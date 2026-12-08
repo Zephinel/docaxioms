@@ -196,8 +196,12 @@ test("a mode is recorded only by a row whose By is written owner, and one delega
   const twice = design("delegated", "").replace("D-4 and D-5 and D-6.", `D-4 and D-5 and D-6.\n\n${block(MODE("delegated"))}`);
   let out = await run((tools) => { tools.put("docs/design.md", twice); addRow(row("D-4", "owner"))(tools); });
   assert.deepEqual(out.rules.codes, ["decision-delegation-many"]);
-  out = await run((tools) => { tools.put("docs/design.md", twice); addRow(row("D-4", "agent (D-1)"))(tools); });
+  // A mode no row of the owner records, held by a row of the agent; the same line the owner records is not reported.
+  const unowned = design("delegated", "").replace("D-4 and D-5 and D-6.", `D-4 and D-5 and D-6.\n\n${block(MODE("balanced"))}`);
+  out = await run((tools) => { tools.put("docs/design.md", unowned); addRow(row("D-4", "agent (D-1)"))(tools); });
   assert.deepEqual(out.rules.codes, ["decision-mode-unowned"]);
+  out = await run((tools) => { tools.put("docs/design.md", twice); addRow(row("D-4", "agent (D-1)"))(tools); });
+  assert.deepEqual(out.rules.codes, []);
 });
 
 test("under balanced, a row of the agent under the delegation records no allowed line; under delegated it does, as the agent's", async () => {
@@ -322,8 +326,9 @@ test("a new row of the owner superseded in the same change is superseded by a ro
 
 test("a row of the agent never records a mode line, also where it lands beside the delegation", async () => {
   const files = { "docs/decisions.md": `${TABLE}`.replace("| D-3 | Port | 8080 | active | [design](design.md#port) | |", "| D-3 | Port | 8080 | active | [design](design.md#port) | |\n| D-4 | Mode too | x | active | [design](design.md#mode) | agent (D-1) |"), "docs/design.md": design().replace("D-1 sets the mode.", "D-1 sets the mode, and D-4 follows.") };
+  // The owner's row records it, so the agent's row beside it holds nothing it should not.
   const out = await run(() => {}, { files, withOnboard: true });
-  assert.deepEqual(out.rules.codes, ["decision-mode-unowned"]);
+  assert.deepEqual(out.rules.codes, []);
   assert.deepEqual(out.onboard.recordedLines.find((one) => one.line === MODE("delegated")).decisions, [{ name: "D-1", by: "owner" }]);
 });
 
@@ -404,4 +409,40 @@ test("a delegation of the base whose landing now holds another mode records only
   const balanced = { ...PROFILE, autonomy: "balanced" };
   const out = await run((tools) => { tools.put("docs/design.md", design("balanced")); addRow(row("D-4", "agent (D-1)"))(tools); }, { profile: balanced, baseProfile: PROFILE });
   assert.deepEqual(out.rules.codes, ["decision-agent-undelegated"]);
+});
+
+test("round 2: messages and branches", async () => {
+  // A By of only a comment reads as empty, and is listed as having none.
+  const files = { "docs/decisions.md": undefined, "docs/design.md": undefined };
+  const table = TABLE.replace("| D-3 | Port | 8080 | active | [design](design.md#port) | |", "| D-3 | Port | 8080 | active | [design](design.md#port) | <!-- later --> |");
+  let out = await run(({ put }) => { put("docs/decisions.md", table); put("docs/design.md", design()); }, { files, baseProfile: null });
+  assert.match(out.rules.notes.join("\n"), /read as the owner's: D-9, D-3$/);
+
+  // A row wider than a three-column header has cells outside the table, not a missing By column.
+  out = await run(({ swap }) => swap("docs/decisions.md", "| D-9 | Units | metric |", "| D-9 | Units | metric | more |"));
+  assert.match(out.form.messages[0], /header has 3, so the cells past the header are not part of the table/);
+
+  // A changed By of no form is printed as written; a new row's By of no form is said to be one.
+  const boss = { "docs/decisions.md": TABLE.replace("| D-3 | Port | 8080 | active | [design](design.md#port) | |", "| D-3 | Port | 8080 | active | [design](design.md#port) | the boss |") };
+  out = await run(({ swap }) => swap("docs/decisions.md", "| the boss |", "| the *owner* |"), { files: boss });
+  assert.deepEqual(out.guard, ["decision-by-changed"]);
+  out = await run(addRow(row("D-4", "the boss")));
+  assert.match(out.rules.messages[0], /its By "the boss" is not one of the forms/);
+
+  // Under balanced, the agent's row records no allowed line, with no base profile too.
+  const balanced = { ...PROFILE, autonomy: "balanced", ignore: ["vendor"] };
+  out = await run(({ put }) => {
+    put("docs/decisions.md", TABLE.replace("| D-1 | Mode | delegated |", "| D-1 | Mode | balanced |"));
+    put("docs/design.md", design("balanced", block(IGNORE)));
+  }, { profile: balanced, baseProfile: null, files });
+  assert.deepEqual(out.rules.codes, ["decision-agent-relaxes"]);
+
+  // Two delegations with different modes are two delegations.
+  const other = design().replace("D-4 and D-5 and D-6.", `D-4 and D-5 and D-6.\n\n${block(MODE("balanced"))}`);
+  out = await run((tools) => { tools.put("docs/design.md", other); addRow(row("D-4", "owner"))(tools); });
+  assert.deepEqual(out.rules.codes, ["decision-delegation-many"]);
+
+  // An invalid mode leaves the rules unchecked, and says so.
+  out = await run(() => {}, { profile: { ...PROFILE, autonomy: "delegatd" }, baseProfile: { ...PROFILE, autonomy: undefined } });
+  assert.match(out.rules.notes.join("\n"), /autonomy is not valid, so whether the By rules/);
 });
