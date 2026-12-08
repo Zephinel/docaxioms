@@ -435,6 +435,9 @@ test("an autonomy that is not valid is read as direct: the floors are aids, and 
   for (const key of ["budgets", "coverage", "hidden", "core", "version", "code"]) assert.equal(out[key].level, "aid", key);
   assert.deepEqual(out.budgets.codes, ["budget-loosened"]);
   for (const key of ["mode", "left"]) assert.ok(out[key].notes.some((one) => /autonomy is not valid/.test(one)), key);
+  // N reads autonomy too: an aid that compares nothing, and says why (W13).
+  assert.deepEqual([out.n.level, out.n.codes], ["aid", []]);
+  assert.ok(out.n.notes.some((one) => /autonomy is not valid/.test(one)), out.n.notes.join("\n"));
 });
 
 test("under delegated mode with a base profile that is not usable, the floors note as gates, and the version is still judged", async () => {
@@ -446,6 +449,9 @@ test("under delegated mode with a base profile that is not usable, the floors no
     assert.ok(out[key].notes.length, key);
   }
   assert.deepEqual(out.version.codes, ["core-version-missing"]);
+  // N is not worked out without a usable base profile: a gate that only notes (W13).
+  assert.deepEqual([out.n.level, out.n.codes], ["gate", []]);
+  assert.ok(out.n.notes.some((one) => /no usable docaxioms\.json/.test(one)), out.n.notes.join("\n"));
 });
 
 test("floor 6's notes are said once: with the protected row when compared, with both when nothing was", async () => {
@@ -517,14 +523,22 @@ const modeFiles = (mode) => (mode === "balanced" ? { "docs/design.md": design("b
 
 test("N alone: a value tightened since the base but still looser than the template, not recorded, fails under balanced and delegated, and is an aid under direct", async () => {
   for (const [mode, profile] of [["delegated", PROFILE], ["balanced", as("balanced")], ["direct", direct]]) {
-    const out = await run(() => at50(profile), { base: at60(profile), files: modeFiles(mode) });
+    const out = await run(() => at50(profile), { base: at60(profile), files: modeFiles(mode), withOnboard: true });
     assert.deepEqual([out.n.level, out.n.codes], [mode === "direct" ? "aid" : "gate", ["difference-unrecorded"]], mode);
-    // No floor is weakened: the failure comes from N alone.
+    // No floor is weakened: the failure comes from N alone, in check and in onboard.
     assert.deepEqual(failing(out.results), mode === "direct" ? [] : [CHECKS.n], mode);
+    assert.equal(out.onboard.failing.some((one) => one.message.startsWith(`${CHECKS.n}:`)), mode !== "direct", mode);
   }
 });
 
 test("N recorded: by the owner in every mode; by the agent under the delegation only under delegated mode", async () => {
+  // Under direct mode the owner's row records it as well, and N is an aid.
+  const plain = await run(({ swap, put }) => {
+    swap("docs/decisions.md", DELEGATION, DELEGATION + row("D-7", "owner"));
+    put("docs/design.md", design("delegated", `D-7 tightens the card.\n\n${block(TIGHTER)}`));
+    return at50(direct);
+  }, { base: at60(direct) });
+  assert.deepEqual([plain.n.level, plain.n.codes], ["aid", []]);
   const recordedBy = (mode, by) => ({ swap, put }) => {
     swap("docs/decisions.md", DELEGATION, DELEGATION + row("D-7", by));
     put("docs/design.md", design(mode, `D-7 tightens the card.\n\n${block(TIGHTER)}`));
@@ -538,7 +552,8 @@ test("N recorded: by the owner in every mode; by the agent under the delegation 
     if (mode === "delegated") assert.deepEqual([agent.n.codes, failing(agent.results)], [[], []], mode);
     else {
       // Under balanced the agent records no relaxation: the line stays in N, and the By rules name the row.
-      assert.deepEqual(agent.n.codes, ["difference-unrecorded"]);
+      assert.deepEqual([agent.n.level, agent.n.codes], ["gate", ["difference-unrecorded"]]);
+      assert.ok(failing(agent.results).includes(CHECKS.n));
       assert.ok(agent.rules.codes.includes("decision-agent-relaxes"));
     }
   }
@@ -555,8 +570,9 @@ test("N under delegated: a row of the base does not record a line put under its 
 
 test("N does not raise what was pending at the base, also a line of the agent once its delegation is gone", async () => {
   // Pending at the base, and still pending.
+  // These two hold what W6 and W11 already give, now under the gate.
   let out = await run(() => at60(PROFILE), { base: at60(PROFILE), withOnboard: true });
-  assert.deepEqual([out.n.codes, failing(out.results)], [[], []]);
+  assert.deepEqual([out.n.level, out.n.codes, failing(out.results)], ["gate", [], []]);
   assert.ok(out.onboard.pending.includes(JSON.stringify({ set: "card.maxLines", template: 45, now: 60 })));
   // The agent recorded a line under delegated mode; the owner now sets balanced, so the line goes back to pending.
   const LOOSER = JSON.stringify({ set: "card.maxLines", template: 45, now: 60 });
@@ -569,7 +585,7 @@ test("N does not raise what was pending at the base, also a line of the agent on
     put("docs/design.md", design("delegated", `D-7 loosens the card.\n\n${block(LOOSER)}`, `D-8 sets balanced.\n\n${block(MODE("balanced"))}`));
     return at60(as("balanced"));
   }, { base: at60(PROFILE), files, withOnboard: true });
-  assert.deepEqual(out.n.codes, []);
+  assert.deepEqual([out.n.level, out.n.codes], ["gate", []]);
   assert.ok(!failing(out.results).includes(CHECKS.n));
   assert.ok(out.onboard.pending.includes(LOOSER));
 });
@@ -581,4 +597,24 @@ test("N under delegated mode in a first onboarding or without a base only says w
   const none = await run(() => at50(PROFILE), { git: false });
   assert.deepEqual([none.n.level, none.n.codes], ["gate", []]);
   assert.ok(none.n.notes.some((one) => /which differences from the template are new was not worked out/.test(one)), none.n.notes.join("\n"));
+});
+
+test("N's level follows the mode now, not the base's: entering balanced is a gate, leaving to direct an aid", async () => {
+  // The base is direct, and the owner's D-1 already records balanced there; what the base had pending stays so.
+  const files = { "docs/design.md": design("balanced") };
+  let out = await run(() => at60(as("balanced")), { base: at60(direct), files });
+  assert.deepEqual([out.n.level, out.n.codes, failing(out.results)], ["gate", [], []]);
+  out = await run(() => at50(as("balanced")), { base: at60(direct), files });
+  assert.deepEqual([out.n.level, out.n.codes], ["gate", ["difference-unrecorded"]]);
+  assert.match(out.n.messages[0], /card\.maxLines/);
+  // The mode line itself is recorded only by a row whose By is written owner, and its message offers no agent row.
+  const unwritten = { "docs/design.md": design("balanced"), "docs/decisions.md": table().replace(DELEGATION, row("D-1", "", "active", "[design](design.md#mode)")) };
+  out = await run(() => as("balanced"), { base: direct, files: unwritten });
+  assert.deepEqual([out.n.level, out.n.codes], ["gate", ["difference-unrecorded"]]);
+  assert.match(out.n.messages[0], /"set":"autonomy"/);
+  assert.doesNotMatch(out.n.messages[0], /row of the agent/);
+  // Leaving delegated for direct: N is an aid again.
+  out = await run(() => at50(direct), { base: at60(PROFILE) });
+  assert.deepEqual([out.n.level, out.n.codes], ["aid", ["difference-unrecorded"]]);
+  assert.ok(!failing(out.results).includes(CHECKS.n));
 });
