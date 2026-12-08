@@ -143,6 +143,16 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 - 现有目录问答在注入的伪终端（Node 24）上 Ctrl-C 退出 13：实现前在真实终端上实测，两问统一按 130 处理。
 - 依赖：`@inquirer/select` 4.x 在 Node 22.0.0 上实测；不合用时停下，带替代方案回 owner，不自行换路线。
 
+实现（2026-12-08）：
+- 依赖 `@inquirer/select` `^4.4.2`（4.x 最新版）；整棵依赖树的 engines 都容 Node 22.0.0，在 22.0.0 上跑了新测试并在真实终端里走完一遍菜单。
+- 实现前实测：main 的目录问答在真实终端（Rex 面板，Node 24）里 Ctrl-C 与 Ctrl-D 都退出 1（`Aborted with Ctrl+C`/`D`），不写文件；退出 13 只出现在注入的伪终端里。
+- 新模块 `src/ask.mjs`：`initAnswers` 是写入前的整段流程，先拒绝（`-d` 与 `--mode`、`--docs` 同用，`--core`，`initRefusal`，`--mode` 不在三值之内，已给的 `--docs`），再在终端里只问旗标没给的那一问，非终端取缺省并各说一句（`-d` 不说）；`bin` 只调它，再调 `init`。`init` 多一个 `mode` 参数，非 direct 时 profile 写 `autonomy`，别的都不变。非 direct 的结束语不印“run: … check”，改印模式已写进 docaxioms.json、等 owner 的决定记下才生效、在此之前 check 失败，附 `onboard --guide` 的命令。
+- 选择器：光标固定为 `>`，选定后折成 `Mode: <m>` 一行；解释每行不过 78 列。库在 Ctrl-C 时抛 `ExitPromptError`（退出 130），但输入流结束或 Ctrl-D 时不结束、一直等，所以调用侧监听 `end` 与 Ctrl-D，经 `AbortSignal` 停下（退出 1）。`TERM=dumb` 用编号列表加行输入，答错重问。第二问用 readline，Ctrl-C 130，Ctrl-D 或输入结束 1；输入结束时没按回车的半行不算答案。readline 只在同一个接口里把 `\r` 后 100ms 内的 `\n` 算作同一个行尾，第一问用 `\r` 选定后单独来的 `\n` 会被第二问当成空答案，所以两问共用一份按键记录，照同一规则跳过它（这时提示会再印一次）。
+- 测试 `test/init-ask.test.mjs`（注入流，输出像 stdout 一样不被库的 `end()` 关掉）：提问顺序与折叠、默认值、移动时解释切换、回车返回值、`\r\n` 同块与分块、两问各自的 Ctrl-C、Ctrl-D 与输入结束、窄窗口与 resize、`TERM=dumb`（含答错重问、每行不过 80 列）、NO_COLOR（子进程，同一终端不设它时有颜色作对照）、写前拒绝时什么都不显示、旗标优先级、非终端不等输入；三种模式的落盘与 check（非 direct 在授权记下前因模式一项失败）、项目自己的决策表逐字保留、预检冲突与只读目录时什么都不写；CLI 的 `--mode`、结束语、`-d --mode`、`update --mode`。真实终端（Rex 面板，Node 24 与 22.0.0）上实测了菜单、移动、两问各自的 Ctrl-C 与 Ctrl-D、`TERM=dumb`。Windows 终端没有实测（本机没有）。
+- AD-8 标 `partly superseded (what -d takes by AD-23)`，AD-23 记 `-d` 取 direct 与 `docs/`；`AGENTS.md` 那一条同步。README 的 init 说明与 USAGE 同步；模式的说明文字归 W17。
+- 已知：Node 22.0.0 上 `check exits 1 when a check cannot run…` 一条测试失败，main 上同样失败，与本包无关。
+- 第 1 轮复审两方都无 P1（[pi-w14-1.md](pi-w14-1.md)、[gemini-w14-1.md](gemini-w14-1.md)），循环停在这里。之后按原因改了：`TERM=dumb` 下行输入交给终端自己读（readline 不用终端模式，所以不出光标控制码；Ctrl-C 是信号，照样 130 并换行；Ctrl-D 结束输入，退出 1）（Gemini P2）；答案与输入结束在同一刻时答案算数，选择器的中止推迟到下一轮事件循环（Gemini P2）；测试不读本机的 `TERM`（`io.env`），`\r\n` 的测试用注入的时钟（`io.now`，另加一个 `\n` 晚到时算回车的对照），NO_COLOR 的子进程按显示的内容按键并清掉 `NODE_DISABLE_COLORS`，每条测试有时限、问答循环有上限（两方 P2、Pi P3）；resize 一条改名为“下一次绘制用新宽度”：库在 resize 时不重画，要等下一个键，记为已知边界（两方 P2）；`--core docs` 时缺省目录用不了，在提问前就拒绝（Pi P3）；菜单可循环（Pi P3）；“Always yours”照 mode-agreed 第 1 节补全，每行不过 76 列，`TERM=dumb` 每行短于 80（Pi P3）；“所有拒绝都在提问前”的注释写准（问答里打的目录由 `init` 在写之前查），README 的 `-d` 是跳过而不是回答（Pi P3）；补了 `TERM=dumb` 的 Ctrl-C 与输入结束、三种模式下旧决策逐字保留与 `autonomy`（Gemini P3、Pi P3）。新加与改写的测试中，覆盖这些改动的 4 条在第 1 轮的代码上失败。没改：Windows 的 Ctrl-Z（Gemini P2，未实测；规格只要求 Ctrl-C 与输入结束），记为未实测；非 direct 的结束语之后仍建议把 check 接进 verify 与 CI（Pi P3）：授权记下前它失败正是要的。owner 2026-12-08 定：这两条与 resize 不重画保留为已知边界，不改。
+
 **W15 必问清单的单次打印与共同工具输出。**
 - 模式生效时打印一次必问清单（mode-agreed 第 1 节；balanced 另含 balanced-agreed 第 1 节那条）：由 `onboard` 在模式生效的那一批打印，不建状态文件：当前值为非 direct 且授权有效，而基线下这个值没有生效（基线值不同；基线没有 profile，即首次接入，算没有生效；或基线没有收下这个值的有效授权行）。拿不到基线时判断不了，只出一行 note 指向必问清单（不每批打印整张清单），GUIDE 与输出文案照写。direct 不打印。测试：本批新增授权行、授权行早已在而本批才切值、基线值相同但基线缺有效授权行而本批补上、首次接入（基线没有 profile）、基线 profile 没有 `autonomy` 键而授权行已在基线、拿不到基线连续两批都只出 note、已生效后的下一批不再打印。
 - garden 阈值 aid 与 `Garden:` 行：完整实现 principle-agreed 第 2 节第 4 条与 mode-agreed 第 4 节 garden 一条，三种模式都有（阈值 ≥10、≥3；没有 log、不在 git 或零提交时“提交数”一支降为 note；`Garden:` 行对应一次实际审计）。由谁跑按 principle-agreed 第 3 节。

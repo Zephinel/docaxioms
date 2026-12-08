@@ -3,25 +3,25 @@
 //   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
 //   docaxioms pin    [--root <dir>] [--relocate] [--write --file <doc>... | --pin <doc:line>... | --all]
 //   docaxioms garden [--root <dir>] [--json]
-//   docaxioms init   <project> [--docs <folder>] [--core <folder>] [-d]
+//   docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
 //   docaxioms update <project> [--accept-axioms]
 //   docaxioms onboard [--root <dir> | --guide]
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
+import { initAnswers } from "../src/ask.mjs";
 import { check, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
-import { checkCommand, coreFolder, docsFolder, init, initRefusal, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
+import { checkCommand, init, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
-import { profileProblems } from "../src/profile.mjs";
+import { MODES, profileProblems } from "../src/profile.mjs";
 
 const USAGE = `usage:
   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
   docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)]
   docaxioms garden [--root <dir>] [--json]
-  docaxioms init   <project> [--docs <folder>] [--core <folder>] [-d]
+  docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
   docaxioms update <project> [--accept-axioms]
   docaxioms onboard [--root <dir> | --guide]`;
 
@@ -225,11 +225,13 @@ try {
         "accept-axioms": { type: "boolean", default: false },
         docs: { type: "string" },
         core: { type: "string" },
+        mode: { type: "string" },
         defaults: { type: "boolean", short: "d", default: false },
       },
     });
-    if (command === "update" && (values.docs !== undefined || values.core !== undefined || values.defaults)) throw new Error("--docs, --core and -d are only for init");
-    if (values.docs !== undefined && values.defaults) throw new Error("pass --docs <folder> or -d, not both: -d takes the default folder");
+    if (command === "update" && (values.docs !== undefined || values.core !== undefined || values.mode !== undefined || values.defaults)) {
+      throw new Error("--docs, --core, --mode and -d are only for init");
+    }
     const target = positionals[0];
     if (!target) throw new Error(USAGE);
     if (!existsSync(target)) throw new Error(`${target} does not exist`);
@@ -239,27 +241,19 @@ try {
     const label = commit ? `v${version} (${commit.slice(0, 8)})` : `v${version}`;
     const run = checkCommand(root);
     if (command === "init") {
-      // The documents folder: --docs names it; -d takes the default without asking; at a terminal, ask.
-      let docs = values.docs;
-      // Say why init cannot run before asking anything.
-      const core = coreFolder(values.core);
-      const refusal = initRefusal(root, core);
-      if (refusal) throw new Error(refusal);
-      if (docs === undefined && !values.defaults) {
-        if (process.stdin.isTTY && process.stdout.isTTY) {
-          const prompt = createInterface({ input: process.stdin, output: process.stdout });
-          try { docs = (await prompt.question("Documents folder (docs): ")).trim() || undefined; } finally { prompt.close(); }
-        } else {
-          // Refuse before saying which folder was taken.
-          docsFolder(undefined, core);
-          console.log("documents folder: docs/ (nothing to ask with no terminal; choose another with --docs <folder>, or pass -d to take the defaults quietly)");
-        }
-      }
-      const made = init(root, commit, { docs, core });
+      const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+      const { mode, docs, core } = await initAnswers(root, values, { terminal, io: { input: process.stdin, output: process.stdout }, say: console.log });
+      const made = init(root, commit, { docs, core, mode });
       const renamed = loadProfile(root).init.replaced ?? {};
       for (const [from, to] of Object.entries(renamed)) console.log(`renamed ${from} to ${to}`);
       for (const one of made) console.log(`made ${one}`);
-      console.log(`${core}/ is pinned to ${label}; run: ${run}`);
+      if (mode === MODES[0]) {
+        console.log(`${core}/ is pinned to ${label}; run: ${run}`);
+      } else {
+        // Until a decision of the owner records the mode, the check fails on purpose: nothing to run yet.
+        console.log(`${core}/ is pinned to ${label}`);
+        console.log(`mode ${mode} is written in docaxioms.json and takes effect once a decision of the owner records it; until then the check fails. How: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
+      }
       console.log("Nothing runs the check for you yet: call `docaxioms check` from the project's verify command, require it");
       console.log("in CI, and optionally run it from a pre-push hook. \"Run the check\" in the docaxioms README says what each holds.");
       console.log(`To move the project's own documents to docaxioms, read and follow: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
@@ -273,5 +267,6 @@ try {
   throw new Error(USAGE);
 } catch (error) {
   console.error(error.message);
-  process.exit(1);
+  // Ctrl-C at a question exits as an interrupted command does.
+  process.exit(error.exitCode ?? 1);
 }
