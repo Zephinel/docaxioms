@@ -9,7 +9,7 @@ import test from "node:test";
 import { check, semver, semverOrder } from "../src/check.mjs";
 
 const KEPT = "a current document of the base is still read, or retired into history";
-const VERSION = "the core version of the base is kept and does not go down";
+const VERSION = "the core version of the base is kept and does not go down, and under balanced or delegated mode it is set";
 const LOG = "a log keeps its head and its earlier records, adding new ones after or before them";
 
 const PROFILE = {

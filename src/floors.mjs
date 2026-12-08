@@ -1,21 +1,42 @@
-// The floors of mode-agreed §3, items 2 and 4 to 8, made visible (principle-agreed §2, item 10): each compares this
-// batch with what the base held and names a change that weakens what the checks hold. In every mode they are review
-// aids; a legitimate change, such as a folder moved or source retired, is named too, for a person to read with its
-// reason. Floor 3 is N's (the difference-unrecorded aid). A first onboarding has no base profile, so what init wrote
-// is not a change: those floors only say so, except floor 6, which mode-agreed compares with the template then.
+// The floors of mode-agreed §3, items 2 to 8, and its same-batch rule: each compares this batch with what the base
+// held and names a change that weakens what the checks hold. Under direct mode they are review aids (principle-agreed
+// §2, item 10); a legitimate change, such as a folder moved or source retired, is named too, for a person to read with
+// its reason. Under balanced or delegated mode they are gates (principle-agreed §3): only the owner, taking the project
+// out of that mode in the same change, may weaken them. Floor 3, the role settings of floor 4 and the same-batch rule
+// run only under those modes: in direct mode N (the difference-unrecorded aid) and the governance report show them. A
+// first onboarding has no base profile: under direct mode what init wrote is not a change, so most floors only say
+// so; under balanced or delegated mode the template stands for the base's profile (mode-agreed §3), and floor 6, which
+// compares with the template in every mode, is then only reported.
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentName, baseDocuments, found, ignoredBy, logFiles, resolveTarget, semver, semverOrder, settingName } from "./check.mjs";
+import {
+  agentName, baseDocuments, found, ignoredBy, logFiles, makeMatcher, measures, recordedIn, resolveTarget, semver, semverOrder, settingName,
+} from "./check.mjs";
 import { commitOf, git, GitError, inGitRepo } from "./git.mjs";
+import { touchedFiles } from "./governance.mjs";
 import { AXIOMS, CORE_SOURCE } from "./manage.mjs";
 import { isAddress, parseMarkdown } from "./markdown.mjs";
-import { canonical, looserBudgets, looserCaps, baseline as templateOf } from "./relaxations.mjs";
+import { invalidSettings } from "./profile.mjs";
+import { canonical, differences, looserBudgets, looserCaps, notCompared, baseline as templateOf } from "./relaxations.mjs";
 
 const PROFILE = "docaxioms.json";
+const DELEGATING = new Set(["balanced", "delegated"]);
+/** The mode now, when it is balanced or delegated; undefined under direct mode (a value not valid is read as direct). */
+const delegating = (p) => (DELEGATING.has(p.profile.autonomy) ? p.profile.autonomy : undefined);
+/** A floor's level: a gate under balanced or delegated mode, an aid under direct mode. */
+export const floorLevel = (p) => (delegating(p) ? "gate" : "aid");
+/** Floor 6 compares a first onboarding with the template in every mode, and then only reports (mode-agreed §3). */
+export const protectedLevel = (p) => (delegating(p) && p.baseline().state !== "first" ? "gate" : "aid");
+/** The template, standing for the base's profile in a first onboarding under balanced or delegated mode. */
+const templateWhenDelegating = (p) => (delegating(p) ? () => templateOf(p).template : undefined);
+/** How the owner weakens a floor under balanced or delegated mode (mode-agreed §3, item 3). */
+const OUT = (mode) => `under ${mode} mode no change weakens this: the owner takes the project out of ${mode} mode in the same change and allows it as in direct mode`;
 const list = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
 const sample = (files) => files.slice(0, 3).join(", ") + (files.length > 3 ? ` (+${files.length - 3})` : "");
 const MEANT = "if it is meant (a folder moved, source retired), show it to the owner with the reason";
+/** What a floor's finding asks: under direct mode, to show a meant change to the owner; as a gate, the owner's way out. */
+const meant = (p, level = floorLevel(p)) => (level === "gate" ? OUT(delegating(p)) : MEANT);
 const none = (notes) => ({ findings: [], notes, checked: 0 });
 
 /**
@@ -31,6 +52,11 @@ function against(p, settings, what, first) {
   const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
   if (baseline.state === "first") {
     if (!first) return { done: none([...notes, `the base has no ${PROFILE}, a first onboarding: what init wrote is not a change, so ${what} was not compared`]) };
+    // The template is the one init.docs names, or the one inferred from decisions.file and core.dir when it is not
+    // written: one of them not valid leaves the template unknown (A6).
+    const folder = p.profile.init?.docs === undefined ? [["init", "docs"], ["decisions", "file"], ["core", "dir"]] : [["init", "docs"]];
+    const unread = [...new Set(folder.flatMap((path) => p.unknown(path)).map(settingName))];
+    if (unread.length) return { done: none([...notes, `${unread.join(", ")} is not valid, so which template stands for the base's profile in this first onboarding is not known, and ${what} was not compared`]) };
     return { baseline, notes: [...notes, `the base has no ${PROFILE}, a first onboarding: the template stands for the base's profile`], was: first() };
   }
   if (!baseline.profile) return { done: none([...notes, `the base has no usable ${PROFILE}, so ${what} was not compared`]) };
@@ -39,7 +65,7 @@ function against(p, settings, what, first) {
 
 /** Floor 2: the card's caps and the budgets of the base are not raised or removed, and a budget exempts nothing more. */
 export function budgetsKept(p) {
-  const { done, notes, was } = against(p, [["card"], ["budgets"]], "each size budget");
+  const { done, notes, was } = against(p, [["card"], ["budgets"]], "each size budget", templateWhenDelegating(p));
   if (done) return done;
   const lines = [...(was.card ? looserCaps("card", was.card, p.profile.card ?? {}) : []), ...looserBudgets(was, p.profile)];
   const findings = lines.map((line) => found("budget-loosened", `${PROFILE}: ${JSON.stringify({
@@ -47,8 +73,53 @@ export function budgetsKept(p) {
     ...(line.files !== undefined && { files: line.files }),
     // A member added to an exempt list is not a value the setting had at the base and has now.
     ...("template" in line ? { base: line.template, now: line.now } : { added: line.now }),
-  })}: a size budget of the base was raised or removed, or exempts more since the base; ${MEANT}`, PROFILE));
+  })}: a size budget of the base was raised or removed, or exempts more since the base; ${meant(p)}`, PROFILE));
   return { findings, notes, checked: (was.card ? 1 : 0) + list(was.budgets).length };
+}
+
+/** The value at a path of keys in a profile. */
+const at = (profile, path) => path.reduce((one, key) => one?.[key], profile);
+
+const EXEMPTIONS = [["pathExempt"], ["codeDocExempt"], ["decisions", "citeExempt"]];
+
+/**
+ * Floor 3, under balanced or delegated mode: no exemption pattern is set or rewritten, even to a narrower one (which
+ * cannot be told in general), and garden.exempt lists nothing more. A pattern set to "^$" exempts nothing, as one not
+ * set; one removed exempts nothing more. Under direct mode N shows a new exemption.
+ */
+export function exemptionsKept(p) {
+  const mode = delegating(p);
+  if (!mode) return none([]);
+  const { done, notes, was } = against(p, [...EXEMPTIONS, ["garden", "exempt"]], "the exemptions", () => templateOf(p).template);
+  if (done) return done;
+  const findings = [];
+  for (const path of EXEMPTIONS) {
+    const pattern = (profile) => (at(profile, path) === "^$" ? undefined : at(profile, path));
+    const [before, after] = [pattern(was), pattern(p.profile)];
+    if (after === undefined || after === before) continue;
+    findings.push(found("exemption-written", `${PROFILE}: ${path.join(".")} ${before === undefined ? "is set" : `went from ${JSON.stringify(before)}`} to ${JSON.stringify(after)} since the base; ${OUT(mode)}`, PROFILE));
+  }
+  const listed = list(was.garden?.exempt);
+  for (const one of [...new Set(list(p.profile.garden?.exempt))].filter((member) => !listed.includes(member))) {
+    findings.push(found("garden-exempt-added", `${PROFILE}: garden.exempt lists ${JSON.stringify(one)}, which the base did not; ${OUT(mode)}`, PROFILE));
+  }
+  return { findings, notes, checked: EXEMPTIONS.length + 1 };
+}
+
+const ROLES = [["card", "file"], ["decisions", "file"], ["decisions", "id"], ["decisions", "landedSection"], ["research", "dir"], ["research", "items"], ["history", "dir"], ["history", "banner"], ["history", "erratum"]];
+
+/**
+ * Floor 4's role settings, under balanced or delegated mode: what the base set for the card, the decisions, research
+ * and history is not removed or changed (mode-agreed §3, item 4). One the base did not set may be added.
+ */
+export function rolesKept(p) {
+  const mode = delegating(p);
+  if (!mode) return none([]);
+  const { done, notes, was } = against(p, ROLES, "the role settings", () => templateOf(p).template);
+  if (done) return done;
+  const findings = ROLES.filter((path) => at(was, path) !== undefined && canonical(at(was, path)) !== canonical(at(p.profile, path) ?? null))
+    .map((path) => found("role-changed", `${PROFILE}: ${path.join(".")} went from ${JSON.stringify(at(was, path))} to ${JSON.stringify(at(p.profile, path) ?? null)} since the base; it names where the checks find what they guard; ${OUT(mode)}`, PROFILE));
+  return { findings, notes, checked: ROLES.length };
 }
 
 /** The documents a list of entries leads to through links in the base tree, as `reachableFrom` walks the work tree. */
@@ -91,7 +162,7 @@ function reacher(baseline, files, profile) {
  */
 export function coverageKept(p) {
   const what = "what the entries, reachable, path prefixes and log cover";
-  const { done, baseline, notes, was } = against(p, [["entries"], ["reachable"], ["pathPrefixes"], ["log"], ["init", "docs"]], what);
+  const { done, baseline, notes, was } = against(p, [["entries"], ["reachable"], ["pathPrefixes"], ["log"], ["init", "docs"]], what, templateWhenDelegating(p));
   if (done) return done;
   const now = p.profile;
   const files = baseline.files();
@@ -100,14 +171,14 @@ export function coverageKept(p) {
   const [before, after] = [new RegExp(was.reachable ?? "^docs/"), new RegExp(now.reachable ?? "^docs/")];
   if (before.source !== after.source) {
     const lost = baseDocuments(files, was).filter((file) => before.test(file) && !after.test(file));
-    if (lost.length) findings.push(found("reachable-narrowed", `${PROFILE}: reachable ${JSON.stringify(after.source)} no longer matches ${lost.length} current ${lost.length === 1 ? "document" : "documents"} of the base that ${JSON.stringify(before.source)} matched (${sample(lost)}), so no check asks that an entry leads to ${lost.length === 1 ? "it" : "them"}; ${MEANT}`, PROFILE));
+    if (lost.length) findings.push(found("reachable-narrowed", `${PROFILE}: reachable ${JSON.stringify(after.source)} no longer matches ${lost.length} current ${lost.length === 1 ? "document" : "documents"} of the base that ${JSON.stringify(before.source)} matched (${sample(lost)}), so no check asks that an entry leads to ${lost.length === 1 ? "it" : "them"}; ${meant(p)}`, PROFILE));
   }
   const entries = (profile) => canonical([...new Set(list(profile.entries))].sort());
   if (entries(was) !== entries(now)) {
     const reach = reacher(baseline, files, was);
     const reached = reach(list(now.entries));
     const lost = [...reach(list(was.entries))].filter((file) => !reached.has(file)).sort();
-    if (lost.length) findings.push(found("entries-narrowed", `${PROFILE}: from the entries now, the base's documents lead to ${lost.length} fewer (${sample(lost)}) than from the base's entries; ${MEANT}`, PROFILE));
+    if (lost.length) findings.push(found("entries-narrowed", `${PROFILE}: from the entries now, the base's documents lead to ${lost.length} fewer (${sample(lost)}) than from the base's entries; ${meant(p)}`, PROFILE));
   }
   const prefixes = list(now.pathPrefixes);
   const covered = (path) => prefixes.some((one) => path.startsWith(one));
@@ -115,30 +186,39 @@ export function coverageKept(p) {
     if (covered(prefix)) continue;
     const matched = files.filter((file) => file.startsWith(prefix));
     if (matched.length && matched.every(covered)) continue;
-    findings.push(found("path-prefixes-narrowed", `${PROFILE}: the path prefix ${JSON.stringify(prefix)} of the base is gone and no prefix now covers ${matched.length ? `the base's files under it (${sample(matched.filter((file) => !covered(file)))})` : "it"}, so paths written with it are not checked; ${MEANT}`, PROFILE));
+    findings.push(found("path-prefixes-narrowed", `${PROFILE}: the path prefix ${JSON.stringify(prefix)} of the base is gone and no prefix now covers ${matched.length ? `the base's files under it (${sample(matched.filter((file) => !covered(file)))})` : "it"}, so paths written with it are not checked; ${meant(p)}`, PROFILE));
   }
   const wasLog = logFiles({ profile: was }, (one) => there.has(one));
   const isLog = logFiles(p, (one) => there.has(one) || p.has(one));
   const wasIgnored = ignoredBy(was);
   for (const file of files.filter((one) => wasLog(one) && !wasIgnored(one) && !isLog(one))) {
-    findings.push(found("log-unlisted", `${file}: a log of the base is no longer in log, so its earlier records are not guarded; ${MEANT}`, file));
+    findings.push(found("log-unlisted", `${file}: a log of the base is no longer in log, so its earlier records are not guarded; ${meant(p)}`, file));
   }
   // The folder the template is made for: init.docs, or the one taken when init did not record it.
   const docs = (profile) => profile.init?.docs ?? templateOf({ profile }).inferred;
   // Not written, the folder is inferred from decisions.file and core.dir: one of them not valid leaves it unknown (A6).
   const unread = now.init?.docs === undefined ? [...new Set([["decisions", "file"], ["core", "dir"]].flatMap((path) => p.unknown(path)).map(settingName))] : [];
-  if (unread.length) notes.push(`${unread.join(", ")} is not valid, so the documents folder the template is made for was not compared with the base`);
+  // In a first onboarding the template is the one this folder names: what init wrote is no change (balanced-agreed §3).
+  if (baseline.state === "first") notes.push("a first onboarding: the documents folder the template is made for is the one init recorded, and is no change");
+  else if (unread.length) notes.push(`${unread.join(", ")} is not valid, so the documents folder the template is made for was not compared with the base`);
   else if (docs(was) !== docs(now)) {
-    findings.push(found("init-docs-changed", `${PROFILE}: the documents folder the template is made for went from ${JSON.stringify(docs(was))} to ${JSON.stringify(docs(now))} (init.docs, or the folder taken when it is not written); it names the template the differences are counted from; ${MEANT}`, PROFILE));
+    findings.push(found("init-docs-changed", `${PROFILE}: the documents folder the template is made for went from ${JSON.stringify(docs(was))} to ${JSON.stringify(docs(now))} (init.docs, or the folder taken when it is not written); it names the template the differences are counted from; ${meant(p)}`, PROFILE));
   }
-  return { findings, notes, checked: unread.length ? 4 : 5 };
+  return { findings, notes, checked: unread.length || baseline.state === "first" ? 4 : 5 };
 }
 
 /** Whether a revision starts at HEAD or `@`, as git reads it (balanced-agreed §4): not by its first letters. */
 export const fromHead = (text) => /^(?:(?:refs\/)?HEAD(?:$|[~^]|@\{)|@(?:$|[~^{]))/.test(text);
 
-/** Floor 5: history.base names a base that resolves, not one counted from HEAD. */
+/**
+ * Floor 5: history.base names a base that resolves, not one counted from HEAD; under balanced or delegated mode the
+ * project is in git, and a value other than the default resolves even before the first commit (balanced-agreed §4).
+ */
 export function baseRefSound(p) {
+  const mode = delegating(p);
+  if (mode && !inGitRepo(p.root)) {
+    return { findings: [found("not-in-git", `${PROFILE}: the project is not in a git repository, so under ${mode} mode there is no base to compare a change with; put it in git, or else ${OUT(mode)}`, PROFILE)], notes: [], checked: 1 };
+  }
   const unknown = p.unknown(["history", "base"]);
   if (unknown.length) return none([`${unknown.map(settingName).join(", ")} is not valid, so history.base was not looked at`]);
   const written = p.profile.history?.base;
@@ -148,7 +228,7 @@ export function baseRefSound(p) {
     return { findings: [found("base-from-head", `${PROFILE}: history.base ${JSON.stringify(written)} is counted from HEAD, so the base moves with each commit and hides what earlier commits of the batch changed; name a branch or a fixed commit`, PROFILE)], notes: [], checked: 1 };
   }
   const baseline = p.baseline();
-  if (baseline.state === "none" && inGitRepo(p.root) && commitOf(p.root, "HEAD")) {
+  if (baseline.state === "none" && inGitRepo(p.root) && (mode || commitOf(p.root, "HEAD"))) {
     return { findings: [found("base-unresolved", `${PROFILE}: history.base ${JSON.stringify(written)} does not give a base: ${baseline.degraded}`, PROFILE)], notes: [], checked: 1 };
   }
   return { findings: [], notes: [], checked: 1 };
@@ -166,10 +246,10 @@ export function coreKept(p) {
   const [before, after] = [was.core, p.profile.core ?? {}];
   const findings = [];
   if ((before.dir ?? null) !== (after.dir ?? null)) {
-    findings.push(found("core-dir-changed", `${PROFILE}: core.dir went from ${JSON.stringify(before.dir ?? null)} to ${JSON.stringify(after.dir ?? null)}, which moves what counts as the core; ${MEANT}`, PROFILE));
+    findings.push(found("core-dir-changed", `${PROFILE}: core.dir went from ${JSON.stringify(before.dir ?? null)} to ${JSON.stringify(after.dir ?? null)}, which moves what counts as the core; ${meant(p)}`, PROFILE));
   }
   if ((before.source ?? null) !== (after.source ?? null) && !(before.source == null && after.source === CORE_SOURCE)) {
-    findings.push(found("core-source-changed", `${PROFILE}: core.source went from ${JSON.stringify(before.source ?? null)} to ${JSON.stringify(after.source ?? null)}, which changes where the core comes from; ${MEANT}`, PROFILE));
+    findings.push(found("core-source-changed", `${PROFILE}: core.source went from ${JSON.stringify(before.source ?? null)} to ${JSON.stringify(after.source ?? null)}, which changes where the core comes from; ${meant(p)}`, PROFILE));
   }
   // By SemVer precedence when both are versions, so build metadata alone is the same version.
   const [older, newer] = [semver(before.version), semver(after.version)];
@@ -178,12 +258,44 @@ export function coreKept(p) {
   const pin = (core, name) => (core.files && Object.hasOwn(core.files, name) ? core.files[name] : null);
   for (const name of names.filter((one) => pin(before, one) !== pin(after, one))) {
     if (name.split("/").pop() === AXIOMS) {
-      findings.push(found("axioms-changed", `${PROFILE}: the pinned hash of ${name} changed since the base; the axioms change only by the owner: check that a new decision row records the owner's words for this change`, PROFILE));
+      findings.push(found("axioms-changed", `${PROFILE}: the pinned hash of ${name} changed since the base; the axioms change only by the owner: check that a new decision row records the owner's words for this change${delegating(p) ? `; ${OUT(delegating(p))}` : ""}`, PROFILE));
     } else if (sameVersion) {
-      findings.push(found("core-pin-changed", `${PROFILE}: the pinned hash of ${name} changed at the same core.version (${before.version ?? "none"}); a pinned copy changes only when docaxioms update moves the version forward; ${MEANT}`, PROFILE));
+      findings.push(found("core-pin-changed", `${PROFILE}: the pinned hash of ${name} changed at the same core.version (${before.version ?? "none"}); a pinned copy changes only when docaxioms update moves the version forward; ${meant(p)}`, PROFILE));
     }
   }
   return { findings, notes, checked: 2 + names.length };
+}
+
+/**
+ * Floor 7's version: core.version of the base is kept and does not go down, and under balanced or delegated mode a
+ * profile that sets a core sets its version, a SemVer version, with a base or without one (mode-agreed §3, item 7).
+ */
+export function coreVersionKept(p) {
+  const kept = versionKept(p);
+  const mode = delegating(p);
+  const unset = mode && p.profile.core && !semver(p.profile.core.version) && !p.unknown(["core", "version"]).length
+    && !kept.findings.some((one) => one.code === "core-version-removed" || one.code === "core-version-lowered");
+  if (!unset) return kept;
+  const written = p.profile.core.version === undefined ? "sets no version" : `sets the version ${JSON.stringify(p.profile.core.version)}, which is not a version (SemVer)`;
+  return { ...kept, findings: [...kept.findings, found("core-version-missing", `${PROFILE}: core ${written}; under ${mode} mode the version of the core the project uses is set, so that it is seen to go only forward: run docaxioms update`, PROFILE)], checked: kept.checked + 1 };
+}
+
+function versionKept(p) {
+  const baseline = p.baseline();
+  if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
+  const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+  const was = baseline.profile?.core?.version;
+  if (baseline.state === "first") return { findings: [], notes: [...notes, "the base has no docaxioms.json, so there is no core version to keep"], checked: 0 };
+  if (was === undefined) return { findings: [], notes: [...notes, "the base sets no core.version, so there is no core version to keep"], checked: 0 };
+  // A version the profile check drops as not valid, or in a core that is not valid, is unknown, not removed (A6).
+  const invalid = p.unknown(["core", "version"]);
+  if (invalid.length) return { findings: [], notes: [...notes, `${invalid.map((one) => one.join(".")).join(", ")} is not valid now, so whether core.version went down was not compared`], checked: 0 };
+  const now = p.profile.core?.version;
+  if (now === undefined) return { findings: [found("core-version-removed", `docaxioms.json: core.version ${was} of the base was removed; keep it, as the version of the core the project uses`, "docaxioms.json")], notes, checked: 1 };
+  const [before, after] = [semver(was), semver(now)];
+  if (!before) return { findings: [], notes: [...notes, `core.version ${was} of the base is not a version (SemVer), so whether it went down was not compared`], checked: 0 };
+  if (!after) return { findings: [found("core-version-lowered", `docaxioms.json: core.version ${now} is not a version (SemVer); the base had ${was}`, "docaxioms.json")], notes, checked: 1 };
+  return { findings: semverOrder(after, before) < 0 ? [found("core-version-lowered", `docaxioms.json: core.version went down from ${was} to ${now}; a project only moves its core forward, with docaxioms update`, "docaxioms.json")] : [], notes, checked: 1 };
 }
 
 /** Floor 8: code extensions of the base are kept, and ignore does not leave out code the base's checks read. */
@@ -192,14 +304,14 @@ export function codeKept(p) {
   if (done) return done;
   const now = list(p.profile.codeExtensions);
   const findings = [...new Set(list(was.codeExtensions))].filter((one) => !now.includes(one)).map((one) => found("code-extensions-narrowed",
-    `${PROFILE}: the code extension ${JSON.stringify(one)} of the base was removed, so the checks no longer read that code; ${MEANT}`, PROFILE));
+    `${PROFILE}: the code extension ${JSON.stringify(one)} of the base was removed, so the checks no longer read that code; ${meant(p)}`, PROFILE));
   const wasIgnored = ignoredBy(was);
   const isIgnored = ignoredBy(p.profile);
   const inCore = (file) => Boolean(was.core?.dir) && file.startsWith(`${was.core.dir}/`);
   const code = baseline.files().filter((file) => !inCore(file) && !wasIgnored(file) && list(was.codeExtensions).some((one) => file.endsWith(one)));
   const hidden = code.filter(isIgnored);
   if (hidden.length) {
-    findings.push(found("code-ignored", `${PROFILE}: ignore now leaves out ${hidden.length} code ${hidden.length === 1 ? "file" : "files"} the base's checks read (${sample(hidden)}); ${MEANT}`, PROFILE));
+    findings.push(found("code-ignored", `${PROFILE}: ignore now leaves out ${hidden.length} code ${hidden.length === 1 ? "file" : "files"} the base's checks read (${sample(hidden)}); ${meant(p)}`, PROFILE));
   }
   return { findings, notes, checked: 1 + code.length };
 }
@@ -274,17 +386,37 @@ function walkAll(p, skip) {
   return { files, unread };
 }
 
+const hiddenOnce = new WeakMap();
+const UNREAD = "md-unread";
+
+/** Floor 6: no protected document is hidden from the checks; see `hidden`. Its notes are said here. */
+export function protectedRead(p) {
+  const { findings, notes, checked } = hiddenIn(p);
+  return { findings: findings.filter((one) => one.code !== UNREAD), notes, checked: checked?.protected ?? 0 };
+}
+
+/**
+ * Any other Markdown file the checks do not read now, and the base did not leave out, in one line, in every mode. The
+ * notes of the one computation are said with floor 6, except why nothing was compared.
+ */
+export function unreadMarkdown(p) {
+  const { findings, notes, checked } = hiddenIn(p);
+  return { findings: findings.filter((one) => one.code === UNREAD), notes: checked ? [] : notes, checked: checked?.unread ?? 0 };
+}
+
+const hiddenIn = (p) => hiddenOnce.get(p) ?? hiddenOnce.set(p, hidden(p)).get(p);
+
 /**
  * Floor 6: no protected document is hidden from the checks by `ignore`, by .gitignore, or by being made a log. P is
  * the Markdown files `reachable` matches, the entries, the role files, the files init renamed and every agent file, of
  * the base and now, less what the base already left out: its profile's `ignore`, and what its .gitignore
  * files ignored and it did not track. Any other Markdown file the checks do not read now, and the base did not leave
- * out, is named in one line.
+ * out, is named in one line (`md-unread`). `checked` is { protected, unread }, or undefined when nothing was compared.
  */
-export function protectedRead(p) {
+function hidden(p) {
   const settings = [["reachable"], ["entries"], ["card", "file"], ["decisions", "file"], ["research", "items"], ["log"], ["init", "replaced"], ["ignore"]];
-  const { done, baseline, notes, was } = against(p, settings, "whether a protected document is hidden from the checks", () => templateOf(p).template);
-  if (done) return done;
+  const { done, baseline, notes, was } = against(p, settings, "whether a protected document is hidden from the checks, or another Markdown file newly goes unread", () => templateOf(p).template);
+  if (done) return { ...done, checked: undefined };
   const now = p.profile;
   const baseFiles = baseline.files();
   const there = new Set(baseFiles);
@@ -320,7 +452,7 @@ export function protectedRead(p) {
     const byLog = protectedNow.filter((file) => there.has(file) && isLog(file) && !wasLog(file));
     const findings = [];
     const say = (code, files, one, many) => {
-      if (files.length) findings.push(found(code, `${files.length} protected ${files.length === 1 ? one : many} (${sample(files)}); ${MEANT}`, files.length === 1 ? files[0] : PROFILE));
+      if (files.length) findings.push(found(code, `${files.length} protected ${files.length === 1 ? one : many} (${sample(files)}); ${meant(p, protectedLevel(p))}`, files.length === 1 ? files[0] : PROFILE));
     };
     say("protected-ignored", byIgnore, "document is left out by ignore in docaxioms.json since the base, so no check reads it", "documents are left out by ignore in docaxioms.json since the base, so no check reads them");
     say("protected-git-ignored", byGit, "document is ignored by git and not tracked, so no check reads it", "documents are ignored by git and not tracked, so no check reads them");
@@ -328,9 +460,9 @@ export function protectedRead(p) {
     const named = new Set([...byIgnore, ...byGit]);
     const other = unreadMd.filter((file) => !excluded(file) && !named.has(file)).sort();
     if (other.length) {
-      findings.push(found("md-unread", `${other.length} Markdown ${other.length === 1 ? "file is" : "files are"} left out by ignore or git, and no check reads ${other.length === 1 ? "it" : "them"} (${sample(other)}); if ${other.length === 1 ? "it holds" : "they hold"} documentation, stop leaving ${other.length === 1 ? "it" : "them"} out`, other.length === 1 ? other[0] : PROFILE));
+      findings.push(found(UNREAD, `${other.length} Markdown ${other.length === 1 ? "file is" : "files are"} left out by ignore or git, and no check reads ${other.length === 1 ? "it" : "them"} (${sample(other)}); if ${other.length === 1 ? "it holds" : "they hold"} documentation, stop leaving ${other.length === 1 ? "it" : "them"} out`, other.length === 1 ? other[0] : PROFILE));
     }
-    return { findings, notes: unread.map((dir) => `${dir || "the project's folder"} could not be read, so what is in it was not looked at`), checked: protectedNow.length };
+    return { findings, notes: unread.map((dir) => `${dir || "the project's folder"} could not be read, so what is in it was not looked at`), checked: { protected: protectedNow.length, unread: unreadMd.length } };
   };
   // When git cannot judge the base's .gitignore files, nothing is taken as left out by them (mode-agreed §8): P only
   // grows. Any other failure, such as a temporary folder that cannot be made, is an error of the check.
@@ -358,4 +490,57 @@ export function protectedRead(p) {
   }
   result ??= judge(() => new Set());
   return { ...result, notes: [...notes, ...result.notes] };
+}
+
+/**
+ * The base's files a relaxation lets through, as the check that reads its setting matches files: what an `ignore` entry,
+ * a `garden.exempt` or `budgets.exempt` member names, the files a budget rule measures, the card for its caps. Any
+ * other setting reaches files that cannot be told from its value: undefined, taken to reach every file.
+ */
+function reached(line, p, baseline) {
+  // The entry alone, as ignoredBy reads one: a name or a path, at any depth (not the .git and node_modules it adds).
+  if (line.set === "ignore") return (file) => file.split("/").some((part, index, parts) => part === line.now || parts.slice(0, index + 1).join("/") === line.now);
+  if (line.set === "garden.exempt") return makeMatcher(line.now);
+  // A budget measures a file by the name it has or the one it stands for (`measures`).
+  const rule = (exempt) => ({ files: makeMatcher(line.files), exempt });
+  if (line.set === "budgets.exempt") return (file) => measures(rule(() => false), file) && !measures(rule(makeMatcher(line.now)), file);
+  if (line.set === "budgets" || line.set === "budgets.maxLines" || line.set === "budgets.maxChars") return (file) => measures(rule(() => false), file);
+  if (line.set === "card.maxLines" || line.set === "card.maxChars") {
+    const cards = new Set([p.profile.card?.file, baseline.profile?.card?.file].filter(Boolean));
+    return (file) => cards.has(file);
+  }
+  return undefined;
+}
+
+/**
+ * The same-batch rule (mode-agreed §3), under balanced or delegated mode: a difference from the template new since the
+ * base's profile that a row of the agent records does not reach a file of the base this batch changed or deleted. A
+ * new path in gonePaths is not held to it; the governance report lists it. A first onboarding, or a base without a
+ * usable profile, has no new differences to tell, so this rule is not judged then. Under balanced mode no row of the
+ * agent records a relaxation (the By rules say so).
+ */
+export function sameBatchKept(p) {
+  const mode = delegating(p);
+  if (!mode) return none([]);
+  const baseline = p.baseline();
+  const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+  const invalid = invalidSettings(p.given).filter((path) => !notCompared(path));
+  if (invalid.length) return none([...notes, `${invalid.map(settingName).join(", ")} is not valid, so which relaxations the agent records was not worked out`]);
+  if (baseline.state === "none") return none(notes);
+  if (baseline.state === "first") return none([...notes, `the base has no ${PROFILE}, a first onboarding, so no relaxation is new since a base profile`]);
+  if (!baseline.profile) return none([...notes, `the base has no usable ${PROFILE}, so which relaxations are new was not worked out`]);
+  const { template } = templateOf(p);
+  const before = new Set(differences(template, baseline.profile).map(canonical));
+  const record = recordedIn(p);
+  const agents = (line) => (record.holders.get(canonical(line)) ?? []).filter((row) => row.byForm?.kind === "agent").map((row) => row.name);
+  const lines = differences(template, p.profile).filter((line) => line.set !== "gonePaths" && !before.has(canonical(line)) && agents(line).length);
+  if (!lines.length) return { findings: [], notes, checked: 0 };
+  const touched = touchedFiles(p, baseline).filter((file) => file !== PROFILE);
+  const findings = lines.flatMap((line) => {
+    const reach = reached(line, p, baseline);
+    const hit = reach ? touched.filter(reach) : touched;
+    if (!hit.length) return [];
+    return [found("same-batch-relaxed", `${PROFILE}: ${JSON.stringify(line)} is new since the base and recorded by the agent (${agents(line).join(", ")}), and this change also changed or deleted ${hit.length} ${hit.length === 1 ? "file" : "files"} of the base it reaches (${sample(hit)}): ${reach ? "record it in a change of its own, apart from what it lets through, or have the owner record it" : "what this setting reaches cannot be told from its value, so only the owner records it"}`, PROFILE)];
+  });
+  return { findings, notes, checked: lines.length };
 }
