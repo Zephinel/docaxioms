@@ -4,6 +4,8 @@
 // Per M2 (A6, A7), every check has a level:
 //   - "gate": predicate is precise; fails exit code 1 on any problem.
 //   - "aid":  review aid; prints findings and counts without failing exit code (unless --strict-aids).
+// A level may be a function of the project: a floor forbids under balanced or delegated mode and is an aid under
+// direct mode (principle-agreed §3).
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,8 +13,11 @@ import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { findBase, readBaseline } from "./baseline.mjs";
 import { citing, decisionRows, rewrittenRows, statusForm } from "./decisions.mjs";
-import { agentFounded, byRules, byWritten } from "./authority.mjs";
-import { baseRefSound, budgetsKept, codeKept, coreKept, coverageKept, protectedRead } from "./floors.mjs";
+import { agentFounded, byRules, byWritten, modeAuthorized, modeLeft } from "./authority.mjs";
+import {
+  baseRefSound, budgetsKept, codeKept, coreKept, coreVersionKept, coverageKept, exemptionsKept, floorLevel, protectedLevel,
+  protectedRead, rolesKept, sameBatchKept, unreadMarkdown,
+} from "./floors.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { clash, isAddress, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { parsePinComment, pinFindings } from "./pins.mjs";
@@ -954,6 +959,20 @@ const CHECKS = [
   },
 
   {
+    name: "under balanced or delegated mode, an active decision of the owner records the mode, and no other mode is recorded",
+    axioms: "A0, A6, M1",
+    level: "gate",
+    run: modeAuthorized,
+  },
+
+  {
+    name: "a change that leaves balanced or delegated mode is decided by the owner in a new row that supersedes the delegation",
+    axioms: "A0, A5, M1",
+    level: "gate",
+    run: modeLeft,
+  },
+
+  {
     name: "the stage card stays within its size limits",
     axioms: "A3",
     level: "gate",
@@ -1122,26 +1141,10 @@ const CHECKS = [
   },
 
   {
-    name: "the core version of the base is kept and does not go down",
+    name: "the core version of the base is kept and does not go down, and under balanced or delegated mode it is set",
     axioms: "A2, A6, M2",
-    level: "aid",
-    run: (p) => {
-      const baseline = p.baseline();
-      if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
-      const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
-      const was = baseline.profile?.core?.version;
-      if (baseline.state === "first") return { findings: [], notes: [...notes, "the base has no docaxioms.json, so there is no core version to keep"], checked: 0 };
-      if (was === undefined) return { findings: [], notes: [...notes, "the base sets no core.version, so there is no core version to keep"], checked: 0 };
-      // A version the profile check drops as not valid, or in a core that is not valid, is unknown, not removed (A6).
-      const invalid = p.unknown(["core", "version"]);
-      if (invalid.length) return { findings: [], notes: [...notes, `${invalid.map((one) => one.join(".")).join(", ")} is not valid now, so whether core.version went down was not compared`], checked: 0 };
-      const now = p.profile.core?.version;
-      if (now === undefined) return { findings: [found("core-version-removed", `docaxioms.json: core.version ${was} of the base was removed; keep it, as the version of the core the project uses`, "docaxioms.json")], notes, checked: 1 };
-      const [before, after] = [semver(was), semver(now)];
-      if (!before) return { findings: [], notes: [...notes, `core.version ${was} of the base is not a version (SemVer), so whether it went down was not compared`], checked: 0 };
-      if (!after) return { findings: [found("core-version-lowered", `docaxioms.json: core.version ${now} is not a version (SemVer); the base had ${was}`, "docaxioms.json")], notes, checked: 1 };
-      return { findings: semverOrder(after, before) < 0 ? [found("core-version-lowered", `docaxioms.json: core.version went down from ${was} to ${now}; a project only moves its core forward, with docaxioms update`, "docaxioms.json")] : [], notes, checked: 1 };
-    },
+    level: floorLevel,
+    run: coreVersionKept,
   },
 
   {
@@ -1212,47 +1215,76 @@ const CHECKS = [
     },
   },
 
-  // The floors made visible (principle-agreed §2, item 10): aids in every mode; W12 makes them gates by mode.
+  // The floors (mode-agreed §3): made visible in direct mode as aids (principle-agreed §2, item 10), forbidden under
+  // balanced or delegated mode as gates (principle-agreed §3).
   {
     name: "a size budget of the base is not raised or removed, and exempts nothing more",
     axioms: "A3, M2",
-    level: "aid",
+    level: floorLevel,
     run: budgetsKept,
+  },
+
+  {
+    name: "under balanced or delegated mode, no exemption is set or rewritten, and garden.exempt lists nothing more",
+    axioms: "A3, A6",
+    level: "gate",
+    run: exemptionsKept,
   },
 
   {
     name: "what the base's entries, reachable, path prefixes and log cover does not shrink, and init.docs is kept",
     axioms: "A3, A4, M2",
-    level: "aid",
+    level: floorLevel,
     run: coverageKept,
+  },
+
+  {
+    name: "under balanced or delegated mode, the base's card, decisions, research and history settings are kept",
+    axioms: "A3, A5",
+    level: "gate",
+    run: rolesKept,
   },
 
   {
     name: "history.base names a base that resolves, not one counted from HEAD",
     axioms: "A5, A6, M2",
-    level: "aid",
+    level: floorLevel,
     run: baseRefSound,
   },
 
   {
-    name: "no protected document is hidden from the checks by ignore, .gitignore or log, and no other Markdown file newly goes unread",
+    name: "no protected document is hidden from the checks by ignore, .gitignore or log",
+    axioms: "A3, A6, M2",
+    level: protectedLevel,
+    run: protectedRead,
+  },
+
+  {
+    name: "no other Markdown file newly goes unread, left out by ignore or git",
     axioms: "A3, A6, M2",
     level: "aid",
-    run: protectedRead,
+    run: unreadMarkdown,
   },
 
   {
     name: "the core's folder, source and axioms are kept, and a pinned copy changes only with the core version",
     axioms: "A4, A6, M2",
-    level: "aid",
+    level: floorLevel,
     run: coreKept,
   },
 
   {
     name: "the code the base's checks read is still read: no code extension removed, none of it ignored",
     axioms: "A2, M2",
-    level: "aid",
+    level: floorLevel,
     run: codeKept,
+  },
+
+  {
+    name: "under balanced or delegated mode, a relaxation the agent records does not come in the change that edits what it lets through",
+    axioms: "A2, A5, M1",
+    level: "gate",
+    run: sameBatchKept,
   },
 
   {
@@ -1358,10 +1390,18 @@ export function why(error) {
   try { return error instanceof Error ? error.message : String(error); } catch { return "a value that could not be turned into text"; }
 }
 
+/**
+ * A check's level, which may depend on the project (`level(p)`); without a project to judge by, as when no check can
+ * run, "gate": such a check reports an error, which fails whatever the level.
+ */
+const levelOf = (level = "gate", p) => (typeof level !== "function" ? level : p ? level(p) : "gate");
+
 /** One check's result. A check that could not run says why in `errors`, and the others still run (A6). */
 async function runCheck(one, p, outcomeOf = (outcome) => outcome) {
-  const { name = "a project check", axioms = "", level = "gate" } = one ?? {};
+  const { name = "a project check", axioms = "" } = one ?? {};
+  let level = "gate";
   try {
+    level = levelOf(one.level, p);
     return result(name, axioms, level, outcomeOf(await one.run(p)));
   } catch (error) {
     return result(name, axioms, level, { errors: [why(error)] });
@@ -1409,7 +1449,7 @@ export async function check(root, given, { requireBase = false } = {}) {
     const [first, ...rest] = CHECKS;
     return [
       result(first.name, first.axioms, first.level, { findings: invalid.map((message) => found("profile-invalid", message, "docaxioms.json")), checked: 1 }),
-      ...[...rest, ...asked].map(({ name, axioms, level = "gate" }) => result(name, axioms, level, { errors: ["not run: docaxioms.json is not a JSON object"] })),
+      ...[...rest, ...asked].map(({ name, axioms, level }) => result(name, axioms, levelOf(level), { errors: ["not run: docaxioms.json is not a JSON object"] })),
     ];
   }
   // When the repository cannot be read, for instance git fails to list its files, no check can run (A6).
@@ -1417,7 +1457,7 @@ export async function check(root, given, { requireBase = false } = {}) {
   try {
     p = project(resolve(root), given);
   } catch (error) {
-    return [...CHECKS, ...asked].map(({ name, axioms, level = "gate" }) => result(name, axioms, level, { errors: [`not run: ${why(error)}`] }));
+    return [...CHECKS, ...asked].map(({ name, axioms, level }) => result(name, axioms, levelOf(level), { errors: [`not run: ${why(error)}`] }));
   }
   const { profile } = p;
   const results = [];

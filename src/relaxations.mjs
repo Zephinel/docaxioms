@@ -171,6 +171,20 @@ function heldAtBase(p, baseline, row, atBase, inBase) {
 }
 
 /**
+ * Of `rows`, the base's decision rows, those that were its delegation for `mode`: active, with By written owner, and
+ * recording `{"set":"autonomy","now":<mode>}` under their landing in the base tree, as `recorded` reads a row of the base.
+ */
+export function baseDelegations(p, baseline, mode, rows) {
+  const parsed = new Map();
+  const atBase = (path) => parsed.get(path) ?? parsed.set(path, parseMarkdown(baseline.read(path))).get(path);
+  const there = new Map();
+  const inBase = (path) => there.get(path) ?? there.set(path, baseline.has(path)).get(path);
+  const line = canonical({ set: "autonomy", now: mode });
+  return rows.filter((row) => row.byForm?.kind === "owner" && row.byForm.explicit
+    && heldAtBase(p, baseline, row, atBase, inBase).has(line));
+}
+
+/**
  * The lines that the project's decisions record: those in a `docaxioms-allow` block under the heading an active
  * decision links to, before the next heading, in a current document; that stretch mentions the decision. A row the
  * base has (paired by id) records only the lines it recorded at the base, wherever it lands now; a line under its

@@ -136,7 +136,7 @@ function changedRows(before, after) {
 }
 
 /** The base's regular files this batch changed or deleted: committed, staged, or in the work tree. */
-function touchedFiles(p, base) {
+export function touchedFiles(p, base) {
   const changed = new Set();
   const diff = (...args) => git(p.root, ["diff", "--name-only", "--no-renames", "--relative", "-z", ...args, "--", "."]).out;
   // Committed on the branch, staged, and in the work tree, each on its own, so that one does not cancel another.
