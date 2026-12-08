@@ -370,9 +370,9 @@ function budgetFailures(p) {
 }
 
 /**
- * { replaced, failing, pending, recorded, notes, inferred, governance }: what init renamed and where it is now (undefined when
- * there is no record of init; null when it could not be read, so that it is not known; `pending` and `recorded` are
- * null in the same way), everything that does not pass, what is looser than the
+ * { replaced, failing, pending, recorded, recordedLines, notes, inferred, governance }: what init renamed and where it is
+ * now (undefined when there is no record of init; null when it could not be read, so that it is not known; `pending`,
+ * `recorded` and `recordedLines` are null in the same way), everything that does not pass, what is looser than the
  * template (relaxations.mjs), and what could not be compared. Mechanical acceptance passes when `failing` is empty;
  * the rest does not change that, and neither does `governance`, the governance report (governance.mjs), there when the
  * profile could be read. It does not show that what was moved is still right.
@@ -389,7 +389,7 @@ export async function onboard(root, given) {
     p = project(realpathSync(root), given);
   } catch (error) {
     // Every check has said why already; without them, say it here, so that this is never a pass.
-    return { failing: [...gates, ...(errors.length ? errors : [failure("check-not-run", `onboard: could not run: ${why(error)}`)])], replaced: null, pending: null, recorded: null, notes };
+    return { failing: [...gates, ...(errors.length ? errors : [failure("check-not-run", `onboard: could not run: ${why(error)}`)])], replaced: null, pending: null, recorded: null, recordedLines: null, notes };
   }
   // A step that cannot run, for instance on a file it cannot read, fails with why, as a check that cannot run does;
   // the other steps still run (A6).
@@ -451,6 +451,7 @@ export async function onboard(root, given) {
     governance,
     pending: allowances?.pending ?? null,
     recorded: allowances?.recorded ?? null,
+    recordedLines: allowances?.recordedLines ?? null,
     ...(allowances?.inferred !== undefined && { inferred: allowances.inferred }),
     // A note the check said already, with the check's name, is not said again.
     notes: [...notes, ...(allowances?.notes ?? []).filter((one) => !results.some((result) => result.notes?.includes(one)))],

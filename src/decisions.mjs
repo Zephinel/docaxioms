@@ -68,6 +68,30 @@ function bareCells(cells, md) {
 }
 
 /**
+ * The text of each By cell as it reads: its Markdown as inline text, without formatting, link targets or HTML (so
+ * without comments), in one parse. A cell is put after a word so that nothing in it starts a block.
+ */
+function byTexts(cells) {
+  const tree = parseMarkdown(cells.map((cell) => `x ${cell}`).join("\n\n")).tree;
+  return tree.children.map((node) => toString(node, { includeHtml: false }).slice(2).trim());
+}
+
+/**
+ * Who made a decision, by its By cell as it reads (`text`): `{ kind: "owner", explicit }` when it is empty (not
+ * explicit) or `owner` in any case; `{ kind: "agent", ref }` for `agent (<id>)`, an application of the decision `ref`
+ * of the owner's delegation, its id written with the prefix `id`; undefined for any other text.
+ */
+export function byForm(text, id) {
+  if (text === "") return { kind: "owner", explicit: false };
+  if (text.toLowerCase() === "owner") return { kind: "owner", explicit: true };
+  const agent = new RegExp(`^agent \\((${escape(id)}\\d+)\\)$`).exec(text);
+  return agent ? { kind: "agent", ref: agent[1] } : undefined;
+}
+
+/** One By value as a key: the owner's, empty or written, are one; an agent's names its delegation. */
+export const byKey = (form, text) => (form ? (form.kind === "owner" ? "owner" : `agent ${form.ref}`) : `text ${text}`);
+
+/**
  * Headerless rows read as the body of one table, in a document of their own: a one-cell header (a body row keeps the
  * cells past it), the lines, a blank line, then the document's definitions (`definitionsOf`), which a table cell cannot
  * hold open. Returns the parsed document and the table's row nodes by the line they start
@@ -91,7 +115,8 @@ function asTable(lines, md) {
  * is how many cells the row has as written; `columns` is the width of its table's header, undefined without one;
  * `landed` is whether the row is from `landedSection` onward, where rows have a status and a landing; `statusText` is
  * the fourth cell's text as `status` reads it, on every row (for a row that moved above `landedSection`); `bare` is each
- * cell as the guard against rewriting compares it (`bareCells`).
+ * cell as the guard against rewriting compares it (`bareCells`); `byText` is the sixth cell as it reads (`byTexts`) and
+ * `byForm` who it says made the decision (`byForm`), undefined when it is none of the forms.
  */
 export function parseDecisionRows(md, { id, landedSection }) {
   const idRegex = new RegExp(`^${escape(id)}(\\d+)$`);
@@ -163,6 +188,11 @@ export function parseDecisionRows(md, { id, landedSection }) {
   const bare = bareCells(rows.flatMap((row) => row.cells), md);
   let at = 0;
   for (const row of rows) { row.bare = bare.slice(at, at + row.cells.length); at += row.cells.length; }
+  const written = rows.filter((row) => row.by !== "");
+  const texts = written.length ? byTexts(written.map((row) => row.by)) : [];
+  for (const row of rows) row.byText = "";
+  written.forEach((row, index) => { row.byText = texts[index]; });
+  for (const row of rows) row.byForm = byForm(row.byText, id);
   return rows;
 }
 
@@ -221,9 +251,10 @@ export function pairs(before, after) {
  * decided (the second and third cells), or a row from before it changed anywhere; `status` when its status moved in a
  * way `statusMoves` does not allow, each side's status read with its own id prefix (`id`, `idAfter`); `unlanded` when
  * a row from `landedSection` onward, otherwise kept, is now above it, where neither its status nor its landing is
- * checked. Rows are paired by id, in order where an id is written more than once. Cells are compared as `bare` has
- * them: link targets, the landing of a row with a status, and a missing cell against an empty one are no change. A
- * status cell that reads the same is no move.
+ * checked; `by` when its By cell names another maker (`byKey`: empty, missing and `owner` are one, and an agent's names
+ * its delegation; a By of none of the forms is compared as `bare` has it). Rows are paired by id, in order where an id
+ * is written more than once. Cells are compared as `bare` has them: link targets, the landing of a row with a status,
+ * and a missing cell against an empty one are no change. A status cell that reads the same is no move.
  */
 export function rewrittenRows(before, after, id, idAfter = id) {
   const paired = pairs(before, after);
@@ -231,8 +262,10 @@ export function rewrittenRows(before, after, id, idAfter = id) {
     const now = paired.get(row);
     if (!now) return [{ row, now, change: "gone" }];
     const cell = (one, index) => one.bare[index] ?? "";
-    const compared = row.landed ? [1, 2] : [...Array(Math.max(row.cells.length, now.cells.length)).keys()];
+    // The By cell is compared by who it names (`byKey`), apart from the rest.
+    const compared = row.landed ? [1, 2] : [...Array(Math.max(row.cells.length, now.cells.length)).keys()].filter((index) => index !== 5);
     if (compared.some((index) => cell(row, index) !== cell(now, index))) return [{ row, now, change: "cells" }];
+    if (byKey(row.byForm, row.bare[5] ?? "") !== byKey(now.byForm, now.bare[5] ?? "")) return [{ row, now, change: "by" }];
     // A row out of the landed section has lost both status and landing checks, whatever its status says.
     if (row.landed && !now.landed) return [{ row, now, change: "unlanded" }];
     // A status that is not valid where the status check reads it is that check's to report.
