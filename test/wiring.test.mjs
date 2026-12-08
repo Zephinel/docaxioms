@@ -22,6 +22,7 @@ const pick = (results, name) => {
   const one = results.find((result) => result.name === name);
   assert.ok(one, `a check named "${name}"`);
   assert.deepEqual(one.errors, []);
+  // These fixtures set no autonomy, so N, a gate under balanced or delegated mode (W13), is an aid here.
   assert.equal(one.level, "aid");
   return { codes: one.findings.map((finding) => `${finding.code} ${finding.file}`), notes: one.notes, messages: one.findings.map((finding) => finding.message), checked: one.checked };
 };
