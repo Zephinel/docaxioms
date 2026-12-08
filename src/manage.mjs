@@ -10,6 +10,7 @@ import { resolveTarget } from "./check.mjs";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { isAddress, rewriteDestinations } from "./markdown.mjs";
+import { MODES } from "./profile.mjs";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIR = "docaxioms";
@@ -360,7 +361,8 @@ const readFirst = (renames) => `**Read first.** This project is moving to docaxi
 ${[...renames.values()].map((file) => `- [\`${file}\`](${file})`).join("\n")}
 `;
 
-export function init(project, commit, { docs = DOCS, core = DIR } = {}) {
+export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0] } = {}) {
+  if (!MODES.includes(mode)) stop(`the mode is direct, balanced or delegated, not "${mode}"`);
   const dir = coreFolder(core);
   const folder = docsFolder(docs, dir);
   const refusal = initRefusal(project, dir);
@@ -401,7 +403,8 @@ export function init(project, commit, { docs = DOCS, core = DIR } = {}) {
   });
   const specification = CORE().map((name) => ({ name, data: readFileSync(join(HERE, "core", name)) }));
   const record = { docs: folder, ...(renames.size ? { replaced: Object.fromEntries(renames) } : {}) };
-  const profile = { core: coreRecord(dir, commit), ...templateProfile(folder), init: record };
+  // Only the mode is written: the decision that lets it take effect is the owner's to record. Direct is the default.
+  const profile = { core: coreRecord(dir, commit), ...templateProfile(folder), ...(mode === MODES[0] ? {} : { autonomy: mode }), init: record };
   allOrNothing(project, (change) => {
     // First, and only if it is not there: of two runs at once, one stops here.
     change.own(dir);

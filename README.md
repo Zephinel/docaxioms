@@ -12,7 +12,7 @@ Needs Node 22 or later; the project's own code may be in any language.
 
 ```bash
 npm install --save-dev docaxioms   # or: npm install --save-dev github:Zephinel/docaxioms
-npx --no-install docaxioms init . -d   # -d: the defaults, documents in docs/
+npx --no-install docaxioms init . -d   # -d: defaults: direct, documents in docs/
 npx --no-install docaxioms check
 ```
 
@@ -32,7 +32,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `check` | Runs every check; exits 1 on a failing gate. `--strict-aids` also fails on review aids; `--require-base` on a missing base; `--report` only on errors |
 | `pin` | Lists code pins that no longer match; `--relocate` and `--write` update them (see code pins below) |
 | `garden` | Lists current descriptions, the stage card, their pins and mapped code, for the audit |
-| `init <dir>` | Sets up a project; never overwrites its files. `--docs` and `--core` name folders other than `docs/` and `docaxioms/`. At a terminal it asks for the first; `-d` skips that |
+| `init <dir>` | Sets up a project; never overwrites its files. At a terminal it asks the mode, then the documents folder; `--mode`, `--docs`, `-d` answer. `--core` names its folder |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
 | `onboard` | Exits 1 while a mechanical step of the move is left or could not run, not for looser settings it lists for the owner. `--guide` prints [how to move](src/onboarding.md). Writes nothing |
 
