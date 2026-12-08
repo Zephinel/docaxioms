@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { check } from "../src/check.mjs";
+import { templateProfile } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 
 const CHECKS = {
@@ -331,4 +332,131 @@ test("where no check can run, a level that depends on the project is reported as
     for (const one of results) assert.equal(typeof one.level, "string", one.name);
     assert.equal(results.find((one) => one.name === CHECKS.budgets).level, "gate");
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// --- Round 1 ---------------------------------------------------------------------------------------------------------
+
+/** A profile as init writes it from the template for `folder`, delegated, with the fixture's core and base. */
+const fromTemplate = (folder = "docs", core = PROFILE.core) => {
+  const template = templateProfile(folder);
+  return { ...template, core, init: { docs: folder }, autonomy: "delegated", history: { ...template.history, base: "main" } };
+};
+
+test("a first onboarding under delegated mode: what init wrote from the template passes floors 2 to 4, and weakening floor 4 fails", async () => {
+  const written = fromTemplate();
+  let out = await run(() => written, { base: null });
+  for (const key of ["budgets", "exemptions", "coverage", "roles"]) assert.deepEqual([out[key].codes, out[key].level], [[], "gate"], key);
+  out = await run(() => ({ ...written, reachable: "^docs/(?!a\\.md)", history: { ...written.history, dir: "docs/past" } }), { base: null });
+  assert.deepEqual(out.coverage.codes, ["reachable-narrowed"]);
+  assert.deepEqual(out.roles.codes, ["role-changed"]);
+});
+
+test("a first onboarding does not count init.docs as changed, also where the template's folder cannot be inferred", async () => {
+  // A documents folder named like the default core folder, with the core elsewhere.
+  const out = await run(() => fromTemplate("docaxioms", { ...PROFILE.core, dir: "law" }), { base: null });
+  assert.ok(!out.coverage.codes.includes("init-docs-changed"), out.coverage.messages.join("\n"));
+  assert.ok(out.coverage.notes.some((one) => /init recorded, and is no change/.test(one)));
+});
+
+test("a first onboarding whose template cannot be told (init.docs not valid) compares nothing with it", async () => {
+  const out = await run(() => ({ ...fromTemplate(), history: { ...PROFILE.history }, init: { docs: "../bad" } }), { base: null });
+  for (const key of ["roles", "budgets", "hidden"]) {
+    assert.deepEqual(out[key].codes, [], key);
+    assert.ok(out[key].notes.some((one) => /init\.docs is not valid/.test(one)), `${key}: ${out[key].notes.join("\n")}`);
+  }
+});
+
+test("floor 7: under delegated mode a version that is not SemVer, empty too, is not a version", async () => {
+  for (const version of ["", "latest"]) {
+    const core = { ...PROFILE.core, version };
+    const out = await run(() => ({ ...PROFILE, core }), { base: { ...PROFILE, core: { dir: "law", files: PROFILE.core.files } } });
+    assert.deepEqual(out.version.codes, ["core-version-missing"], JSON.stringify(version));
+  }
+});
+
+test("a floor's finding as a gate gives the owner's way out; as an aid, it asks to show a meant change", async () => {
+  const raise = (profile) => () => ({ ...profile, card: { file: "CURRENT.md", maxLines: 60 } });
+  const gate = await run(raise(PROFILE));
+  assert.match(gate.budgets.messages[0], /the owner takes the project out of delegated mode in the same change/);
+  const aid = await run(raise(direct), { base: direct });
+  assert.match(aid.budgets.messages[0], /show it to the owner with the reason/);
+});
+
+test("same batch: an ignore entry reaches only what it names, and a budget reaches an agent file in other letters", async () => {
+  const relax = (line, profile, edit) => ({ swap, put }) => {
+    swap("docs/decisions.md", DELEGATION, DELEGATION + row("D-7", "agent (D-1)"));
+    put("docs/design.md", design("delegated", `D-7 lets it through.\n\n${block(line)}`));
+    edit(put);
+    return profile;
+  };
+  const files = { "node_modules/x/README.md": "# X\n", "pkg/agents.md": "# Agents\n" };
+  let out = await run(relax(JSON.stringify({ set: "ignore", now: "vendor" }), { ...PROFILE, ignore: ["vendor"] }, (put) => put("node_modules/x/README.md", "# X, changed\n")), { files });
+  assert.deepEqual(out.batch.codes, []);
+  const budget = { files: ["**/AGENTS.md"], maxLines: 200 };
+  const line = JSON.stringify({ set: "budgets.maxLines", files: "**/AGENTS.md", template: 100, now: 200 });
+  out = await run(relax(line, { ...PROFILE, budgets: [budget] }, (put) => put("pkg/agents.md", "# Agents, changed\n")), { files });
+  assert.deepEqual(out.batch.codes, ["same-batch-relaxed"]);
+  assert.match(out.batch.messages[0], /pkg\/agents\.md/);
+});
+
+test("leaving a mode: decisions not valid is unknown, a delegation partly superseded is superseded, and a base landing that was not current records nothing", async () => {
+  // A landedSection that is not text leaves decisions not valid.
+  let out = await run(() => ({ ...direct, decisions: { ...PROFILE.decisions, landedSection: 5 } }));
+  assert.deepEqual(out.left.codes, []);
+  assert.ok(out.left.notes.some((one) => /decisions/.test(one) && /not valid/.test(one)), out.left.notes.join("\n"));
+  out = await run(({ swap, put }) => {
+    swap("docs/decisions.md", DELEGATION, row("D-1", "owner", "partly superseded (mode by D-7)", "[design](design.md#mode)") + row("D-7", "owner"));
+    put("docs/design.md", design("delegated", "D-7 leaves the mode."));
+    return direct;
+  });
+  assert.deepEqual(out.left.codes, []);
+  // At the base, D-1 landed in history, which is no current document: it was no delegation.
+  const old = "# Old\n\n## Mode\n\nD-1 sets the mode.\n\n" + block(MODE("delegated"));
+  const files = { "docs/old/mode.md": old, "docs/decisions.md": table().replace("[design](design.md#mode)", "[old](old/mode.md#mode)") };
+  out = await run(({ swap, put }) => {
+    swap("docs/decisions.md", "| D-1 |", row("D-7", "owner").trimEnd() + "\n| D-1 |");
+    put("docs/design.md", design("delegated", "D-7 leaves the mode."));
+    return direct;
+  }, { files });
+  assert.deepEqual(out.left.codes, []);
+});
+
+test("floor 4: a role setting the base set and this change removed fails", async () => {
+  const research = { dir: "docs/research", items: "docs/plan.md" };
+  const out = await run(() => PROFILE, { base: { ...PROFILE, research } });
+  assert.deepEqual(out.roles.codes, ["role-changed", "role-changed"]);
+  assert.match(out.roles.messages[0], /research\.dir went from "docs\/research" to null/);
+});
+
+test("an autonomy that is not valid is read as direct: the floors are aids, and the mode checks say why they did not run", async () => {
+  const out = await run(() => ({ ...PROFILE, autonomy: "delegatd", card: { file: "CURRENT.md", maxLines: 60 } }));
+  for (const key of ["budgets", "coverage", "hidden", "core", "version", "code"]) assert.equal(out[key].level, "aid", key);
+  assert.deepEqual(out.budgets.codes, ["budget-loosened"]);
+  for (const key of ["mode", "left"]) assert.ok(out[key].notes.some((one) => /autonomy is not valid/.test(one)), key);
+});
+
+test("under delegated mode with a base profile that is not usable, the floors note as gates, and the version is still judged", async () => {
+  const { version, ...unversioned } = PROFILE.core;
+  // The base's only profile is not JSON, so there is no earlier usable one to take.
+  const out = await run(() => ({ ...PROFILE, core: unversioned }), { base: null, files: { "docaxioms.json": "{ not json" } });
+  for (const key of ["budgets", "coverage", "core", "code"]) {
+    assert.deepEqual([out[key].codes, out[key].level], [[], "gate"], key);
+    assert.ok(out[key].notes.length, key);
+  }
+  assert.deepEqual(out.version.codes, ["core-version-missing"]);
+});
+
+test("floor 6's notes are said once: with the protected row when compared, with both when nothing was", async () => {
+  // The base's last profile is not JSON, so the one before it is taken, with a note.
+  let out = await run(({ put, git }) => {
+    git("switch", "-q", "main");
+    put("docaxioms.json", "{ not json");
+    git("commit", "-qam", "broken");
+    git("switch", "-q", "work");
+    git("merge", "-q", "main");
+  });
+  assert.ok(out.hidden.notes.length, "the protected row has a note");
+  assert.deepEqual(out.unread.notes, []);
+  out = await run(() => PROFILE, { git: false });
+  assert.ok(out.hidden.notes.length && out.unread.notes.length);
 });

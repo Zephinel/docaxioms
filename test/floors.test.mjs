@@ -348,6 +348,8 @@ test("floor 6: any other Markdown file newly left out is named in one line; one 
   const notes = await run(({ put }) => { put("notes/n.md", "# N\n"); put("notes/m.md", "# M\n"); return { ...PROFILE, ignore: ["notes"] }; });
   assert.deepEqual([notes.hidden.codes, notes.unread.codes], [[], ["md-unread docaxioms.json"]]);
   assert.match(notes.unread.messages[0], /2 Markdown files/);
+  // One computation, counted in two: the protected documents, and the Markdown files the checks do not read.
+  assert.deepEqual([notes.hidden.checked, notes.unread.checked], [6, 2]);
   const old = await run(({ put }) => { put("notes/n.md", "# N\n"); }, { base: { ...PROFILE, ignore: ["notes"] } });
   assert.deepEqual([old.hidden.codes, old.unread.codes], [[], []]);
 });

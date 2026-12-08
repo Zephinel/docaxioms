@@ -1,7 +1,7 @@
 // What a profile allows that the template it started from does not, and which of it the project's decisions record.
 // One difference is one line of JSON. A confirmation holds that line, so a value that changes is confirmed again.
 // This only reads what the repository says: it cannot tell who approved anything.
-import { resolveTarget } from "./check.mjs";
+import { baseDocuments, resolveTarget } from "./check.mjs";
 import { citing, decisionRows, pairs } from "./decisions.mjs";
 import { docsFolder, templateProfile } from "./manage.mjs";
 import { isAddress, parseMarkdown } from "./markdown.mjs";
@@ -172,13 +172,16 @@ function heldAtBase(p, baseline, row, atBase, inBase) {
 
 /**
  * Of `rows`, the base's decision rows, those that were its delegation for `mode`: active, with By written owner, and
- * recording `{"set":"autonomy","now":<mode>}` under their landing in the base tree, as `recorded` reads a row of the base.
+ * recording `{"set":"autonomy","now":<mode>}` under their landing in the base tree, as `recorded` reads a row of the base,
+ * where that landing was a current document of the base and not a file init renamed (which records nothing).
  */
 export function baseDelegations(p, baseline, mode, rows) {
   const parsed = new Map();
   const atBase = (path) => parsed.get(path) ?? parsed.set(path, parseMarkdown(baseline.read(path))).get(path);
-  const there = new Map();
-  const inBase = (path) => there.get(path) ?? there.set(path, baseline.has(path)).get(path);
+  const was = baseline.profile ?? p.profile;
+  const renamed = new Set(Object.values(was.init?.replaced ?? {}));
+  const current = new Set(baseDocuments(baseline.files(), was).filter((file) => !renamed.has(file)));
+  const inBase = (path) => current.has(path);
   const line = canonical({ set: "autonomy", now: mode });
   return rows.filter((row) => row.byForm?.kind === "owner" && row.byForm.explicit
     && heldAtBase(p, baseline, row, atBase, inBase).has(line));

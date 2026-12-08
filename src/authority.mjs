@@ -180,7 +180,7 @@ export function modeAuthorized(p) {
   const file = p.profile.decisions?.file;
   const findings = [];
   if (!record.delegations.length) {
-    findings.push(found("mode-unauthorized", `docaxioms.json: autonomy is ${mode}, and no active decision row whose By is owner records ${line}; the mode holds only once the owner decides it: record it with a row of the owner (By: owner) whose landing copies that line into a docaxioms-allow block (onboard --guide), or set autonomy back`, "docaxioms.json"));
+    findings.push(found("mode-unauthorized", `docaxioms.json: autonomy is ${mode}, and no active decision row whose By is owner records ${line}; the mode holds only once the owner decides it: ${p.profile.decisions && p.isFile(p.profile.decisions.file) ? "" : "set decisions in docaxioms.json to a decisions file, then "}record it with a row of the owner (By: owner) whose landing copies that line into a docaxioms-allow block (onboard --guide), or set autonomy back to the base's mode (leaving a mode the base had takes the owner's new row that supersedes its delegation)`, "docaxioms.json"));
   }
   for (const { row, keys } of record.rows.filter(({ row: one }) => explicit(one))) {
     for (const key of keys.filter((one) => modeLine(one) && one !== line)) {
@@ -199,12 +199,14 @@ export function modeAuthorized(p) {
 export function modeLeft(p) {
   if (p.unknown(["autonomy"]).length) return none(["autonomy is not valid, so whether this change leaves a mode was not checked"]);
   const baseline = p.baseline();
-  const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
+  const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes, ...baseline.decisionNotes];
   if (baseline.state === "none") return none(notes);
   if (baseline.state === "first") return none(notes);
   if (!baseline.profile) return none([...notes, "the base has no usable docaxioms.json, so whether this change leaves balanced or delegated mode is not known"]);
   const [was, mode] = [baseline.profile.autonomy ?? "direct", p.profile.autonomy ?? "direct"];
   if (!DELEGATING.has(was) || was === mode) return none(notes);
+  const invalid = unreadable(p);
+  if (invalid.length) return none([...notes, `${invalid.map(settingName).join(", ")} is not valid, so whether the owner decided to leave ${was} mode was not checked`]);
   const rows = rowsOf(p) ?? [];
   const before = baseline.decisionRows();
   const paired = pairs(before, rows);
@@ -214,10 +216,10 @@ export function modeLeft(p) {
   if (!rows.some((row) => isNew(row) && explicit(row))) {
     findings.push(found("mode-left-unowned", `docaxioms.json: the mode went from ${was} to ${mode}, and no new decision row whose By is owner decides it; only the owner changes the mode: add a row of the owner (By: owner) that decides the change and supersedes the delegation`, file));
   }
-  const now = new Map([...paired].map(([row, old]) => [old, row]));
   const prefix = p.profile.decisions?.id;
   for (const old of baseDelegations(p, baseline, was, before)) {
-    const row = now.get(old);
+    // pairs() maps both ways.
+    const row = paired.get(old);
     // A row of the base that is gone is the decision guard's to report.
     if (!row || ["superseded", "partly"].includes(statusForm(row.statusText ?? "", prefix)?.kind)) continue;
     findings.push(found("mode-left-unsuperseded", `${row.name}: the owner's delegation for ${was} mode at the base, and the mode is now ${mode}: mark it superseded by the new row of the owner that decides the change`, file, row.line));
