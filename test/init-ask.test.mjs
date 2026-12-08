@@ -13,13 +13,15 @@ import { ABOUT, DOCS_QUESTION, MODE_QUESTION, Stopped, ask, initAnswers } from "
 import { check } from "../src/check.mjs";
 import { init } from "../src/manage.mjs";
 
+// A question that is never answered fails the test instead of hanging it.
+const LIMIT = { timeout: 20000 };
 const UP = "\x1b[A";
 const DOWN = "\x1b[B";
 const CTRL_C = "\x03";
 const CTRL_D = "\x04";
 
 /** An injected terminal: what was written to it, and a way to type into it once something has been shown. */
-function terminal({ columns = 80 } = {}) {
+function terminal({ columns = 80, env = {}, now } = {}) {
   const input = new PassThrough();
   const output = new PassThrough();
   // Like process.stdout, which a pipe into it never ends.
@@ -39,19 +41,20 @@ function terminal({ columns = 80 } = {}) {
       await new Promise((done) => setTimeout(done, 5));
     }
   };
-  return { io: { input, output }, input, output, raw: () => text, shown, has, until };
+  // No TERM from the machine running the tests: the menu is what is tested unless said.
+  return { io: { input, output, env, ...(now ? { now } : {}) }, input, output, raw: () => text, shown, has, until };
 }
 
 const settled = (promise) => promise.then((value) => ({ value }), (error) => ({ error }));
 const ended = (error, interrupted) => error instanceof Stopped && error.exitCode === (interrupted ? 130 : 1);
 
-const inProject = (name, run) => test(name, async () => {
+const inProject = (name, run) => test(name, LIMIT, async () => {
   const root = mkdtempSync(join(tmpdir(), "docaxioms-ask-"));
   try { await run({ root, at: (file) => join(root, file) }); } finally { rmSync(root, { recursive: true, force: true }); }
 });
 const files = (root) => readdirSync(root, { recursive: true }).sort().map((file) => [file, statSync(join(root, file)).isFile() ? readFileSync(join(root, file), "utf8") : "/"]);
 
-test("init asks the mode first, then the documents folder, and folds the menu to one line", async () => {
+test("init asks the mode first, then the documents folder, and folds the menu to one line", LIMIT, async () => {
   const term = terminal();
   const answers = ask(term.io, { mode: true, docs: true });
   await term.until("Suits:");
@@ -66,7 +69,7 @@ test("init asks the mode first, then the documents folder, and folds the menu to
   assert.match(term.shown(), /Mode: balanced\n/);
 });
 
-test("Enter takes direct and the default folder; the arrows move the cursor and the explanation with it", async () => {
+test("Enter takes direct and the default folder; the arrows move the cursor and the explanation with it", LIMIT, async () => {
   const term = terminal();
   const answers = ask(term.io, { mode: true, docs: true });
   await term.until("Suits:");
@@ -94,26 +97,49 @@ test("Enter takes direct and the default folder; the arrows move the cursor and 
   assert.deepEqual(await chosen, { mode: "delegated" });
 });
 
-test("the \\n of a \\r\\n that chose the mode does not answer the folder, in one chunk or two", async () => {
+test("the \\n of a \\r\\n that chose the mode does not answer the folder, in one chunk or two; a \\n that comes later does", LIMIT, async () => {
+  // A clock that stands still: every key comes at once, as readline reads a \r\n.
   for (const split of [false, true]) {
-    const term = terminal();
+    const term = terminal({ now: () => 0 });
     const answers = ask(term.io, { mode: true, docs: true });
     await term.until("Suits:");
     if (split) {
       term.input.write("\r");
       await term.until(DOCS_QUESTION);
       term.input.write("\n");
+      await term.until(DOCS_QUESTION, 2);
     } else {
       term.input.write("\r\n");
       await term.until(DOCS_QUESTION);
     }
-    await new Promise((done) => setTimeout(done, 20));
     term.input.write("notes\r");
     assert.deepEqual(await answers, { mode: "direct", docs: "notes" }, `split: ${split}`);
   }
+  // A clock on which each key comes a second after the last: the \n is an Enter of its own.
+  let at = 0;
+  const late = terminal({ now: () => (at += 1000) });
+  const answers = ask(late.io, { mode: true, docs: true });
+  await late.until("Suits:");
+  late.input.write("\r");
+  await late.until(DOCS_QUESTION);
+  late.input.write("\n");
+  assert.deepEqual(await answers, { mode: "direct", docs: undefined });
 });
 
-test("Ctrl-C stops either question with 130, and the end of the input with 1; the folder is not asked after the menu stops", async () => {
+test("an answer and the end of the input in one moment: the answer counts", LIMIT, async () => {
+  const menu = terminal();
+  const mode = ask(menu.io, { mode: true });
+  await menu.until("Suits:");
+  menu.input.end(`${DOWN}\r`);
+  assert.deepEqual(await mode, { mode: "balanced" });
+  const folder = terminal();
+  const docs = ask(folder.io, { docs: true });
+  await folder.until(DOCS_QUESTION);
+  folder.input.end("notes\r");
+  assert.deepEqual(await docs, { docs: "notes" });
+});
+
+test("Ctrl-C stops either question with 130, and the end of the input with 1; the folder is not asked after the menu stops", LIMIT, async () => {
   for (const [key, interrupted] of [[CTRL_C, true], [CTRL_D, false], [null, false]]) {
     const term = terminal();
     const answers = settled(ask(term.io, { mode: true, docs: true }));
@@ -136,57 +162,65 @@ test("Ctrl-C stops either question with 130, and the end of the input with 1; th
   }
 });
 
-test("a narrow window wraps the menu to its width, and a resize is drawn at the new width", async () => {
+// The library draws again only at the next key, not when the window is resized.
+test("a narrow window wraps the menu to its width, and after a resize the next drawing uses the new width", LIMIT, async () => {
   const term = terminal({ columns: 30 });
   const answers = ask(term.io, { mode: true });
   await term.until("Suits:");
   const widest = () => Math.max(...term.shown().split(/\r?\n/).map((line) => line.length));
   assert.ok(widest() <= 30, `${widest()}`);
   term.output.columns = 50;
-  term.output.emit("resize");
   const before = term.raw().length;
   term.input.write(DOWN);
-  await term.until(ABOUT.balanced.split(" ").slice(0, 3).join(" "));
+  await term.until("the stack is new to you");
   const after = stripVTControlCharacters(term.raw().slice(before)).split(/\r?\n/).map((line) => line.length);
   assert.ok(Math.max(...after) <= 50 && Math.max(...after) > 30, `${Math.max(...after)}`);
   term.input.write("\r");
   assert.deepEqual(await answers, { mode: "balanced" });
 });
 
-test("TERM=dumb gets a numbered list and a line to type in, and asks again after an answer that is no mode", async () => {
-  const term = terminal();
-  const answers = ask({ ...term.io, env: { TERM: "dumb" } }, { mode: true, docs: true });
+test("TERM=dumb gets a numbered list and lines the terminal reads itself, and asks again after an answer that is no mode", LIMIT, async () => {
+  const dumb = () => terminal({ env: { TERM: "dumb" } });
+  const term = dumb();
+  const answers = ask(term.io, { mode: true, docs: true });
   await term.until("Mode, 1-3");
   for (const [index, mode] of ["direct", "balanced", "delegated"].entries()) assert.match(term.shown(), new RegExp(`(?:^|\\n)${index + 1}\\. ${mode}\\n`));
-  // Every line fits a window of 80 columns.
-  assert.ok(term.shown().split("\n").every((line) => line.length <= 80));
-  // Every explanation is shown at once, and no menu is drawn.
+  // Every explanation is shown at once, every line is shorter than a window of 80 columns, and nothing is drawn.
   for (const about of Object.values(ABOUT)) assert.ok(term.has(about));
-  assert.equal(term.raw().includes("\x1b[?25l"), false);
-  term.input.write("9\r");
+  assert.ok(term.shown().split("\n").every((line) => line.length < 80));
+  term.input.write("9\n");
   await term.until("Mode, 1-3", 2);
   assert.match(term.shown(), /"9" is not one of/);
-  term.input.write("2\r");
+  term.input.write("2\n");
   await term.until(DOCS_QUESTION);
-  term.input.write("\r");
+  term.input.write("\n");
   assert.deepEqual(await answers, { mode: "balanced", docs: undefined });
+  assert.doesNotMatch(term.raw(), /\x1b/);
 
-  for (const [typed, mode] of [["\r", "direct"], ["delegated\r", "delegated"]]) {
-    const again = terminal();
-    const one = ask({ ...again.io, env: { TERM: "dumb" } }, { mode: true });
+  for (const [typed, mode] of [["\n", "direct"], ["delegated\n", "delegated"]]) {
+    const again = dumb();
+    const one = ask(again.io, { mode: true });
     await again.until("Mode, 1-3");
     again.input.write(typed);
     assert.deepEqual(await one, { mode }, typed);
   }
-  const stopped = terminal();
-  const at = settled(ask({ ...stopped.io, env: { TERM: "dumb" } }, { mode: true, docs: true }));
-  await stopped.until("Mode, 1-3");
-  stopped.input.write(CTRL_C);
-  assert.ok(ended((await at).error, true));
-  assert.equal(stopped.shown().includes(DOCS_QUESTION), false);
+  // There Ctrl-C reaches the process as a signal, and Ctrl-D ends the input.
+  for (const [stop, interrupted] of [[() => process.emit("SIGINT"), true], [(input) => input.end(), false]]) {
+    for (const [at, before] of [["Mode, 1-3", ""], [DOCS_QUESTION, "2\n"]]) {
+      const stopped = dumb();
+      const result = settled(ask(stopped.io, { mode: true, docs: true }));
+      await stopped.until("Mode, 1-3");
+      if (before) stopped.input.write(before);
+      await stopped.until(at);
+      stop(stopped.input);
+      assert.ok(ended((await result).error, interrupted), `${interrupted} at ${at}`);
+      if (!before) assert.equal(stopped.shown().includes(DOCS_QUESTION), false);
+    }
+  }
+  assert.equal(process.listenerCount("SIGINT"), 0);
 });
 
-test("with NO_COLOR the menu has no colour and still shows its cursor", () => {
+test("with NO_COLOR the menu has no colour and still shows its cursor", LIMIT, () => {
   const script = `
     import { PassThrough } from "node:stream";
     import { ask } from ${JSON.stringify(new URL("../src/ask.mjs", import.meta.url).href)};
@@ -194,11 +228,15 @@ test("with NO_COLOR the menu has no colour and still shows its cursor", () => {
     output.end = () => output;
     let text = "";
     output.on("data", (chunk) => { text += chunk; });
+    let step = 0;
+    output.on("data", () => {
+      // A key is typed once what it answers is shown, after the drawing is done.
+      if (step === 0 && text.includes("Suits:")) { step = 1; setImmediate(() => input.write("\\x1b[B")); }
+      if (step === 1 && text.includes("new to you")) { step = 2; setImmediate(() => input.write("\\r")); }
+    });
     const answers = ask({ input, output, env: {} }, { mode: true });
-    setTimeout(() => input.write("\\x1b[B"), 50);
-    setTimeout(() => input.write("\\r"), 100);
     console.log(JSON.stringify({ answers: await answers, text }));`;
-  const run = (env) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, FORCE_COLOR: undefined, NO_COLOR: undefined, ...env } }));
+  const run = (env) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, FORCE_COLOR: undefined, NO_COLOR: undefined, NODE_DISABLE_COLORS: undefined, ...env } }));
   const colour = /\x1b\[(?:3\d|9\d|1|2)m/;
   const plain = run({ NO_COLOR: "1", TERM: "xterm-256color" });
   assert.deepEqual(plain.answers, { mode: "balanced" });
@@ -217,7 +255,8 @@ inProject("init refuses before any question, and asks only for what no flag name
     let done = false;
     result.then(() => { done = true; });
     const answered = new Set();
-    while (!done) {
+    for (let waited = 0; !done; waited += 5) {
+      if (waited > 5000) throw new Error(`no answer after 5 s: ${term.shown()}`);
       for (const question of [MODE_QUESTION, DOCS_QUESTION]) {
         if (!answered.has(question) && term.has(question)) { answered.add(question); term.input.write("\r"); }
       }
@@ -231,6 +270,8 @@ inProject("init refuses before any question, and asks only for what no flag name
     [{ mode: "Direct" }, /not "Direct"/],
     [{ docs: "../out" }, /documents folder/],
     [{ core: "a b" }, /core folder/],
+    // The default folder cannot go with this core folder, so it is not offered.
+    [{ core: "docs" }, /cannot be in docs\//],
     [{ defaults: true, mode: "direct" }, /-d takes direct/],
     [{ defaults: true, docs: "docs" }, /-d takes the default folder/],
   ]) {
@@ -290,11 +331,16 @@ inProject("each mode writes only its autonomy, and leaves the decisions as the t
 inProject("a project's own decisions stay word for word, and a refused or failed init writes nothing, in any mode", async ({ root, at }) => {
   mkdirSync(at("docs"));
   const own = "# Decisions\n\n| Id | What was asked | What was decided | Status | Landing |\n|---|---|---|---|---|\n| D-1 | Ours | Kept | active | [x](x.md) |\n";
-  writeFileSync(at("docs/decisions.md"), own);
-  init(root, "c1", { mode: "balanced" });
-  assert.equal(readFileSync(at("docs/decisions.md"), "utf8"), own);
+  for (const mode of ["direct", "balanced", "delegated"]) {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(at("docs"), { recursive: true });
+    writeFileSync(at("docs/decisions.md"), own);
+    init(root, "c1", { mode });
+    assert.equal(readFileSync(at("docs/decisions.md"), "utf8"), own, mode);
+    assert.equal(JSON.parse(readFileSync(at("docaxioms.json"), "utf8")).autonomy, mode === "direct" ? undefined : mode);
+  }
 
-  for (const mode of ["balanced", "delegated"]) {
+  for (const mode of ["direct", "balanced", "delegated"]) {
     rmSync(root, { recursive: true, force: true });
     mkdirSync(at("docs/README.md"), { recursive: true });
     const before = files(root);
@@ -312,7 +358,7 @@ inProject("a project's own decisions stay word for word, and a refused or failed
   }
 });
 
-test("the CLI takes --mode, says how the mode takes effect, and refuses it with -d or for update", () => {
+test("the CLI takes --mode, says how the mode takes effect, and refuses it with -d or for update", LIMIT, () => {
   const base = mkdtempSync(join(tmpdir(), "docaxioms-cli-mode-"));
   try {
     const pkg = join(base, "pkg");
