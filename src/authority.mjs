@@ -180,7 +180,7 @@ export function modeAuthorized(p) {
   const file = p.profile.decisions?.file;
   const findings = [];
   if (!record.delegations.length) {
-    findings.push(found("mode-unauthorized", `docaxioms.json: autonomy is ${mode}, and no active decision row whose By is owner records ${line}; the mode holds only once the owner decides it: ${p.profile.decisions && p.isFile(p.profile.decisions.file) ? "" : "set decisions in docaxioms.json to a decisions file, then "}record it with a row of the owner (By: owner) whose landing copies that line into a docaxioms-allow block (onboard --guide), or set autonomy back to the base's mode (leaving a mode the base had takes the owner's new row that supersedes its delegation)`, "docaxioms.json"));
+    findings.push(found("mode-unauthorized", `docaxioms.json: autonomy is ${mode}, and no active decision row whose By is owner records ${line}; the mode holds only once the owner decides it: ${!p.profile.decisions ? "set decisions in docaxioms.json to a decisions file, then " : !p.isFile(p.profile.decisions.file) ? `make the decisions file ${p.profile.decisions.file}, then ` : ""}record it with a row of the owner (By: owner) whose landing copies that line into a docaxioms-allow block (onboard --guide), or, where this change set the mode, set it back (leaving a mode the base had takes the owner's new row that supersedes its delegation)`, "docaxioms.json"));
   }
   for (const { row, keys } of record.rows.filter(({ row: one }) => explicit(one))) {
     for (const key of keys.filter((one) => modeLine(one) && one !== line)) {
@@ -214,7 +214,8 @@ export function modeLeft(p) {
   const file = p.profile.decisions?.file ?? "docaxioms.json";
   const findings = [];
   if (!rows.some((row) => isNew(row) && explicit(row))) {
-    findings.push(found("mode-left-unowned", `docaxioms.json: the mode went from ${was} to ${mode}, and no new decision row whose By is owner decides it; only the owner changes the mode: add a row of the owner (By: owner) that decides the change and supersedes the delegation`, file));
+    const table = p.profile.decisions && p.isFile(p.profile.decisions.file) ? "" : "there is no decisions file to hold it: set decisions in docaxioms.json to one, then ";
+    findings.push(found("mode-left-unowned", `autonomy went from ${was} to ${mode} in docaxioms.json, and no new decision row whose By is owner decides it; only the owner changes the mode: ${table}add a row of the owner (By: owner) that decides the change and supersedes the delegation`, file));
   }
   const prefix = p.profile.decisions?.id;
   for (const old of baseDelegations(p, baseline, was, before)) {
