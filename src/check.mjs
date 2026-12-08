@@ -1187,10 +1187,14 @@ const CHECKS = [
     },
   },
 
+  // N (balanced-agreed §3): an aid under direct mode, a gate under balanced or delegated mode. What it holds, said as
+  // it is: with a usable base profile, a new difference from the template does not pass unrecorded; what was pending
+  // at the base, or went back to pending when a delegation ended, is only reported (onboard lists it); a first
+  // onboarding or a base with no usable profile is only noted; By: owner is a claim, not a proof (A6).
   {
     name: "a difference from the template that is new since the base is recorded by a decision",
     axioms: "A0, A6, M2",
-    level: "aid",
+    level: floorLevel,
     run: (p) => {
       const baseline = p.baseline();
       const said = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
@@ -1202,7 +1206,7 @@ const CHECKS = [
       // check to note).
       const record = recordedIn(p);
       const notes = [...said, ...record.notes];
-      if (baseline.state === "none") return { findings: [], notes, checked: 0 };
+      if (baseline.state === "none") return { findings: [], notes: [...notes, "without a base, which differences from the template are new was not worked out; onboard lists the ones still to confirm"], checked: 0 };
       if (baseline.state === "first") return { findings: [], notes: [...notes, "the base has no docaxioms.json, a first onboarding, so no difference from the template is new since a base profile; onboard lists the ones still to confirm"], checked: 0 };
       if (!baseline.profile) return { findings: [], notes: [...notes, "the base has no usable docaxioms.json, so which differences from the template are new was not worked out; onboard lists the ones still to confirm"], checked: 0 };
       // N (balanced-agreed §3): the differences now less those the base's profile had, against one template.
@@ -1210,7 +1214,7 @@ const CHECKS = [
       const before = new Set(differences(template, baseline.profile).map(canonical));
       const now = differences(template, p.profile);
       const findings = now.filter((one) => !before.has(canonical(one)) && !record.lines.has(canonical(one))).map((one) => found("difference-unrecorded",
-        `docaxioms.json: ${JSON.stringify(one)} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row of the owner (By: owner${one.set === "autonomy" ? "" : "; under delegated mode, a row of the agent under the delegation records it too"}) whose section copies this line into a docaxioms-allow block (onboard --guide, step 7), or undo it`, "docaxioms.json"));
+        `docaxioms.json: ${JSON.stringify(one)} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row of the owner (By: owner${one.set === "autonomy" ? "" : "; under delegated mode, a row of the agent under the delegation records it too"}) whose section copies this line into a docaxioms-allow block (onboard --guide, step 7), or undo it; recording it does not lift a floor's or the same-batch rule's own finding, which says its own way out`, "docaxioms.json"));
       return { findings, notes, checked: now.length };
     },
   },

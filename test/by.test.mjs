@@ -81,7 +81,8 @@ async function run(change = () => {}, { files = {}, profile = PROFILE, baseProfi
       founded: pick(FOUNDED, "gate"),
       rules: pick(RULES, "gate"),
       guard: pick(GUARD, "gate").codes,
-      n: pick(N, "aid").codes,
+      // N is a gate under balanced or delegated mode (W13).
+      n: pick(N, ["balanced", "delegated"].includes(profile.autonomy) ? "gate" : "aid").codes,
       ...(withOnboard && { onboard: await onboard(root, profile) }),
     };
   } finally { rmSync(root, { recursive: true, force: true }); }
