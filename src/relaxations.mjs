@@ -175,14 +175,21 @@ function heldAtBase(p, baseline, row, atBase, inBase) {
  * decision links to, before the next heading, in a current document; that stretch mentions the decision. A row the
  * base has (paired by id) records only the lines it recorded at the base, wherever it lands now; a line under its
  * landing that it did not hold there gets a note when no row records it, also where the landing is still to retire or
- * not current (mode-agreed §2, §8). Paths are compared as `identity` gives them. Returns
- * { lines: canonical line -> ids, notes }.
+ * not current (mode-agreed §2, §8). Who made a row decides whether it records (balanced-agreed §2): a row of the owner
+ * does, but a mode line (`{"set":"autonomy",…}`) only from a row whose By is written `owner`; a row of the agent only
+ * under delegated mode and when the decision it names is a delegation for that mode; a row whose By is of no form
+ * records nothing. A delegation for a mode is an active row whose By is written `owner` and that records
+ * `{"set":"autonomy","now":<mode>}`. Paths are compared as `identity` gives them. Returns { lines: canonical line ->
+ * ids, notes, rows, delegations, mode, holders }: `rows` is each active row with the lines it would record by its place
+ * (`keys`, canonical) whoever made it, `delegations` the names of the delegations for the current mode (`mode`, the
+ * profile's `autonomy`, direct when not set), `holders` each recorded line's rows.
  */
 export function recorded(p, moving, identity) {
   const lines = new Map();
   const notes = [];
   const { decisions } = p.profile;
-  if (!decisions || !p.isFile(decisions.file)) return { lines, notes };
+  const mode = p.profile.autonomy ?? "direct";
+  if (!decisions || !p.isFile(decisions.file)) return { lines, notes, rows: [], delegations: [], mode, holders: new Map() };
   const current = new Set(p.currentDocs.map(identity));
   const rows = decisionRows(p);
   const baseline = p.baseline();
@@ -193,10 +200,12 @@ export function recorded(p, moving, identity) {
   const inBase = (path) => there.get(path) ?? there.set(path, baseline.has(path)).get(path);
   // A line under the landing of a row of the base that it did not hold there: { name, target, lines }.
   const unheld = [];
+  const active = [];
   for (const row of rows) {
     const { name, status, landingTargets = [] } = row;
     if (status !== "active") continue;
     const held = paired.has(row) ? heldAtBase(p, baseline, paired.get(row), atBase, inBase) : undefined;
+    const keys = new Set();
     for (const target of landingTargets) {
       const where = p.targetOf(decisions.file, target);
       if (!where?.anchor || where.outside || !where.path.endsWith(".md") || !p.isFile(where.path)) continue;
@@ -205,30 +214,47 @@ export function recorded(p, moving, identity) {
       if (held) unheld.push({ name, target, lines: found.lines.filter(({ key }) => !held.has(key)) });
       if (!current.has(path) || moving.has(path)) continue;
       notes.push(...found.notes);
-      for (const { key } of found.lines) {
-        if (held && !held.has(key)) continue;
-        lines.set(key, (lines.get(key) ?? new Set()).add(name));
-      }
+      for (const { key } of found.lines) if (!held || held.has(key)) keys.add(key);
+    }
+    active.push({ row, keys: [...keys] });
+  }
+  const modeLine = (key) => JSON.parse(key).set === "autonomy";
+  const explicit = (row) => row.byForm?.kind === "owner" && row.byForm.explicit;
+  const delegations = active
+    .filter(({ row, keys }) => explicit(row) && keys.includes(canonical({ set: "autonomy", now: mode })) && mode !== "direct")
+    .map(({ row }) => row.name);
+  const records = ({ row }, key) => (row.byForm?.kind === "owner" && (explicit(row) || !modeLine(key)))
+    || (row.byForm?.kind === "agent" && !modeLine(key) && mode === "delegated" && delegations.includes(row.byForm.ref));
+  // The rows that record each line, apart from their names, which two rows may share.
+  const holders = new Map();
+  for (const one of active) {
+    for (const key of one.keys) {
+      if (!records(one, key)) continue;
+      lines.set(key, (lines.get(key) ?? new Set()).add(one.row.name));
+      holders.set(key, [...(holders.get(key) ?? []), one.row]);
     }
   }
   for (const { name, target, lines: under } of unheld) {
     const left = [...new Set(under.filter(({ key }) => !lines.has(key)).map(({ written }) => written))];
     if (!left.length) continue;
     const [one, it] = left.length === 1 ? ["this line is not one", "it"] : ["these lines are not ones", "them"];
-    notes.push(`${name}: a row of the base records only the lines its landing held at the base, and under ${target} ${one} it recorded at the base: ${left.join(" ")}; record ${it} with a new decision row, or take ${it} out of this block`);
+    notes.push(`${name}: a row of the base records only the lines its landing held at the base, and under ${target} ${one} it recorded at the base: ${left.join(" ")}; record ${it} with a new decision row of the owner (By: owner${left.every((written) => JSON.parse(written).set === "autonomy") ? "" : `; under delegated mode, a row of the agent under the delegation records ${it} too`}), or take ${it} out of this block`);
   }
   // A row that links one heading twice says so once.
-  return { lines, notes: [...new Set(notes)] };
+  return { lines, notes: [...new Set(notes)], rows: active, delegations, mode, holders };
 }
 
 /**
- * { pending, recorded: { count, by }, notes, inferred }: the lines the owner has still to confirm, and how many are
- * already recorded, by which decisions. `moving` holds the files still to be retired, which record nothing.
+ * { pending, recorded: { count, by }, recordedLines, notes, inferred }: the lines the owner has still to confirm, and
+ * how many are already recorded, by which decisions. `recordedLines` is each recorded line with the decisions that
+ * record it, each with its By as it reads (`by`, "" for none), and `agent`, whether any of them is the agent's
+ * (mode-agreed §5). `moving` holds the files still to be retired, which record nothing.
  */
 export function relaxations(p, moving, identity) {
   const { template, inferred } = baseline(p);
   const found = recorded(p, moving, identity);
   const pending = [];
+  const recordedLines = [];
   const by = new Set();
   let count = 0;
   for (const one of differences(template, p.profile)) {
@@ -239,6 +265,9 @@ export function relaxations(p, moving, identity) {
     }
     count += 1;
     for (const id of ids) by.add(id);
+    const rows = found.holders.get(canonical(one));
+    const decisions = rows.map((row) => ({ name: row.name, by: row.byText })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    recordedLines.push({ line: JSON.stringify(one), decisions, agent: rows.some((row) => row.byForm?.kind === "agent") });
   }
-  return { pending, recorded: { count, by: [...by].sort() }, notes: found.notes, inferred };
+  return { pending, recorded: { count, by: [...by].sort() }, recordedLines, notes: found.notes, inferred };
 }

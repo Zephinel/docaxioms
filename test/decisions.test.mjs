@@ -24,6 +24,8 @@ test("a row of five cells gives each cell's text, and By is empty", () => {
     cells: ["D-1", "Units", "metric", "active", "[design](design.md#units)"],
     bare: ["D-1", "Units", "metric", "active", "\u0001[design\u0001\"\u0001]"],
     by: "",
+    byText: "",
+    byForm: { kind: "owner", explicit: false },
     width: 5,
     columns: 5,
   });
