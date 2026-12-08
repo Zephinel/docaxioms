@@ -460,3 +460,48 @@ test("floor 6's notes are said once: with the protected row when compared, with 
   out = await run(() => PROFILE, { git: false });
   assert.ok(out.hidden.notes.length && out.unread.notes.length);
 });
+
+// --- Round 2 ---------------------------------------------------------------------------------------------------------
+
+test("leaving a mode from a base whose profile is not usable is not known: a note", async () => {
+  const out = await run(() => direct, { base: null, files: { "docaxioms.json": "{ not json" } });
+  assert.deepEqual(out.left.codes, []);
+  assert.ok(out.left.notes.some((one) => /no usable docaxioms\.json/.test(one)), out.left.notes.join("\n"));
+});
+
+test("same batch: the card's caps reach the card, an exempt member reaches what it exempts, and a setting of unknown reach is the owner's", async () => {
+  const relax = (line, profile, edit) => ({ swap, put }) => {
+    swap("docs/decisions.md", DELEGATION, DELEGATION + row("D-7", "agent (D-1)"));
+    put("docs/design.md", design("delegated", `D-7 lets it through.\n\n${block(line)}`));
+    edit(put);
+    return profile;
+  };
+  const files = { "pkg/AGENTS.md": "# Agents\n" };
+  const card = JSON.stringify({ set: "card.maxChars", template: 4000, now: 5000 });
+  const capped = { ...PROFILE, card: { file: "CURRENT.md", maxLines: 45, maxChars: 5000 } };
+  const base = { ...PROFILE, card: { file: "CURRENT.md", maxLines: 45, maxChars: 4000 } };
+  let out = await run(relax(card, capped, (put) => put("CURRENT.md", "# Now, changed\n")), { base, files });
+  assert.deepEqual(out.batch.codes, ["same-batch-relaxed"]);
+  assert.match(out.batch.messages[0], /in a change of its own/);
+  out = await run(relax(card, capped, (put) => put("docs/a.md", "# A, changed\n")), { base, files });
+  assert.deepEqual(out.batch.codes, []);
+  const budgets = [{ files: ["**/AGENTS.md"], maxLines: 100, maxChars: 6000 }];
+  const exempt = JSON.stringify({ set: "budgets.exempt", files: "**/AGENTS.md", now: "pkg/AGENTS.md" });
+  const withExempt = { ...PROFILE, budgets: [{ ...budgets[0], exempt: ["pkg/AGENTS.md"] }] };
+  out = await run(relax(exempt, withExempt, (put) => put("pkg/AGENTS.md", "# Agents, changed\n")), { base: { ...PROFILE, budgets }, files });
+  assert.deepEqual(out.batch.codes, ["same-batch-relaxed"]);
+  out = await run(relax(exempt, withExempt, (put) => put("docs/a.md", "# A, changed\n")), { base: { ...PROFILE, budgets }, files });
+  assert.deepEqual(out.batch.codes, []);
+  // Unknown reach: the message gives the owner's way only.
+  out = await run(({ swap, put }) => {
+    swap("docs/decisions.md", DELEGATION, DELEGATION + row("D-7", "agent (D-1)"));
+    put("docs/design.md", design("delegated", `D-7 adds an entry.\n\n${block(JSON.stringify({ set: "entries", template: null, now: "docs/a.md" }))}`));
+    return { ...PROFILE, entries: ["README.md", "docs/a.md"] };
+  });
+  assert.match(out.batch.messages[0], /only the owner records it/);
+});
+
+test("the checks that run only under balanced or delegated mode are aids under direct mode, where they find nothing", async () => {
+  const out = await run(() => direct, { base: direct });
+  for (const key of ["exemptions", "roles", "batch"]) assert.deepEqual([out[key].level, out[key].codes], ["aid", []], key);
+});

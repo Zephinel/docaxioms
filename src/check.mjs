@@ -1227,7 +1227,7 @@ const CHECKS = [
   {
     name: "under balanced or delegated mode, no exemption is set or rewritten, and garden.exempt lists nothing more",
     axioms: "A3, A6",
-    level: "gate",
+    level: floorLevel,
     run: exemptionsKept,
   },
 
@@ -1241,7 +1241,7 @@ const CHECKS = [
   {
     name: "under balanced or delegated mode, the base's card, decisions, research and history settings are kept",
     axioms: "A3, A5",
-    level: "gate",
+    level: floorLevel,
     run: rolesKept,
   },
 
@@ -1283,7 +1283,7 @@ const CHECKS = [
   {
     name: "under balanced or delegated mode, a relaxation the agent records does not come in the change that edits what it lets through",
     axioms: "A2, A5, M1",
-    level: "gate",
+    level: floorLevel,
     run: sameBatchKept,
   },
 

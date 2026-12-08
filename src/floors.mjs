@@ -217,7 +217,7 @@ export const fromHead = (text) => /^(?:(?:refs\/)?HEAD(?:$|[~^]|@\{)|@(?:$|[~^{]
 export function baseRefSound(p) {
   const mode = delegating(p);
   if (mode && !inGitRepo(p.root)) {
-    return { findings: [found("not-in-git", `${PROFILE}: the project is not in a git repository, so under ${mode} mode there is no base to compare a change with; put it in git, or the owner takes the project out of ${mode} mode`, PROFILE)], notes: [], checked: 1 };
+    return { findings: [found("not-in-git", `${PROFILE}: the project is not in a git repository, so under ${mode} mode there is no base to compare a change with; put it in git, or else ${OUT(mode)}`, PROFILE)], notes: [], checked: 1 };
   }
   const unknown = p.unknown(["history", "base"]);
   if (unknown.length) return none([`${unknown.map(settingName).join(", ")} is not valid, so history.base was not looked at`]);
@@ -495,7 +495,7 @@ function hidden(p) {
 /**
  * The base's files a relaxation lets through, as the check that reads its setting matches files: what an `ignore` entry,
  * a `garden.exempt` or `budgets.exempt` member names, the files a budget rule measures, the card for its caps. Any
- * other setting reaches files that cannot be told from its value, so it is taken to reach every file.
+ * other setting reaches files that cannot be told from its value: undefined, taken to reach every file.
  */
 function reached(line, p, baseline) {
   // The entry alone, as ignoredBy reads one: a name or a path, at any depth (not the .git and node_modules it adds).
@@ -509,7 +509,7 @@ function reached(line, p, baseline) {
     const cards = new Set([p.profile.card?.file, baseline.profile?.card?.file].filter(Boolean));
     return (file) => cards.has(file);
   }
-  return () => true;
+  return undefined;
 }
 
 /**
@@ -537,9 +537,10 @@ export function sameBatchKept(p) {
   if (!lines.length) return { findings: [], notes, checked: 0 };
   const touched = touchedFiles(p, baseline).filter((file) => file !== PROFILE);
   const findings = lines.flatMap((line) => {
-    const hit = touched.filter(reached(line, p, baseline));
+    const reach = reached(line, p, baseline);
+    const hit = reach ? touched.filter(reach) : touched;
     if (!hit.length) return [];
-    return [found("same-batch-relaxed", `${PROFILE}: ${JSON.stringify(line)} is new since the base and recorded by the agent (${agents(line).join(", ")}), and this change also changed or deleted ${hit.length} ${hit.length === 1 ? "file" : "files"} of the base it reaches (${sample(hit)}): record it in a change of its own, apart from what it lets through, or have the owner record it`, PROFILE)];
+    return [found("same-batch-relaxed", `${PROFILE}: ${JSON.stringify(line)} is new since the base and recorded by the agent (${agents(line).join(", ")}), and this change also changed or deleted ${hit.length} ${hit.length === 1 ? "file" : "files"} of the base it reaches (${sample(hit)}): ${reach ? "record it in a change of its own, apart from what it lets through, or have the owner record it" : "what this setting reaches cannot be told from its value, so only the owner records it"}`, PROFILE)];
   });
   return { findings, notes, checked: lines.length };
 }
