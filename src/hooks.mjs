@@ -30,7 +30,8 @@ export function hookScript(root, top) {
     'if [ ! -f "$dir/docaxioms.json" ]; then echo "docaxioms hooks: no $dir/docaxioms.json in this work tree; the check is skipped" >&2; exit 0; fi',
     'top=$(pwd -P) && real=$(cd -P "$dir" && pwd -P) || exit 1',
     'case "$real" in "$top"|"$top"/*) ;; *) echo "docaxioms hooks: $dir leads out of this work tree; the check is skipped" >&2; exit 0;; esac',
-    'cd "$real" && npx --no-install docaxioms check',
+    // npm may run a command from an enclosing workspace's folder: the project is named, not left to the folder.
+    'cd "$real" && npx --no-install docaxioms check --root "$real"',
     "",
   ].join("\n");
 }
