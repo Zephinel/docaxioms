@@ -207,6 +207,9 @@ inProject("each step names what it reads: an invalid one stops only the steps th
     ["pathPrefixes", (p) => { p.pathPrefixes = 5; }, ["suggested pathPrefixes", "enabled beyond the template"]],
     ["entries", (p) => { p.entries = 5; }, ["suggested entries"]],
     ["history.base", (p) => { p.history.base = 5; }, ["suggested base"]],
+    ["ignore", (p) => { p.ignore = 5; }, ["suggested codeExtensions", "suggested npm commands", "suggested make commands", "suggested pathPrefixes", "suggested entries", "links to replaced paths"]],
+    ["log", (p) => { p.log = 5; }, ["links to replaced paths"]],
+    ["init.docs", (p) => { p.init.docs = 5; }, ["links to replaced paths", "enabled beyond the template"]],
   ];
   const before = JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8"));
   for (const [name, change, stopped] of cases) {
@@ -216,8 +219,10 @@ inProject("each step names what it reads: an invalid one stops only the steps th
     const out = await run();
     const notes = out.notes.filter((one) => one.includes(": not worked out: docaxioms.json has an invalid setting")).map((one) => one.split(":")[0]).sort();
     assert.deepEqual(notes, [...stopped].sort(), name);
-    // The code endings read none of these, and still run.
-    assert.equal(said(out, "suggest-code-extensions").length, 1, name);
+    // A step that stops suggests nothing; the code endings read none of these but ignore, and still run.
+    if (stopped.includes("suggested pathPrefixes")) assert.deepEqual(said(out, "suggest-path-prefixes"), [], name);
+    if (stopped.includes("suggested entries")) assert.deepEqual(said(out, "suggest-entries"), [], name);
+    if (name !== "ignore") assert.equal(said(out, "suggest-code-extensions").length, 1, name);
   }
 });
 
@@ -267,7 +272,7 @@ inProject("links to a path where init put a template are listed, Markdown and HT
   assert.deepEqual(said(out, "link-to-replaced").map((one) => one.split(", where")[0]), ["README.md:3: links to AGENTS.md", "README.md:9: links to docs/README.md"]);
 });
 
-inProject("links to a replaced path in every spelling, each on its own line; not in code, not an image", async ({ root, write, run }) => {
+inProject("links to a replaced path in every spelling, each on its own line; not in code, and a Markdown image is not a link (HTML src is)", async ({ root, write, run }) => {
   write("docs/plan.md", "# Plan\n");
   write("docs/guide.md", [
     "# Guide", // 1
@@ -320,6 +325,31 @@ inProject("two replaced paths that are now one file keep their own reminders, an
   renameSync(at("CLAUDE.project.md"), at("docs/history/onboarding/CLAUDE.project.md"));
   out = await run();
   assert.deepEqual(said(out, "link-to-replaced").map((one) => one.split(", where")[0]), ["README.md:3: links to AGENTS.md"]);
+});
+
+inProject("paths are compared as written: a template path made a link to a document does not hide that document, and a link through another path to a replaced file is not listed", async ({ root, at, write, run }) => {
+  write("AGENTS.md", "# Ours\n");
+  write("docs/guide.md", "# Guide\n\n[rules](../AGENTS.md)\n");
+  write("CLAUDE.md", "# Bridge\n\n[rules](AGENTS.md)\n");
+  init(root, null);
+  // The template CURRENT.md replaced by a link to the guide: the guide is still read.
+  rmSync(at("CURRENT.md"));
+  symlinkSync("docs/guide.md", at("CURRENT.md"));
+  // A folder that is a link to the root: alias/AGENTS.md is the same file, by another path.
+  symlinkSync("..", at("docs/alias"));
+  write("docs/other.md", "# Other\n\n[rules](alias/AGENTS.md)\n");
+  const out = await run();
+  assert.deepEqual(said(out, "link-to-replaced").map((one) => one.split(", where")[0]), ["docs/guide.md:3: links to AGENTS.md"]);
+});
+
+inProject("without core.dir the steps that leave out the core say so, and the core's folder is not suggested", async ({ root, write, set, run }) => {
+  write("src/a.mjs", "x\n");
+  init(root, null);
+  set((p) => { delete p.core.dir; });
+  const out = await run();
+  assert.deepEqual(said(out, "suggest-path-prefixes"), []);
+  const stopped = out.notes.filter((one) => one.includes("sets no core.dir")).map((one) => one.split(":")[0]).sort();
+  assert.deepEqual(stopped, ["links to replaced paths", "suggested codeExtensions", "suggested entries", "suggested pathPrefixes"]);
 });
 
 inProject("a renamed file that is gone, or retired where the check does not read it, is still a path to check links to", async ({ root, at, write, run }) => {
@@ -404,8 +434,9 @@ test("what is on beyond the template: added rules and lower caps, not what lets 
   now.codeToDocs = [{ code: "src/**", docs: "docs/a.md" }];
   now.projectChecks = "checks.mjs";
   now.budgets = [
-    // The template's rule with its keys in another order: the template's.
+    // The template's rule with its keys, its patterns in another order, or an empty exemption: the template's.
     { maxChars: 6000, maxLines: 100, files: ["**/AGENTS.md", "**/CLAUDE.md"] },
+    { files: ["**/CLAUDE.md", "**/AGENTS.md", "**/CLAUDE.md"], maxLines: 100, maxChars: 6000, exempt: [] },
     { files: ["**/AGENTS.md", "**/CLAUDE.md"], maxLines: 80, maxChars: 6000 },
     { files: ["**/AGENTS.md", "docs/**"], maxLines: 90, maxChars: 5000 },
     { files: "README.md", maxLines: 150 },
@@ -490,6 +521,44 @@ test("a conflicted index, which lists a path once per stage, counts each file on
     assert.match(said(out, "suggest-code-extensions")[0], /"\.py" \(1 file\)/);
     assert.match(said(out, "suggest-entries")[0], /does not list "pkg\/AGENTS\.md", where/);
     assert.equal(said(out, "link-to-replaced").filter((one) => one.startsWith("pkg/AGENTS.md:3:")).length, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+inProject("the command line: both counts at 0, the parts in order between the notes and owner to confirm, and a failure still exits 1", async ({ root, write, set }) => {
+  init(root, null);
+  const cli = () => spawnSync(process.execPath, [CLI, "onboard", "--root", root], { encoding: "utf8" });
+  let result = cli();
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /\nsuggestions: 0\nenabled beyond the template, read only: 0\n/);
+  // A note (no base outside git), a suggestion, an enabled line and a pending line.
+  write("src/a.mjs", "x\n");
+  set((p) => { p.codeExtensions = [".py"]; p.ignore = ["build"]; });
+  result = cli();
+  const at = (text) => result.stdout.indexOf(text);
+  assert.ok(at("\nnote ") !== -1 && at("\nnote ") < at("\nsuggestions: ") && at("\nsuggestions: ") < at("\nenabled beyond the template")
+    && at("\nenabled beyond the template") < at("owner to confirm"), result.stdout);
+  // Enabled not known, and a failure: exit 1.
+  set((p) => { p.card = 5; });
+  result = cli();
+  assert.match(result.stdout, /\nenabled beyond the template, read only: unknown \(see the notes\)\n/);
+  assert.equal(result.status, 1);
+});
+
+test("an AGENTS.md that git records but the disk spells otherwise is not suggested as an entry", { skip: process.platform === "linux" && "needs a disk that ignores case" }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-suggest-case-"));
+  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" });
+  try {
+    git("init", "-q", "-b", "main");
+    init(root, null);
+    mkdirSync(join(root, "pkg"));
+    writeFileSync(join(root, "pkg/AGENTS.md"), "# P\n");
+    git("add", "-A");
+    renameSync(join(root, "pkg/AGENTS.md"), join(root, "pkg/agents.md"));
+    const out = await onboard(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")));
+    assert.deepEqual(said(out, "suggest-entries"), []);
+    assert.ok(out.failing.some((one) => one.code === "agent-file-name"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

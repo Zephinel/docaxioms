@@ -153,10 +153,11 @@ export function stricter(template, now) {
   // not: no exemption of its own, and no cap above the template's on a pattern they share. A rule that does is in
   // `differences`; one with no cap measures nothing.
   // An empty exemption list exempts nothing, as one not set.
-  const plain = (rule) => (list(rule.exempt).length ? rule : Object.fromEntries(Object.entries(rule).filter(([key]) => key !== "exempt")));
-  const rules = list(template.budgets).map(plain);
-  for (const rule of list(now.budgets).map(plain)) {
-    if (rules.some((one) => same(one, rule)) || !CAPS.some((cap) => rule[cap] !== undefined)) continue;
+  // Patterns and exemptions are sets: their order, a repeat, or an empty list (no exemption) does not make another rule.
+  const plain = (rule) => ({ ...rule, files: unique(rule.files), exempt: unique(rule.exempt) });
+  const rules = list(template.budgets);
+  for (const rule of list(now.budgets)) {
+    if (rules.some((one) => same(plain(one), plain(rule))) || !CAPS.some((cap) => rule[cap] !== undefined)) continue;
     const shared = rules.filter((one) => list(one.files).some((files) => list(rule.files).includes(files)));
     const exempts = unique(rule.exempt).some((member) => !shared.some((one) => list(one.exempt).includes(member)));
     const above = shared.some((one) => CAPS.some((cap) => one[cap] !== undefined && !(rule[cap] <= one[cap])));
