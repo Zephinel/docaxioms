@@ -666,21 +666,25 @@ test("the guide's profile table has a row for every key the profile takes", () =
   assert.deepEqual(Object.keys(SCHEMA).filter((key) => !named.has(key)), []);
 });
 
-test("the guide's line that records a mode is the line the check asks for, under balanced and under delegated", () => {
+test("the guide writes the line that records each mode as the check asks for it, under balanced and under delegated", () => {
   const guide = readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8");
-  const line = guide.match(/`(\{"set":"autonomy"[^`]*\})`/)?.[1];
-  assert.ok(line, "the guide writes the line");
+  const written = [...guide.matchAll(/`(\{"set":"autonomy"[^`]*\})`/g)].map(([, line]) => canonical(JSON.parse(line)));
   for (const mode of ["balanced", "delegated"]) {
     const wanted = differences({}, { autonomy: mode }).filter((one) => one.set === "autonomy").map(canonical);
-    assert.deepEqual([canonical(JSON.parse(line.replace("balanced", mode)))], wanted, mode);
+    assert.equal(wanted.length, 1, mode);
+    assert.ok(written.includes(wanted[0]), `${mode}: ${written.join(" ")}`);
   }
 });
 
-test("the template's decisions table and this repository's have a By column", () => {
+test("the template's decisions table and this repository's have a By column, in the header and the delimiter row", () => {
   const at = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
   for (const file of ["templates/docs/decisions.md", "docs/decisions.md"]) {
-    const header = at(file).split("\n").find((one) => one.startsWith("| Id |"));
-    assert.equal(header, "| Id | What was asked | What was decided | Status | Landing | By |", file);
+    const tables = [];
+    visit(parseMarkdown(at(file)).tree, "table", (node) => { tables.push(node); });
+    assert.equal(tables.length, 1, file);
+    // The delimiter row decides how many columns the table has; the header names them.
+    assert.equal(tables[0].align.length, 6, file);
+    assert.deepEqual(tables[0].children[0].children.map((cell) => toString(cell)), ["Id", "What was asked", "What was decided", "Status", "Landing", "By"], file);
   }
   const rows = parseDecisionRows(parseMarkdown(at("docs/decisions.md")), { id: "AD-" });
   assert.ok(rows.length > 0 && rows.every((row) => row.columns === 6), "every row sits under a header of six columns");
@@ -689,7 +693,9 @@ test("the template's decisions table and this repository's have a By column", ()
 test("the template entry asks the owner first under balanced or delegated mode, right after its first paragraph", () => {
   const entry = parseMarkdown(readFileSync(new URL("../templates/AGENTS.md", import.meta.url), "utf8"));
   const second = toString(entry.tree.children[2]);
-  for (const word of ["autonomy", "balanced", "delegated", "architectural", "looser setting"]) assert.ok(second.includes(word), word);
+  assert.match(second, /^If docaxioms\.json sets autonomy to balanced or delegated, stop and ask the owner, in plain words with a default answer, before you decide: /);
+  for (const topic of ["product intent", "where data is kept", "privacy", "cannot be undone", "licences", "the mode, the delegation or the floors"]) assert.ok(second.includes(topic), topic);
+  assert.match(second, /Under balanced, also ask before an architectural choice, and leave every looser setting to the owner\./);
 });
 
 // Defects 6, 28 and 34: a decision number inside a longer name, agent files the budget missed, and a drive read as an address.
