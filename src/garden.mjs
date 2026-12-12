@@ -73,9 +73,10 @@ function audits(p, logs) {
       commits.add("0");
       continue;
     }
-    // Every line with its whole header; a project's list of commits for blame to skip is not read.
+    // Every line with its whole header, numbered as the file is, not as a text conversion shows it; a project's list of
+    // commits for blame to skip is not read.
     const blamed = new Map();
-    for (const line of git(p.root, ["-c", "blame.ignoreRevsFile=", "blame", "--line-porcelain", "--", file]).out.split("\n")) {
+    for (const line of git(p.root, ["-c", "blame.ignoreRevsFile=", "blame", "--no-textconv", "--line-porcelain", "--", file]).out.split("\n")) {
       const head = /^([0-9a-f]{40,64}) \d+ (\d+)/.exec(line);
       if (head) blamed.set(Number(head[2]), head[1]);
     }
@@ -110,12 +111,10 @@ function codeCommits(p) {
   if (git(p.root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], [0, 1]).status) return not("the repository has no commit yet");
   const written = audits(p, logs);
   if (written.has("0")) return { count: 0, since: "the work tree" };
-  // Paths with one of the extensions, outside the core: the commits git lists may touch code. Whether one does is told
-  // file by file below, with the same test as p.code; the list is only there so that git looks at fewer commits.
-  const pathspecs = [
-    ...extensions.map((extension) => `:(glob)**/*${extension.replace(/[*?[\]\\]/g, "\\$&")}`),
-    ...(p.profile.core?.dir ? [`:(exclude,literal)${p.profile.core.dir}`] : []),
-  ];
+  // Paths with one of the extensions: the commits git lists may touch code. Whether one does is told file by file
+  // below, with the same test as p.code; the list only lets git look at fewer commits, and leaves none out that test
+  // would take.
+  const pathspecs = extensions.map((extension) => `:(glob)**/*${extension.replace(/[*?[\]\\]/g, "\\$&")}`);
   const candidates = git(p.root, ["rev-list", "--no-merges", "--full-history", "HEAD", ...[...written].map((commit) => `^${commit}`), "--", ...pathspecs])
     .out.split("\n").filter(Boolean);
   const edgeFile = git(p.root, ["rev-parse", "--git-path", "shallow"]).out.trim();
@@ -153,8 +152,8 @@ export function gardenDue(p) {
     if (counted.shallow) notes.push("this clone does not hold the whole history: commits past its edge, and the commits at its edge, were not counted");
     if (counted.count >= COMMITS) {
       const since = counted.since === "the first commit"
-        ? "since the first commit, and the logs hold no Garden: line"
-        : `since the log's latest Garden: line (written in ${counted.since.map((one) => one.slice(0, 12)).join(", ")})`;
+        ? "since the first commit (the logs hold no Garden: line)"
+        : `since the commits that wrote the Garden: lines the logs hold (${counted.since.map((one) => one.slice(0, 12)).join(", ")})`;
       findings.push(found("garden-due-commits", `${COMMITS} or more commits touched code ${since}: ${then}`, p.all.find(logFiles(p))));
     }
   }

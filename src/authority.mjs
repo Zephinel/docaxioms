@@ -241,7 +241,8 @@ export function modeLeft(p) {
  * looked for; in a first onboarding the rows were there before, not made in this change.
  */
 export function decisionsLogged(p) {
-  const bad = [...p.unknown(["log"]), ...p.unknown(["decisions"])];
+  // The logs are read from the project's files, which ignore selects.
+  const bad = [...p.unknown(["log"]), ...p.unknown(["decisions"]), ...p.unknown(["ignore"])];
   if (bad.length) return none([`${bad.map(settingName).join(", ")} is not valid, so whether new decisions are named in the log was not checked`]);
   const rows = rowsOf(p);
   if (!rows) return none();
