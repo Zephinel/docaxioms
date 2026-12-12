@@ -696,6 +696,7 @@ test("the template's decisions table and this repository's have a By column, in 
 
 test("the template entry asks the owner first under balanced or delegated mode, right after its first paragraph", () => {
   const entry = parseMarkdown(readFileSync(new URL("../templates/AGENTS.md", import.meta.url), "utf8"));
+  assert.deepEqual(entry.tree.children.slice(0, 3).map((node) => node.type), ["heading", "paragraph", "paragraph"]);
   const second = toString(entry.tree.children[2]);
   assert.match(second, /^If docaxioms\.json sets autonomy to balanced or delegated, stop and ask the owner, in plain words with a default answer, before you decide: /);
   for (const topic of ["product intent", "where data is kept", "privacy", "cannot be undone", "licences", "the mode, the delegation or the floors"]) assert.ok(second.includes(topic), topic);
