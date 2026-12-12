@@ -3,13 +3,15 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { actualPath, agentName, check, isSourceFile, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
+import { modeTakesEffect } from "./authority.mjs";
 import { decisionRows } from "./decisions.mjs";
+import { toLf } from "./eol.mjs";
 import { governanceReport } from "./governance.mjs";
 import { git, inGitRepo } from "./git.mjs";
 import { coreFiles, replaceable } from "./manage.mjs";
 import { isAddress } from "./markdown.mjs";
 import { invalidSettings, isPath } from "./profile.mjs";
-import { baseline, notCompared, relaxations, stricter } from "./relaxations.mjs";
+import { baseline, canonical, differences, notCompared, relaxations, stricter } from "./relaxations.mjs";
 
 const AGENTS = "AGENTS.md";
 const BRIDGE = "CLAUDE.md";
@@ -505,6 +507,32 @@ function replacedLinkSuggestions(p, replaced) {
  * and links to check) and `enabled` (what the profile turns on beyond the template; null when not known). It does not
  * show that what was moved is still right.
  */
+/** The entry template's paragraph on what to ask the owner first under balanced or delegated mode (mode-agreed §1). */
+export function askFirstText() {
+  const template = readFileSync(new URL("../templates/AGENTS.md", import.meta.url), "utf8");
+  const found = toLf(template).split("\n\n").find((one) => one.startsWith("If `docaxioms.json` sets `autonomy`"));
+  if (!found) throw new Error("templates/AGENTS.md has no paragraph on what to ask the owner first");
+  return found.trim();
+}
+
+/**
+ * Line 5 of the acceptance sheet (mode-agreed §5): lines of the same form as `pending`, once each by canonical(). With a
+ * base profile, what is pending and each difference from the template that the base's profile did not have, against
+ * the same template (`base: true`); without one, what is pending and each recorded line of the agent (`base: false`).
+ */
+function changedChecks(p, allowances) {
+  const base = p.baseline();
+  const lines = new Map(allowances.pending.map((line) => [canonical(JSON.parse(line)), line]));
+  if (base.profile && !base.degraded) {
+    const { template } = baseline(p);
+    const before = new Set(differences(template, base.profile).map(canonical));
+    for (const one of differences(template, p.profile)) if (!before.has(canonical(one)) && !lines.has(canonical(one))) lines.set(canonical(one), JSON.stringify(one));
+    return { base: true, lines: [...lines.values()] };
+  }
+  for (const { line, agent } of allowances.recordedLines) if (agent && !lines.has(canonical(JSON.parse(line)))) lines.set(canonical(JSON.parse(line)), line);
+  return { base: false, lines: [...lines.values()] };
+}
+
 export async function onboard(root, given) {
   const results = await check(root, given);
   const errors = results.flatMap(({ name, errors: reasons = [] }) => reasons.map((one) => failure("check-not-run", `${name}: could not run: ${one.replace(/^not run: /, "")}`)));
@@ -609,8 +637,12 @@ export async function onboard(root, given) {
     ["projectChecks"], ["evolutionary"], ["research", "openUntil"], ["card"], ["budgets"], ["garden"], ...template], () => stricter(baseline(p).template, p.profile)) ?? null;
   // Read only, and never a failure: what this batch changed in what governs the checks, for the owner to see.
   const governance = governanceReport(p, invalid);
+  const effect = advise("the questions to ask the owner first", [["autonomy"]], () => modeTakesEffect(p)) ?? {};
+  if (effect.note) unsure.push(effect.note);
   return {
     governance,
+    askFirst: effect.mode ? { mode: effect.mode, text: askFirstText() } : null,
+    changedChecks: allowances ? changedChecks(p, allowances) : null,
     pending: allowances?.pending ?? null,
     recorded: allowances?.recorded ?? null,
     recordedLines: allowances?.recordedLines ?? null,
