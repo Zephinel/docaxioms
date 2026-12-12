@@ -255,7 +255,7 @@ try {
       for (const file of wrote) console.log(`made ${file}`);
       if (set) console.log(`set core.hooksPath to ${HOOKS_DIR} in this clone`);
       if (wrote.length) console.log(`commit ${wrote.join(" and ")}; a new clone runs docaxioms hooks again to set core.hooksPath`);
-      console.log("A hook is a reminder, not a gate: --no-verify skips it, and it stops a commit or push while docaxioms is not installed in the project");
+      console.log("A hook is a reminder, not a gate: --no-verify skips it; a failed check, or no docaxioms for npx to find, stops the commit or push");
     }
     process.exit(0);
   }
