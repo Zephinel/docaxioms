@@ -56,7 +56,7 @@ Every key is in [the profile](core/GUIDE.md#the-profile).
 
 - **A required CI check.** Require it in CI for merging. It holds for the revision CI tested. Fetch enough history for the comparison base (`history.base`, `codeToDocs`); without it those checks only print a note, and `--require-base` fails. On the base branch itself, such as a push to `main`, the base is HEAD, so they compare nothing committed: they hold on pull requests.
 - **The project's verify command.** Call it from the task that people and agents already run (`npm run check`, `make check`, …), so that any agent following `AGENTS.md` runs it too.
-- **A local hook, optional.** Prefer `pre-push` to `pre-commit`: code and its documentation may be separate commits, and it is the pair that must pass. It is a reminder, not a gate: clones do not get it, `--no-verify` skips it, and `check` reads the working tree, not what is staged.
+- **A local hook, optional.** `docaxioms hooks` adds `pre-commit` and `pre-push` hooks that run it, never over the project's own. It is a reminder, not a gate: a new clone runs it again, `--no-verify` skips it, and `check` reads the working tree, not what is staged.
 
 Never enforce with `--report`. Without a local install, `npx --no-install` can run a global or cached copy: the check fails if its version differs from the pinned one, not if only its build does.
 

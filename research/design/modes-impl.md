@@ -189,6 +189,13 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 
 **W18 钩子。** 完整实现 mode-agreed 第 4 节钩子一条，适用三种模式：balanced 与 delegated 在模式生效后安装（AD-20）；direct 在接入时问 owner 一次，默认答案是装，owner 同意才装，不同意只给 README 的示例（AD-26，取代本节原来的“direct 不装”）。测试：正常安装；`.git/hooks` 下已有同名钩子、`.githooks` 下钩子已存在、`core.hooksPath` 已指向别处，三种情况都不动并写明（非 direct 写在验收单第 3 行，direct 写在日志）；direct 下 owner 同意才装、不同意不装。
 
+实现（2026-12-12，AD-27）：owner 定由工具安装，不靠 agent 手写。新命令 `docaxioms hooks [--root <dir>]`（`src/hooks.mjs` 的 `installHooks()`）：
+- 拒绝并退出 1、什么都不写：不在 git 工作树里；`autonomy` 无效；balanced 或 delegated 而底线 1 不过（`modeAuthorized()` 有发现或 note，即还没有 owner 行收下这个模式）。direct 下工具无从知道 owner 是否同意，“问一次、默认装、同意才跑”写在接入指南第 8 步。
+- 项目有自己的钩子时什么都不动、退出 0，打印 `hooks not installed: this project has its own hooks` 与逐条原因：`core.hooksPath`（任一层配置，按路径解析）指向 `.githooks` 以外；没设 `core.hooksPath` 时 git 公共目录（链接工作树也读主仓库的）`hooks/` 下有任何不以 `.sample` 结尾的文件；`.githooks` 不是目录，或其中有本命令所写两份以外的文件、或那两份内容与本命令所写不同。比规格宽的两处有意为之：`.git/hooks` 下不同名的钩子也算（设了 `core.hooksPath` 会把它们全关掉），`.githooks` 下别的文件也算（设了会把它们打开）；都属“不覆盖已有的”。
+- 否则在工作树顶层建 `.githooks/pre-commit`、`pre-push`（只新建、`wx`、0755；已在且内容相同的不写），内容是 `#!/bin/sh`、一行说明与 `checkCommand(项目, 顶层)`（项目在子目录时先 `cd`）；再在本克隆设 `core.hooksPath=.githooks`（已指向它就不设）。后一步失败时删掉本次建的文件与目录。新克隆里文件已在，再跑一次只设配置。都已就位时打印 `hooks already installed`。
+- 接入指南第 8 步：balanced、delegated 在 owner 行收下模式后运行；direct 问 owner 一次（默认是），同意才运行，不同意只指向 README 的“Run the check”；没装时，非 direct 写进验收单第 3 行，direct 写进日志。README 的本地钩子一条改为指向这个命令（仍在 8000 字符内）。`core/` 不改。
+- 测试 `test/hooks.test.mjs`，在旧代码上都失败：正常安装（内容、可执行、配置，真实提交会运行它，再跑一次不变）、命令输出、五种已有钩子的情况（同名、`.git/hooks` 下别名、`.githooks` 下同名、`.githooks` 下别的文件、`core.hooksPath` 指向别处）都不动且打印原因、`.sample` 不算、新克隆只设配置、子目录项目、链接工作树、balanced 与 delegated 未授权时拒绝而授权后安装、不在 git 里拒绝、接入指南的措辞。
+
 **W19 6 行验收单与两段式交付。** 完整实现 mode-agreed 第 5 节第 1 条（何时出、6 行各写什么、≤10 行不计第 5 行条目、无术语、写进日志当天并在对话给出）与第 6 节（交付不等于关闭、人说“不对”的三路、Not verified 积到 2–3 项问一句、沉默不算验收）；principle-agreed 第 3 节：6 行单只在非 direct，direct 下人当场实跑可一步验收，日常小维护不新增人的验收。收尾命令（deliver / accept）仍在依赖图第 5 步。
 
 **W20 对照。** 完整实现 balanced-agreed 第 6 节对照一条与 principle-agreed 第 5 节“direct 重跑”。
