@@ -13,7 +13,8 @@ import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { findBase, readBaseline } from "./baseline.mjs";
 import { citing, decisionRows, rewrittenRows, statusForm } from "./decisions.mjs";
-import { agentFounded, byRules, byWritten, modeAuthorized, modeLeft } from "./authority.mjs";
+import { agentFounded, byRules, byWritten, decisionsLogged, modeAuthorized, modeLeft } from "./authority.mjs";
+import { gardenDue } from "./garden.mjs";
 import {
   baseRefSound, budgetsKept, codeKept, coreKept, coreVersionKept, coverageKept, exemptionsKept, floorLevel, protectedLevel,
   protectedRead, rolesKept, sameBatchKept, unreadMarkdown,
@@ -452,6 +453,68 @@ export function recordedIn(p) {
     recordedOnce.set(p, recorded(p, moving, identity));
   }
   return recordedOnce.get(p);
+}
+
+/**
+ * What the codeToDocs aid finds, worked out once per project: { findings, notes, checked, reported }, where `reported`
+ * is how many mappings have a finding (GARDEN.md: gardening falls due at 3). One that fails throws the same error to
+ * every reader.
+ */
+const mappedOnce = new WeakMap();
+export function mappedChanges(p) {
+  if (!mappedOnce.has(p)) {
+    // A failure is kept too: every reader gets the same error, and nothing is worked out twice.
+    try {
+      mappedOnce.set(p, { outcome: mappingOutcome(p) });
+    } catch (error) {
+      mappedOnce.set(p, { error });
+    }
+  }
+  const { outcome, error } = mappedOnce.get(p);
+  if (error) throw error;
+  return outcome;
+}
+
+function mappingOutcome(p) {
+  const mappings = p.profile.codeToDocs ?? [];
+  const diffCache = new Map();
+  const notedDegraded = new Set();
+  const getChanged = (baseRef) => {
+    const key = baseRef ?? p.baseRef();
+    if (!diffCache.has(key)) diffCache.set(key, changedFiles(p.root, p.baseCommit(key)));
+    return diffCache.get(key);
+  };
+  const findings = [];
+  const notes = [];
+  let checked = 0;
+  // The mappings with a finding, by their place in codeToDocs: gardening falls due on how many there are.
+  const reported = new Set();
+  for (const [index, mapping] of mappings.entries()) {
+    const matchCode = makeMatcher(mapping.code);
+    const { files: changed, degraded } = getChanged(mapping.base);
+    // A file deleted on this branch still counts: its deletion is a change.
+    const matches = [...p.all, ...p.submodules].some(matchCode) || [...(changed ?? [])].some(matchCode);
+    if (!matches) notes.push(`codeToDocs code ${JSON.stringify(mapping.code)} matches no file, so no change can be noticed`);
+    if (degraded && !notedDegraded.has(degraded)) {
+      notedDegraded.add(degraded);
+      notes.push(degraded);
+    }
+    if (matches && changed) checked += 1;
+    if (!changed || !changed.size) continue;
+    const touchedCode = [...changed].filter((file) => matchCode(file));
+    if (!touchedCode.length) continue;
+    const sample = touchedCode.slice(0, 3).join(", ") + (touchedCode.length > 3 ? ` (+${touchedCode.length - 3})` : "");
+    for (const doc of asArray(mapping.docs)) {
+      if (!p.has(doc)) {
+        findings.push(found("mapped-doc-missing", `${doc}: is listed in codeToDocs but does not exist`, doc));
+        reported.add(index);
+      } else if (!changed.has(doc)) {
+        findings.push(found("mapped-doc-unchanged", `${doc}: code it describes changed (${sample}); review this document against it`, doc));
+        reported.add(index);
+      }
+    }
+  }
+  return { findings, notes, checked, reported: reported.size };
 }
 
 export function descriptionDocs(p, extraExempt = []) {
@@ -1298,42 +1361,23 @@ const CHECKS = [
     axioms: "A2, A6, M2",
     level: "aid",
     run: (p) => {
-      const mappings = p.profile.codeToDocs ?? [];
-      const diffCache = new Map();
-      const notedDegraded = new Set();
-      const getChanged = (baseRef) => {
-        const key = baseRef ?? p.baseRef();
-        if (!diffCache.has(key)) diffCache.set(key, changedFiles(p.root, p.baseCommit(key)));
-        return diffCache.get(key);
-      };
-      const findings = [];
-      const notes = [];
-      let checked = 0;
-      for (const mapping of mappings) {
-        const matchCode = makeMatcher(mapping.code);
-        const { files: changed, degraded } = getChanged(mapping.base);
-        // A file deleted on this branch still counts: its deletion is a change.
-        const matches = [...p.all, ...p.submodules].some(matchCode) || [...(changed ?? [])].some(matchCode);
-        if (!matches) notes.push(`codeToDocs code ${JSON.stringify(mapping.code)} matches no file, so no change can be noticed`);
-        if (degraded && !notedDegraded.has(degraded)) {
-          notedDegraded.add(degraded);
-          notes.push(degraded);
-        }
-        if (matches && changed) checked += 1;
-        if (!changed || !changed.size) continue;
-        const touchedCode = [...changed].filter((file) => matchCode(file));
-        if (!touchedCode.length) continue;
-        const sample = touchedCode.slice(0, 3).join(", ") + (touchedCode.length > 3 ? ` (+${touchedCode.length - 3})` : "");
-        for (const doc of asArray(mapping.docs)) {
-          if (!p.has(doc)) {
-            findings.push(found("mapped-doc-missing", `${doc}: is listed in codeToDocs but does not exist`, doc));
-          } else if (!changed.has(doc)) {
-            findings.push(found("mapped-doc-unchanged", `${doc}: code it describes changed (${sample}); review this document against it`, doc));
-          }
-        }
-      }
+      const { findings, notes, checked } = mappedChanges(p);
       return { findings, notes, checked };
     },
+  },
+
+  {
+    name: "gardening is not due: fewer than 10 commits touched code since the log's latest Garden: line, and no check reported findings for 3 or more codeToDocs mappings",
+    axioms: "A0, A1, A6",
+    level: "aid",
+    run: gardenDue,
+  },
+
+  {
+    name: "a decision new since the base is named in the log",
+    axioms: "A1, A5",
+    level: "aid",
+    run: decisionsLogged,
   },
 
   {

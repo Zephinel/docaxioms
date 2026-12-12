@@ -1,7 +1,7 @@
 // Who decided a decision row, by its By cell, and what the agent may decide (mode-agreed §2, balanced-agreed §2). The
 // form of the cell is an aid and the read-time gate runs in every mode; the rest runs where the base's mode or the
 // current one is balanced or delegated. By is what the row says, not a proof (A6).
-import { found, recordedIn, settingName } from "./check.mjs";
+import { found, logFiles, recordedIn, settingName } from "./check.mjs";
 import { citing, decisionRows, pairs, rewrittenRows, statusForm } from "./decisions.mjs";
 import { invalidSettings } from "./profile.mjs";
 import { baseDelegations, canonical, notCompared } from "./relaxations.mjs";
@@ -24,6 +24,12 @@ function newness(baseline, before, paired, was) {
   const baseText = !before.length && was?.file && baseline.has(was.file) ? baseline.read(was.file) : "";
   return (row) => !paired.has(row) && (before.length > 0 || !new RegExp(citing(escape(row.name))).test(baseText));
 }
+
+/**
+ * The decisions settings the base is read with: the base profile's (none when it sets none), else the current ones.
+ * Every rule that tells new rows from the base's reads them so.
+ */
+const baseDecisions = (p, baseline) => (baseline.profile ?? p.profile).decisions;
 
 /** Each row whose By cell is of no form, and each row with more cells than its table's header. */
 export function byWritten(p) {
@@ -90,7 +96,7 @@ export function byRules(p) {
     : `${ref} is not now the owner's delegation for ${mode} mode (an active row whose By is owner and whose landing records {"set":"autonomy","now":"${mode}"})`);
 
   const before = baseline.state === "none" ? [] : baseline.decisionRows();
-  const was = (baseline.profile ?? p.profile).decisions;
+  const was = baseDecisions(p, baseline);
   const paired = pairs(before, rows);
   if (baseline.state === "profile") {
     const isNew = newness(baseline, before, paired, was);
@@ -210,7 +216,7 @@ export function modeLeft(p) {
   const rows = rowsOf(p) ?? [];
   const before = baseline.decisionRows();
   const paired = pairs(before, rows);
-  const isNew = newness(baseline, before, paired, baseline.profile.decisions);
+  const isNew = newness(baseline, before, paired, baseDecisions(p, baseline));
   const file = p.profile.decisions?.file ?? "docaxioms.json";
   const findings = [];
   if (!rows.some((row) => isNew(row) && explicit(row))) {
@@ -226,4 +232,56 @@ export function modeLeft(p) {
     findings.push(found("mode-left-unsuperseded", `${row.name}: the owner's delegation for ${was} mode at the base, and the mode is now ${mode}: mark it superseded by the new row of the owner that decides the change`, file, row.line));
   }
   return { findings, notes, checked: 1 };
+}
+
+/**
+ * A decision new since the base is named in the log (principle-agreed §2, item 7; GUIDE, "Which document owns what":
+ * a finished step's log entry names each decision made in it): an aid in every mode, for each row the base does not
+ * have, made by the owner or by the agent. Without a log, or without a base to tell which rows are new, nothing is
+ * looked for; in a first onboarding the rows were there before, not made in this change.
+ */
+export function decisionsLogged(p) {
+  // The logs are read from the project's files, which ignore selects.
+  const bad = [...p.unknown(["log"]), ...p.unknown(["decisions"]), ...p.unknown(["ignore"])];
+  if (bad.length) return none([`${bad.map(settingName).join(", ")} is not valid, so whether new decisions are named in the log was not checked`]);
+  const rows = rowsOf(p);
+  if (!rows) return none();
+  const logs = p.all.filter(logFiles(p));
+  if (!logs.length) return none([`there is no log (${p.profile.log === undefined ? "log is not set" : "no file matches log"}), so whether new decisions are named in it was not checked`]);
+  const baseline = p.baseline();
+  const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes, ...baseline.decisionNotes];
+  if (baseline.state === "none") return none([...notes, "without a base, which decisions are new is not known, so none was looked for in the log"]);
+  if (baseline.state === "first") return none([...notes, "the base has no docaxioms.json, a first onboarding: its decision rows were not made in this change, so none was looked for in the log"]);
+  const before = baseline.decisionRows();
+  const isNew = newness(baseline, before, pairs(before, rows), baseDecisions(p, baseline));
+  const text = logs.map((file) => p.read(file)).join("\n");
+  const { file } = p.profile.decisions;
+  const fresh = rows.filter(isNew);
+  const findings = fresh.filter((row) => !new RegExp(citing(escape(row.name))).test(text)).map((row) => found("decision-not-logged",
+    `${row.name}: a decision new since the base, and no log names it; in the log's entry for the step that made it, name ${row.name} with what was run and what was not`, file, row.line));
+  return { findings, notes, checked: fresh.length };
+}
+
+/**
+ * Whether balanced or delegated mode takes effect in this change (mode-agreed §1, modes-impl W15): the mode now is one
+ * of them, an active row of the owner records it, and at the base it was not in effect: the base's mode was another
+ * (not written is direct), the base had no usable profile (a first onboarding too), or no row of the owner recorded it
+ * there. { mode } when it takes effect; { note } when that cannot be told: without a base, or with a setting it reads
+ * not valid; {} otherwise (also before the owner records the mode, which floor 1 fails). No state is
+ * kept: the base is the record of what was in effect.
+ */
+export function modeTakesEffect(p) {
+  if (p.unknown(["autonomy"]).length) return { note: "autonomy is not valid, so whether a mode takes effect in this change was not worked out" };
+  const mode = p.profile.autonomy;
+  if (!DELEGATING.has(mode)) return {};
+  const invalid = unreadable(p);
+  if (invalid.length) return { note: `${invalid.map(settingName).join(", ")} is not valid, so whether ${mode} mode takes effect in this change was not worked out` };
+  if (!recordedIn(p).delegations.length) return {};
+  const baseline = p.baseline();
+  if (baseline.state === "none" || baseline.degraded) {
+    const where = p.profile.core?.dir ? `${p.profile.core.dir}/GUIDE.md` : "the GUIDE of docaxioms";
+    return { note: `without a base, whether ${mode} mode takes effect in this change is not known; what to ask the owner first, under ${mode} mode, is in the entry's paragraph on autonomy and in ${where}, Which document owns what` };
+  }
+  if (!baseline.profile || (baseline.profile.autonomy ?? "direct") !== mode) return { mode };
+  return baseDelegations(p, baseline, mode, baseline.decisionRows()).length ? {} : { mode };
 }

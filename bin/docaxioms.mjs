@@ -175,7 +175,7 @@ try {
       process.exit(0);
     }
     const root = resolve(values.root ?? ".");
-    const { replaced, failing, pending, recorded, notes, inferred, governance, suggestions, enabled } = await onboard(root, loadProfile(root));
+    const { replaced, failing, pending, recorded, notes, inferred, governance, suggestions, enabled, askFirst, changedChecks } = await onboard(root, loadProfile(root));
     // First, what init replaced: a record that was cut short shows here and in the diff, nowhere else.
     const where = ({ from, to, archive, state }) => `${from} (${{ here: `still at ${to}`, retired: `retired to ${archive}`, unread: `at ${archive}, unread`, gone: `${to} is gone` }[state]})`;
     console.log(`replaced at init: ${replaced === null ? "unknown (see the FAIL lines)" : replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
@@ -201,6 +201,18 @@ try {
     }
     if (recorded?.count) {
       console.log(`${recorded.count} looser than the template and recorded in ${recorded.by.join(", ")}; only the repository's record was read, not who approved it`);
+    }
+    // Line 5 of the acceptance sheet: lines of the same form as those to confirm.
+    if (changedChecks === null) console.log("checks loosened or changed, for line 5 of the acceptance sheet: unknown (see the notes and FAIL lines)");
+    else {
+      const what = changedChecks.base ? "what waits for the owner, and what is new since the base" : "what waits for the owner, and what the agent records; no base profile was compared with";
+      console.log(`checks loosened or changed, for line 5 of the acceptance sheet (${what}): ${changedChecks.lines.length || "none"}`);
+      for (const line of changedChecks.lines) console.log(`  ${line}`);
+    }
+    // Once, in the change where balanced or delegated mode takes effect (mode-agreed §1).
+    if (askFirst) {
+      console.log(`${askFirst.mode} mode takes effect in this change. Ask the owner first, as the entry says:`);
+      for (const line of askFirst.text.split("\n")) console.log(`  ${line}`);
     }
     // Read only: what this batch changed in what governs the checks. Not lines to copy into a docaxioms-allow block.
     if (governance) {
