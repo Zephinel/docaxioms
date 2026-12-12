@@ -38,7 +38,7 @@ Set these in the profile before you move text. "The profile" in `GUIDE.md` has e
 | `entries` | The documents where readers start |
 | `ignore` | What was never the project's documentation: generated files, vendored code, test samples, outside material |
 
-Under `suggestions`, `onboard` gives values it works out from the repository for `codeExtensions`, `commands`, `pathPrefixes`, `history.base` and `entries`. Check each before you take it. They are narrow: commands only from the root's `package.json` scripts and make files, the base only from the remote's default branch as git recorded it, code endings only of common languages. So a short list does not mean the profile is complete. Under `enabled beyond the template` it lists what makes the check stricter than the template: rules and endings added, caps lowered, and garden exemptions taken away. Suggestions and enabled lines never fail, and they are not lines for a `docaxioms-allow` block. (A6, M2)
+Under `suggestions`, `onboard` gives values it works out from the repository for `codeExtensions`, `commands`, `pathPrefixes`, `history.base` and `entries`. Check each before you take it. They are narrow: commands only from the root's `package.json` scripts and make files, the base only from the remote's default branch as git recorded it, code endings only of common languages. So a short list does not mean the profile is complete. Under `enabled beyond the template` it lists what makes the check stricter than the template, such as rules, endings and path prefixes added, caps lowered, and garden exemptions taken away. Suggestions and enabled lines never fail, and they are not lines for a `docaxioms-allow` block. (A6, M2)
 
 `ignore` takes names and paths, not patterns, with no `/` at the start or end. (A6)
 
@@ -66,7 +66,7 @@ Take each file that the first line of `onboard` names. Put every fact in the one
 
 Records that were there before stay as they are: a decisions file, a log, files in the history folder. Do not rewrite them. If the check cannot read old decision rows, or fails on old history files without a banner, stop and ask the owner. (A5, A0)
 
-`init` changed links only between the files it renamed. A link from another document to a replaced path now leads to the new file: check that it means that one. `init` also did not change `@` imports or HTML links in the renamed files. Until the file that was at a replaced path is retired, `onboard` lists under `suggestions` each line that has a Markdown or HTML link to that path, outside the templates, the log and old decision rows. (A2)
+`init` changed links only between the files it renamed. A link from another document to a replaced path now leads to the template `init` put at that path: check that it means that one. `init` also did not change `@` imports or HTML links in the renamed files. Until the file that was at a replaced path is retired, `onboard` lists under `suggestions` each line that has a Markdown or HTML link to that path as `init` recorded it, outside the templates, the log and old decision rows. A link that reaches the file another way, through a link or in other letters, is not listed. (A2)
 
 ## 4. Retire each renamed file
 

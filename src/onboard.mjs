@@ -389,9 +389,12 @@ function codeExtensionSuggestions(p) {
   return [suggestion("suggest-code-extensions", `docaxioms.json: codeExtensions does not hold ${found.join(", ")}, which look like source code; add the endings of the project's code, so that the checks read it`, "docaxioms.json")];
 }
 
-/** Whether a rule of `commands` reads `file` as `key` says, and with `also` true of the rule. A valid rule has one source. */
+/**
+ * Whether a rule of `commands` reads `file` as `key` says, and with `also` true of the rule. A valid rule has one
+ * source. Like every step here, it compares paths as written, not the files they are on disk.
+ */
 const readsCommands = (p, key, file, also = () => true) => (p.profile.commands ?? [])
-  .some((rule) => typeof rule[key] === "string" && identity(p, rule[key]) === identity(p, file) && also(rule));
+  .some((rule) => rule[key] === file && also(rule));
 const commandSuggestion = (file, rule, what) => suggestion("suggest-commands", `docaxioms.json: no rule of commands reads the ${what} of ${file}; add ${JSON.stringify(rule)}, so that documents name only ${what} that are there`, "docaxioms.json");
 
 /** The scripts of the root's package.json, when no rule of `commands` reads its `scripts` key. */
@@ -441,9 +444,11 @@ function baseSuggestions(p) {
 
 /** The AGENTS.md files in folders below the root that entries does not list: an agent starts reading there. */
 function entrySuggestions(p) {
-  const entries = new Set((p.profile.entries ?? []).map((one) => identity(p, one)));
+  const entries = new Set(p.profile.entries ?? []);
   // Only the name a tool looks for: one in other letters fails as agent-file-name until it is renamed.
-  const missing = [...new Set(p.currentDocs)].filter((file) => file.includes("/") && basename(file) === AGENTS && !entries.has(identity(p, file))).sort();
+  // The name as the folder on disk has it too: one git records in other letters fails as agent-file-name.
+  const missing = [...new Set(p.currentDocs)]
+    .filter((file) => file.includes("/") && basename(file) === AGENTS && !entries.has(file) && namesOnDisk(p, file)?.includes(AGENTS)).sort();
   const one = missing.length === 1;
   return missing.length
     ? [suggestion("suggest-entries", `docaxioms.json: entries does not list ${quoted(missing)}, where an agent starts reading in ${one ? "that folder" : "those folders"}; add ${one ? "it" : "them"} (a change to entries is listed for the owner to confirm)`, "docaxioms.json")]
@@ -457,19 +462,13 @@ function entrySuggestions(p) {
  */
 function replacedLinkSuggestions(p, replaced) {
   if (!replaced.some((one) => one.state !== "retired")) return [];
-  // The pair a path names: the one whose recorded path it is, retired or not; else the one alone that is the same file
-  // on disk, in other letters or through a link. Two paths that are now one file name neither, since which one a link
-  // meant cannot be told.
-  const pairOf = (path) => {
-    const written = replaced.find((one) => one.from === path);
-    if (written) return written;
-    const same = replaced.filter((one) => identity(p, one.from) === identity(p, path));
-    return same.length === 1 ? same[0] : undefined;
-  };
+  // The pair a link names is the one whose recorded path it leads to, retired or not, compared as written: not as the
+  // file it is on disk, which a later link or another case of letters can make two recorded paths share.
+  const pairOf = (path) => replaced.find((one) => one.from === path);
   const isLog = logFiles(p);
   const isRecord = oldRows(p);
-  const templates = new Set(replaceable(p.profile.init?.docs ?? baseline(p).inferred).map((file) => identity(p, file)));
-  const found = [...new Set(p.currentDocs)].sort().filter((file) => !isLog(file) && !templates.has(identity(p, file))).flatMap((file) => {
+  const templates = new Set(replaceable(p.profile.init?.docs ?? baseline(p).inferred));
+  const found = [...new Set(p.currentDocs)].sort().filter((file) => !isLog(file) && !templates.has(file)).flatMap((file) => {
     const said = new Set();
     const sites = [
       ...p.links(file).filter((link) => !link.image).map((link) => ({ ...link, html: false })),
@@ -578,9 +577,11 @@ export async function onboard(root, given) {
   // Which template: the one init.docs names, or, when it is not written, the one decisions.file and core.dir point to.
   // As baseline() decides it, from the valid profile: a null or invalid init.docs is not there.
   const template = p.profile.init?.docs === undefined ? [["init", "docs"], ["decisions", "file"], ["core", "dir"]] : [["init", "docs"]];
-  const advise = (name, reads, work, { needsInit = false } = {}) => {
+  const advise = (name, reads, work, { needsInit = false, needsCore = false } = {}) => {
     const bad = unread(reads);
     if (bad.length) return void unsure.push(`${name}: not worked out: docaxioms.json has an invalid setting (${bad.join(", ")})`);
+    // Without core.dir, which files are the core's, to leave out, is not known.
+    if (needsCore && !p.profile.core?.dir) return void unsure.push(`${name}: not worked out: docaxioms.json sets no core.dir, so which files are the core's is not known`);
     if (needsInit && replaced === null) return void unsure.push(`${name}: not worked out: it needs what init replaced, which is not known`);
     try {
       return work();
@@ -590,13 +591,13 @@ export async function onboard(root, given) {
     }
   };
   const suggestions = [
-    advise("suggested codeExtensions", [...docs, ["codeExtensions"]], () => codeExtensionSuggestions(p)),
+    advise("suggested codeExtensions", [...docs, ["codeExtensions"]], () => codeExtensionSuggestions(p), { needsCore: true }),
     advise("suggested npm commands", [["ignore"], ["commands"]], () => npmSuggestions(p)),
     advise("suggested make commands", [["ignore"], ["commands"]], () => makeSuggestions(p)),
-    advise("suggested pathPrefixes", [["ignore"], ["core", "dir"], ["pathPrefixes"]], () => pathPrefixSuggestions(p)),
+    advise("suggested pathPrefixes", [["ignore"], ["core", "dir"], ["pathPrefixes"]], () => pathPrefixSuggestions(p), { needsCore: true }),
     advise("suggested base", [["history", "base"]], () => baseSuggestions(p)),
-    advise("suggested entries", [...docs, ["entries"]], () => entrySuggestions(p)),
-    advise("links to replaced paths", [...records, ["init"], ...template], () => replacedLinkSuggestions(p, replaced), { needsInit: true }),
+    advise("suggested entries", [...docs, ["entries"]], () => entrySuggestions(p), { needsCore: true }),
+    advise("links to replaced paths", [...records, ["init"], ...template], () => replacedLinkSuggestions(p, replaced), { needsInit: true, needsCore: true }),
   ].flatMap((one) => one ?? []);
   const enabled = advise("enabled beyond the template", [["codeExtensions"], ["pathPrefixes"], ["commands"], ["sections"], ["codeToDocs"],
     ["projectChecks"], ["evolutionary"], ["research", "openUntil"], ["card"], ["budgets"], ["garden"], ...template], () => stricter(baseline(p).template, p.profile)) ?? null;
