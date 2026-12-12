@@ -537,7 +537,8 @@ function changedChecks(p, allowances) {
  * and links to check) and `enabled` (what the profile turns on beyond the template; null when not known). It does not
  * show that what was moved is still right. Nor do `askFirst`, the questions to ask the owner first, given in the change
  * where balanced or delegated mode takes effect (null otherwise), and `changedChecks`, line 5 of the acceptance sheet
- * (null when what is looser than the template is not known).
+ * (null when what is looser than the template is not known, or when line 5 itself could not be worked out: a note says
+ * why).
  */
 export async function onboard(root, given) {
   const results = await check(root, given);
