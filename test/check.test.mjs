@@ -560,9 +560,11 @@ test("a check that throws an error reports it, and the other checks still run (A
 });
 
 test("a link that leads outside the repository fails, and the file there is not read (A2, A4)", async () => {
-  let outside;
+  // Each run makes its own fixture, so its own file beside it: every one is removed.
+  const made = [];
   const run = (change) => runFixture((tools) => {
-    outside = `${tools.root}-outside.md`;
+    const outside = `${tools.root}-outside.md`;
+    made.push(outside);
     const name = outside.split(/[\\/]/).pop();
     writeFileSync(outside, `# A\n\n[back](${tools.root.split(/[\\/]/).pop()}/docs/orphan.md)\n`);
     tools.put("docs/orphan.md", "# Orphan\n");
@@ -575,7 +577,7 @@ test("a link that leads outside the repository fails, and the file there is not 
     assert.ok(named(linked, "every current document is reachable").some((one) => one.includes("docs/orphan.md")));
     const landed = await run(({ swap }, target) => swap("docs/adr.md", "design.md#1-cache", `${target}#a`));
     assert.ok(named(landed, "a decision links").some((one) => /leads outside the repository/.test(one)));
-  } finally { if (outside) rmSync(outside, { force: true }); }
+  } finally { for (const outside of made) rmSync(outside, { force: true }); }
 });
 
 test("a target starting with // or with a scheme of two or more characters is not checked; ./ makes one with : in its first part a path, as the guide says", async () => {
