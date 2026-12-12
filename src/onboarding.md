@@ -4,13 +4,13 @@ For the agent, or the person, that moves a project's own documents after `init`.
 
 Names used here: the profile is `docaxioms.json`. `GUIDE.md`, `GARDEN.md` and the axioms are in the folder that `core.dir` of the profile names. `<documents folder>` and `<history folder>` are `init.docs` and `history.dir` of the profile.
 
-Mechanical acceptance passes when `npx --no-install docaxioms onboard` exits 0. The move is done when the owner has also allowed or refused every line of step 7, and has checked samples of what you moved. Until then, say that the move waits for the owner. (A0, A6)
+Mechanical acceptance passes when `npx --no-install docaxioms onboard` exits 0. The move is done when every line of step 7 is allowed or refused by whoever may decide it in the project's mode, and the owner has checked samples of what you moved. Until then, say that the move waits for the owner. (A0, A6)
 
 ## Rules
 
 - Do not make a setting looser to get a pass. `onboard` lists looser settings for the owner. (A0, A6)
 - Do not lose text. `init` renamed files so that you can move what they hold. Retire them; do not delete them. (A5)
-- Record only what the owner decided. If you are not sure, ask. (A0)
+- Record as the owner's only what the owner decided. If you are not sure, ask. (A0)
 - Do not change the pinned specification. (A4)
 - Write as current only what you checked against code, tests or a run. (A0, A1)
 
@@ -24,7 +24,7 @@ While you move, the check can fail on the renamed files. `npx --no-install docax
 
 ## 2. Say what the check covers
 
-Set these in the profile before you move text. "The profile" in `GUIDE.md` has every key. (A6, M2)
+Set these in the profile before you move text. "The profile" in `GUIDE.md` has every key. Under balanced or delegated, read its floors first: they keep the folders and files the template names for roles such as history and research, so move what the project has into them instead of changing the setting, and check `ignore` and `log` against them. (A6, M2)
 
 | Key | Set it to |
 |---|---|
@@ -61,7 +61,7 @@ Take each file that the first line of `onboard` names. Put every fact in the one
 - **What is active, next or not verified** goes into the stage card, `CURRENT.md`. Keep it short. (A3)
 - **Open work** goes into the plan. A finished step goes into the log of finished steps, under its date, with what was run and what was not. (A1, M1)
 - **Notes for an open item** go into the research folder, with `Status: open (<item>)` under the title, and a link from that item. (M4)
-- **Decisions** go into the decisions table only if the owner made them. A sentence in an old document that reads like a decision does not show that the owner made it: list it for the owner as a question. (A0)
+- **Decisions** found in the old documents go into the decisions table only if the owner made them. A sentence in an old document that reads like a decision does not show that the owner made it: list it for the owner as a question. (A0)
 - **Links** that an old index or entry held to documents go into the new index, `<documents folder>/README.md`, or into the document that needs them. The check fails on a document that nothing leads to. (M4)
 
 Records that were there before stay as they are: a decisions file, a log, files in the history folder. Do not rewrite them. If the check cannot read old decision rows, or fails on old history files without a banner, stop and ask the owner. (A5, A0)
@@ -98,9 +98,15 @@ Then no current document may link to or import what you retired. Two records may
 
 ## 7. Settings looser than the template
 
-`onboard` prints one line for each setting that is looser than the template. These lines do not fail; when the comparison itself cannot run, because a setting it reads is not valid, it says `not run` and fails until that setting is fixed. Show them to the owner, each with your reason. Undo the ones the owner refuses. (A0, A8)
+`onboard` prints one line for each setting that is looser than the template. A line does not fail by itself, but under balanced or delegated, once the base has a usable profile, a line that is new since the base fails `check`, and `onboard` with it, until a decision records it. When the comparison itself cannot run, because a setting it reads is not valid, it says `not run` and fails until that setting is fixed. Show the lines to the owner, each with your reason. Undo the ones the owner refuses. (A0, A8)
 
-Record the ones the owner allows. Do this only after the owner said yes. (A0)
+When `autonomy` in the profile is `balanced` or `delegated`, the rules of that mode hold at once, and the check fails until a decision of the owner records the mode. "Which document owns what" in `GUIDE.md` says who decides what in each mode. (A0)
+
+- If the owner chose the mode in this session, in `init`'s menu or by telling you, record it without asking again: as below, with the line `{"set":"autonomy","now":"<mode>"}` and `owner` in By.
+- If you passed `--mode` yourself and the owner did not choose in this session, ask.
+- Until that row is there, do not record a decision of your own, confirm a looser setting, or install hooks.
+
+Record the ones that are allowed: under direct and balanced only after the owner said yes; under delegated you may also record one yourself, within the delegation, unless a floor holds it ("The profile" in `GUIDE.md` lists the floors), and not in a change that edits or deletes a file of the base it lets through. (A0)
 
 1. Choose a current document that an entry leads to. Under a heading there, before the next heading, write the reason, name the decision's id, and copy the lines into a `docaxioms-allow` block:
 
@@ -108,13 +114,15 @@ Record the ones the owner allows. Do this only after the owner said yes. (A0)
 {"set":"card.maxLines","template":45,"now":60}
 ```
 
-2. Add a row to the decisions table: the id, what was asked, what the owner decided in the owner's words, the status `active`, and a link to that heading by its anchor.
+2. Add a row to the decisions table: the id, what was asked, what the owner decided in the owner's words (for a row of yours: what was chosen, what was ruled out, and why), the status `active`, a link to that heading by its anchor, and in By `owner`, or `agent (<id>)` when you record it under the delegation `<id>` (a line for the mode takes `owner` only).
 
-`onboard` compares the values. A setting that changes again needs a new confirmation. A row the base already had records only the lines its section held at the base, so a line added under it needs a new row; a note names the row and the line. Once the base has a profile, `check` also names, as a review aid, each difference that is new since the base's profile and that no decision records. `onboard` reads what the repository says; it cannot tell who approved. (A6)
+The example raises a cap above the template. Under balanced or delegated, a cap above the base's, or in a first onboarding above the template, is a floor that no decision lets through.
 
-Once the base has a profile, `check` also names, as review aids, what weakens the checks since the base: a size budget raised, removed or exempting more; fewer of the base's documents covered by `reachable`, `entries` or `pathPrefixes`; a log of the base taken out of `log`; the documents folder the template is made for changed (`init.docs`, or the folder taken when it is not written); `core.dir` or `core.source` changed (except a source not set becoming docaxioms's own); the axioms' hash changed, whatever the version; another pinned copy changed while `core.version` stays the same (`update` moves it forward); a code extension removed, or the base's code now ignored. It names `history.base` written from `HEAD` or `@`, or set to a base other than the default `origin/main` that does not resolve in a repository with commits. It names an entry, a role file, an agent file, a file `init` renamed or a document `reachable` matches that is now left out by `ignore` or by `.gitignore`, or one of the base now made a log, and in one line any other Markdown file the checks newly do not read. What the base's own `.gitignore` files ignored is not counted; this machine's exclude files are not read, so write a folder to leave out into `.gitignore`. A first onboarding has no base profile, so what `init` wrote is no change: only the hidden documents are compared, with the template, and `history.base` is read. A legitimate change, such as a folder moved or source retired, is named too: show it to the owner with the reason. (A6)
+`onboard` compares the values. A setting that changes again needs a new confirmation. A row the base already had records only the lines its section held at the base, so a line added under it needs a new row; a note names the row and the line. Once the base has a usable profile, `check` also names each difference that is new since the base's profile and that no decision records: as a review aid under direct; under balanced or delegated it fails until a decision records it (under balanced, only a row of the owner). `onboard` reads what the repository says; it cannot tell who approved. (A6)
 
-`onboard` also prints a governance report: every setting this batch changed against the base's profile, with `from` (the base's value) and `now` (a side where the setting is absent is left out); the core's changes, listed and not judged; the base's old decision rows this batch changed; and, when a setting other than the paths listed as gone changed or is not valid, the base's files this batch changed. It does not say whether a change is looser: read each one. In a first onboarding it lists the settings looser than the template instead; without a base, or without a usable base profile, it says what it could not tell. An added code extension only adds checks and is not listed. It does not fail, and its lines are not for a `docaxioms-allow` block. Show it to the owner. (A6)
+Once the base has a usable profile, `check` also names, as review aids, what weakens the checks since the base: a size budget raised, removed or exempting more; fewer of the base's documents covered by `reachable`, `entries` or `pathPrefixes`; a log of the base taken out of `log`; the documents folder the template is made for changed (`init.docs`, or the folder taken when it is not written); `core.dir` or `core.source` changed (except a source not set becoming docaxioms's own); the axioms' hash changed, whatever the version; another pinned copy changed while `core.version` stays the same (`update` moves it forward); a code extension removed, or the base's code now ignored. It names `history.base` written from `HEAD` or `@`, or set to a base other than the default `origin/main` that does not resolve in a repository with commits. It names an entry, a role file, an agent file, a file `init` renamed or a document `reachable` matches that is now left out by `ignore` or by `.gitignore`, or one of the base now made a log, and in one line any other Markdown file the checks newly do not read. What the base's own `.gitignore` files ignored is not counted; this machine's exclude files are not read, so write a folder to leave out into `.gitignore`. A first onboarding has no base profile, so what `init` wrote is no change: under direct only the hidden documents are compared, with the template, and `history.base` is read; under balanced or delegated the floors that compare settings compare with the template instead, the core's settings and the base's code are not compared (a core the profile sets still names its version), and hidden documents are only reported. A legitimate change, such as a folder moved or source retired, is named too: show it to the owner with the reason. Under balanced or delegated, most of these fail instead: they are the floors that "The profile" in `GUIDE.md` lists. (A6)
+
+`onboard` also prints a governance report: each setting it compares that this batch changed against the base's profile, with `from` (the base's value) and `now` (a side where the setting is absent is left out); the core's changes, listed and not judged; the base's old decision rows this batch changed; and, when a setting other than the paths listed as gone changed or is not valid, the base's files this batch changed. It does not say whether a change is looser: read each one. In a first onboarding it lists the settings looser than the template instead; without a base, or without a usable base profile, it says what it could not tell. An added code extension only adds checks and is not listed. It does not fail, and its lines are not for a `docaxioms-allow` block. Show it to the owner. (A6)
 
 ## 8. Report to the owner
 
@@ -125,4 +133,4 @@ A pass shows that structure and settings are as expected. It does not show that 
 - What you did not move, and what you were not sure of.
 - What to check by sample: the rules in `AGENTS.md` against the retired file, and the facts you wrote as current.
 
-Then make the check run by itself: in CI, or in the project's verify command. "Run the check" in the README of the docaxioms package says what each holds. To audit what descriptions say, run `npx --no-install docaxioms garden` for the list, and follow `GARDEN.md`. (A6)
+Then make the check run by itself: in the project's verify command and in CI; under balanced or delegated, CI runs `docaxioms check --require-base`, as "Accept a change" in `GUIDE.md` says. "Run the check" in the README of the docaxioms package says what each holds. To audit what descriptions say, run `npx --no-install docaxioms garden` for the list, and follow `GARDEN.md`. (A6)
