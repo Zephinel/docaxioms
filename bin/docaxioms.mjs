@@ -175,7 +175,7 @@ try {
       process.exit(0);
     }
     const root = resolve(values.root ?? ".");
-    const { replaced, failing, pending, recorded, notes, inferred, governance } = await onboard(root, loadProfile(root));
+    const { replaced, failing, pending, recorded, notes, inferred, governance, suggestions, enabled } = await onboard(root, loadProfile(root));
     // First, what init replaced: a record that was cut short shows here and in the diff, nowhere else.
     const where = ({ from, to, archive, state }) => `${from} (${{ here: `still at ${to}`, retired: `retired to ${archive}`, unread: `at ${archive}, unread`, gone: `${to} is gone` }[state]})`;
     console.log(`replaced at init: ${replaced === null ? "unknown (see the FAIL lines)" : replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
@@ -184,6 +184,13 @@ try {
       console.log(`note the documents folder was not recorded and cannot be verified; compared as if it were ${inferred}/, which may list too much or too little`);
     }
     for (const note of notes) console.log(`note ${note}`);
+    // Never a failure: values worked out from the repository, links to look at, and what is on beyond the template.
+    // Each line of what is enabled says so, so that none reads as a line to copy into a docaxioms-allow block.
+    console.log(`suggestions: ${suggestions.length}`);
+    // One line each: a line break in a name or a value the repository holds is shown, not printed.
+    for (const { message } of suggestions) console.log(`  ${message.replace(/\r\n|\r|\n/g, "\\n")}`);
+    console.log(`enabled beyond the template, read only: ${enabled === null ? "unknown (see the notes)" : enabled.length}`);
+    for (const line of enabled ?? []) console.log(`  enabled: ${JSON.stringify(line)}`);
     // Reported, never a failure: whether to allow them is the owner's.
     if (pending === null) console.log("owner to confirm: unknown, and so is what is recorded (see the FAIL lines)");
     if (pending?.length) {

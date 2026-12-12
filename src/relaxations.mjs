@@ -128,6 +128,49 @@ export function differences(template, now) {
 }
 
 /**
+ * What the profile turns on beyond the template, the other side of `differences`: settings that only make a check
+ * stricter. Each is one line { set, now }, or { set, template, now } for a cap that is lower. Nothing here is the
+ * owner's to confirm.
+ */
+export function stricter(template, now) {
+  const out = [];
+  const added = (set, before, after) => unique(after).filter((one) => !list(before).includes(one)).map((one) => allowed(set, one));
+  out.push(...added("codeExtensions", template.codeExtensions, now.codeExtensions));
+  out.push(...added("pathPrefixes", template.pathPrefixes, now.pathPrefixes));
+  // Rules and mappings the template has none of: each one is one line.
+  for (const set of ["commands", "sections", "codeToDocs", "projectChecks"]) {
+    for (const one of list(now[set])) if (!list(template[set]).some((other) => same(other, one))) out.push(allowed(set, one));
+  }
+  // The evolutionary aid reads nothing without phrases.
+  if (list(now.evolutionary?.phrases).length && !same(now.evolutionary, template.evolutionary)) out.push(allowed("evolutionary", now.evolutionary));
+  if (now.research?.openUntil !== undefined && now.research.openUntil !== template.research?.openUntil) out.push(allowed("research.openUntil", now.research.openUntil));
+  // A cap below the template's.
+  const lower = (set, before, after, files) => CAPS
+    .filter((cap) => before?.[cap] !== undefined && after?.[cap] !== undefined && after[cap] < before[cap])
+    .map((cap) => difference(`${set}.${cap}`, before[cap], after[cap], files));
+  out.push(...lower("card", template.card, now.card));
+  // A budget rule that is not the template's, has a cap, and lets nothing through that a rule of the template would
+  // not: no exemption of its own, and no cap above the template's on a pattern they share. A rule that does is in
+  // `differences`; one with no cap measures nothing.
+  // An empty exemption list exempts nothing, as one not set.
+  // Patterns and exemptions are sets: their order, a repeat, or an empty list (no exemption) does not make another rule.
+  const plain = (rule) => ({ ...rule, files: unique(rule.files), exempt: unique(rule.exempt) });
+  const rules = list(template.budgets);
+  for (const rule of list(now.budgets)) {
+    if (rules.some((one) => same(plain(one), plain(rule))) || !CAPS.some((cap) => rule[cap] !== undefined)) continue;
+    const shared = rules.filter((one) => list(one.files).some((files) => list(rule.files).includes(files)));
+    const exempts = unique(rule.exempt).some((member) => !shared.some((one) => list(one.exempt).includes(member)));
+    const above = shared.some((one) => CAPS.some((cap) => one[cap] !== undefined && !(rule[cap] <= one[cap])));
+    if (!exempts && !above) out.push(allowed("budgets", rule));
+  }
+  // A member the template exempts from gardening that the profile does not: one more document audited.
+  for (const member of unique(template.garden?.exempt).filter((one) => !list(now.garden?.exempt).includes(one))) {
+    out.push(difference("garden.exempt", member, null));
+  }
+  return out;
+}
+
+/**
  * The lines of the `docaxioms-allow` blocks under the heading `anchor` of `document`, before the next heading, when
  * that stretch mentions the decision `name`: { lines: [{ key (canonical), written }], notes }. The notes say why
  * blocks there are not read.
