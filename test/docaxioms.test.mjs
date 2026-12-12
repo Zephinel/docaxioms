@@ -10,6 +10,9 @@ import { fileURLToPath } from "node:url";
 import { check, project } from "../src/check.mjs";
 import { checkCommand, init, packageVersion, source, update } from "../src/manage.mjs";
 import { parseMarkdown } from "../src/markdown.mjs";
+import { parseDecisionRows } from "../src/decisions.mjs";
+import { SCHEMA } from "../src/profile.mjs";
+import { canonical, differences } from "../src/relaxations.mjs";
 import { slug } from "github-slugger";
 import { toString } from "mdast-util-to-string";
 import { visit } from "unist-util-visit";
@@ -653,6 +656,40 @@ test("the template entry leads to each part of the guide by name, not to the who
   }
   // Every part of the guide is reached from the entry: a new part needs a line here, by the task that reaches it.
   assert.deepEqual([...parts.keys()].filter((name) => !guide.some(({ anchor }) => anchor === name)), []);
+});
+
+// W17: what the core, the templates and this repository's decisions say about the three modes.
+test("the guide's profile table has a row for every key the profile takes", () => {
+  const guide = readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8");
+  const rows = guide.slice(guide.indexOf("## The profile"));
+  const named = new Set([...rows.matchAll(/^\| (.+?) \|/gm)].flatMap(([, cell]) => [...cell.matchAll(/`([^`]+)`/g)].map(([, key]) => key)));
+  assert.deepEqual(Object.keys(SCHEMA).filter((key) => !named.has(key)), []);
+});
+
+test("the guide's line that records a mode is the line the check asks for, under balanced and under delegated", () => {
+  const guide = readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8");
+  const line = guide.match(/`(\{"set":"autonomy"[^`]*\})`/)?.[1];
+  assert.ok(line, "the guide writes the line");
+  for (const mode of ["balanced", "delegated"]) {
+    const wanted = differences({}, { autonomy: mode }).filter((one) => one.set === "autonomy").map(canonical);
+    assert.deepEqual([canonical(JSON.parse(line.replace("balanced", mode)))], wanted, mode);
+  }
+});
+
+test("the template's decisions table and this repository's have a By column", () => {
+  const at = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  for (const file of ["templates/docs/decisions.md", "docs/decisions.md"]) {
+    const header = at(file).split("\n").find((one) => one.startsWith("| Id |"));
+    assert.equal(header, "| Id | What was asked | What was decided | Status | Landing | By |", file);
+  }
+  const rows = parseDecisionRows(parseMarkdown(at("docs/decisions.md")), { id: "AD-" });
+  assert.ok(rows.length > 0 && rows.every((row) => row.columns === 6), "every row sits under a header of six columns");
+});
+
+test("the template entry asks the owner first under balanced or delegated mode, right after its first paragraph", () => {
+  const entry = parseMarkdown(readFileSync(new URL("../templates/AGENTS.md", import.meta.url), "utf8"));
+  const second = toString(entry.tree.children[2]);
+  for (const word of ["autonomy", "balanced", "delegated", "architectural", "looser setting"]) assert.ok(second.includes(word), word);
 });
 
 // Defects 6, 28 and 34: a decision number inside a longer name, agent files the budget missed, and a drive read as an address.

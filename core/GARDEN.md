@@ -7,6 +7,9 @@ A read-only audit procedure for checking current descriptions (K3) and the stage
 - After a significant refactor or release.
 - When `docaxioms check --report` surfaces review aids (`codeToDocs` or opt-in evolutionary phrasing).
 - Periodically, on a schedule or before a major planning cycle.
+- When it is due: 10 commits that touch code since the log's latest `Garden:` line (since the first commit if there is none), or a check that names 3 or more `codeToDocs` mappings.
+
+Under direct mode the owner runs it, or has the agent run it. Under balanced or delegated mode the agent runs it in a new session that only reads, and the report says that the agent ran it.
 
 ## Scope and boundaries
 
@@ -26,3 +29,4 @@ A read-only audit procedure for checking current descriptions (K3) and the stage
    - **Duplicated**: repeats a fact already owned by another document or generated artefact (A4, M3).
 5. Produce a short, dated drift report grouped by document, citing exact source files and line ranges.
 6. Only after findings are verified (and any intent conflicts are decided by the owner): update the K3 descriptions, run `docaxioms pin --relocate` for unchanged shifts or `docaxioms pin --write --file <doc>` for reviewed changes, and finish with `docaxioms check`.
+7. In the log's entry for the day, write one line: `Garden: <what was audited>; <number> findings; by <who>`, such as `Garden: descriptions and the stage card; 2 findings; by the agent, in a read-only session`. Write it only after an audit: running `docaxioms garden` alone is not one.
