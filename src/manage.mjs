@@ -363,6 +363,12 @@ const readFirst = (renames) => `**Read first.** This project is moving to docaxi
 ${[...renames.values()].map((file) => `- [\`${file}\`](${file})`).join("\n")}
 `;
 
+/** A template's text with the folders it names, docs/ and docaxioms/, written as the project's `docs` and `dir`. */
+export function inFolders(text, docs = DOCS, dir = DIR) {
+  const folders = { [DOCS]: docs, [DIR]: dir };
+  return text.replace(new RegExp(`(?<![\\w./-])(${DOCS}|${DIR})/`, "g"), (_, name) => `${folders[name]}/`);
+}
+
 export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0] } = {}) {
   if (!MODES.includes(mode)) stop(`the mode is direct, balanced or delegated, not "${mode}"`);
   const dir = coreFolder(core);
@@ -372,8 +378,7 @@ export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0]
   requireLfCore();
   // The templates keep their documents in docs/ and the specification in docaxioms/; a project that chose other
   // folders gets them there, and the links and settings that name them point there too.
-  const folders = { [DOCS]: folder, [DIR]: dir };
-  const moved = (text) => text.replace(new RegExp(`(?<![\\w./-])(${DOCS}|${DIR})/`, "g"), (_, name) => `${folders[name]}/`);
+  const moved = (text) => inFolders(text, folder, dir);
   const plan = [];
   const list = (from, rel, to, top) => {
     for (const entry of readdirSync(from, { withFileTypes: true })) {

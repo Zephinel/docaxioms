@@ -5,11 +5,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { check } from "../src/check.mjs";
+import { check, mappedChanges } from "../src/check.mjs";
 import { onboard } from "../src/onboard.mjs";
 
 const GARDEN = "gardening is not due: fewer than 10 commits touched code since the log's latest Garden: line, and no check reported findings for 3 or more codeToDocs mappings";
@@ -53,19 +53,22 @@ const FILES = {
 /**
  * A repository whose base (main) holds FILES with `files` over them (undefined leaves one out) and `base` as its
  * profile (none when null), and a branch `work` that `change` edits; it returns the profile to read (`base` when it
- * returns nothing). Returns the checks' results and, when asked, onboard's.
+ * returns nothing). The project is the folder `under` of the repository (its root by default); `commit: false` leaves
+ * the repository with no commit; `at` gives another folder to check, such as a clone. Returns the two checks' results,
+ * onboard's when asked (`again`: twice, on the same project) and what the command prints when asked.
  */
 async function run(change = () => {}, options = {}) {
-  const { files = {}, git: inGit = true, withOnboard = false, cli = false } = options;
+  const { files = {}, git: inGit = true, commit = true, withOnboard = false, again = false, cli = false, under = "", at } = options;
   const base = Object.hasOwn(options, "base") ? options.base : PROFILE;
-  const root = mkdtempSync(join(tmpdir(), "docaxioms-upkeep-"));
+  const top = mkdtempSync(join(tmpdir(), "docaxioms-upkeep-"));
+  const root = join(top, under);
   try {
     const put = (file, text) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
-    const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
-    // `count` commits, each touching `file` (a new line each time).
+    const git = (...args) => execFileSync("git", ["-C", top, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+    // `count` commits, each touching `file` of the project (a new line each time).
     const commits = (count, file = "src/a.mjs") => {
       for (let one = 0; one < count; one += 1) {
-        put(file, `${readFileSync(join(root, file), "utf8")}// ${one}\n`);
+        put(file, `${existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : ""}// ${one}\n`);
         git("add", "-A");
         git("commit", "-qm", `${file} ${one}`);
       }
@@ -73,25 +76,33 @@ async function run(change = () => {}, options = {}) {
     for (const [file, text] of Object.entries({ ...FILES, ...(base && { "docaxioms.json": JSON.stringify(base) }), ...files })) if (text !== undefined) put(file, text);
     if (inGit) {
       git("init", "-q", "-b", "main");
-      git("add", "-A");
-      git("commit", "-qm", "base");
-      git("switch", "-qc", "work");
+      if (commit) {
+        git("add", "-A");
+        git("commit", "-qm", "base");
+        git("switch", "-qc", "work");
+      }
     }
-    const profile = change({ put, git, commits, root }) ?? base;
+    const profile = change({ put, git, commits, root, top }) ?? base;
     if (profile) put("docaxioms.json", JSON.stringify(profile));
-    const results = await check(root, profile);
+    const dir = at ? at(top) : root;
+    const results = await check(dir, profile);
     const pick = (name) => {
       const one = results.find((result) => result.name === name);
       assert.ok(one, `a check named "${name}"`);
       assert.deepEqual(one.errors, [], name);
-      return { level: one.level, codes: one.findings.map((finding) => finding.code), notes: one.notes, messages: one.problems };
+      return { level: one.level, codes: one.findings.map((finding) => finding.code), notes: one.notes, messages: one.problems, checked: one.checked };
     };
     // The command prints what onboard finds; it exits 1 while something fails.
     const printed = () => {
-      try { return execFileSync(process.execPath, [BIN, "onboard", "--root", root], { encoding: "utf8" }); } catch (error) { return error.stdout; }
+      try { return execFileSync(process.execPath, [BIN, "onboard", "--root", dir], { encoding: "utf8" }); } catch (error) { return error.stdout; }
     };
-    return { garden: pick(GARDEN), logged: pick(LOGGED), ...(withOnboard && { onboard: await onboard(root, profile) }), ...(cli && { printed: printed() }) };
-  } finally { rmSync(root, { recursive: true, force: true }); }
+    return {
+      garden: pick(GARDEN), logged: pick(LOGGED),
+      ...(withOnboard && { onboard: await onboard(dir, profile) }),
+      ...(again && { twice: [await onboard(dir, profile), await onboard(dir, profile)] }),
+      ...(cli && { printed: printed() }),
+    };
+  } finally { rmSync(top, { recursive: true, force: true }); }
 }
 
 // --- The questions to ask the owner first --------------------------------------------------------------------------
@@ -104,6 +115,9 @@ test("onboard prints the questions to ask first in the change where balanced or 
     { base: DIRECT, files: { "docs/decisions.md": table(), "docs/design.md": design("delegated").replace(/```docaxioms-allow[^`]*```\n/, "") } });
   assert.equal(out.askFirst?.mode, "delegated");
   assert.match(out.askFirst.text, /stop and ask the owner/);
+  // The links name the project's core folder, as init writes them.
+  assert.match(out.askFirst.text, /\(law\/GUIDE\.md#the-profile\)/);
+  assert.doesNotMatch(out.askFirst.text, /docaxioms\//);
   // The owner's row was at the base already, and this change sets the value: written direct at the base, and not written.
   for (const base of [as("direct"), DIRECT]) {
     out = await asks(() => PROFILE, { base });
@@ -112,8 +126,10 @@ test("onboard prints the questions to ask first in the change where balanced or 
   // The value was the same at the base, but no valid row of the owner recorded it there; this change adds the row.
   out = await asks(({ put }) => put("docs/decisions.md", table(DELEGATION)), { files: { "docs/decisions.md": table(row("D-1", "", "active", "[design](design.md#mode)")) } });
   assert.equal(out.askFirst?.mode, "delegated");
-  // A first onboarding: the base has no profile.
+  // A first onboarding: the base has no profile; nor one that is usable.
   out = await asks(() => PROFILE, { base: null });
+  assert.equal(out.askFirst?.mode, "delegated");
+  out = await asks(() => PROFILE, { base: null, files: { "docaxioms.json": "[]" } });
   assert.equal(out.askFirst?.mode, "delegated");
   // Balanced also asks before an architectural choice.
   out = await asks(() => as("balanced"), { base: DIRECT, files: { "docs/design.md": design("balanced") } });
@@ -125,7 +141,7 @@ test("onboard does not print the questions again once the mode is in effect, und
   // In effect at the base already.
   let out = await asks();
   assert.equal(out.askFirst, null);
-  assert.ok(!out.notes.some((one) => /ask the owner first/.test(one)), out.notes.join("\n"));
+  assert.ok(!out.notes.some((one) => /takes effect in this change/.test(one)), out.notes.join("\n"));
   // Direct mode.
   out = await asks(() => DIRECT, { base: DIRECT });
   assert.equal(out.askFirst, null);
@@ -134,20 +150,50 @@ test("onboard does not print the questions again once the mode is in effect, und
   assert.equal(out.askFirst, null);
 });
 
+test("a setting the questions step reads that is not valid leaves it not worked out, said in a note", async () => {
+  let out = await asks(() => ({ ...PROFILE, card: { file: "CURRENT.md", maxLines: "x" } }), { base: DIRECT });
+  assert.equal(out.askFirst, null);
+  assert.ok(out.notes.some((one) => /card\.maxLines is not valid, so whether delegated mode takes effect in this change was not worked out/.test(one)), out.notes.join("\n"));
+  out = await asks(() => ({ ...PROFILE, autonomy: "delgated" }), { base: DIRECT });
+  assert.equal(out.askFirst, null);
+  assert.ok(out.notes.some((one) => /the questions to ask the owner first: not worked out/.test(one)), out.notes.join("\n"));
+});
+
 test("without a base, whether the mode takes effect in this change is not known: a note points to the questions, every time", async () => {
-  for (let time = 0; time < 2; time += 1) {
-    const out = await asks(() => PROFILE, { git: false });
+  const { twice } = await run(() => PROFILE, { git: false, again: true });
+  for (const out of twice) {
     assert.equal(out.askFirst, null);
     assert.equal(out.notes.filter((one) => /whether delegated mode takes effect in this change is not known/.test(one)).length, 1, out.notes.join("\n"));
   }
 });
 
-test("the command prints the questions once the mode takes effect, and line 5 in every mode", async () => {
+test("the command prints line 5 in every mode, and the questions once, after it, where the mode takes effect", async () => {
+  const LINE5 = /^checks loosened or changed, for line 5 of the acceptance sheet \(what waits for the owner, and what is new since the base\): (?:\d+|none)$/m;
+  const QUESTIONS = /^delegated mode takes effect in this change\. Ask the owner first, as the entry says:\n {2}If `docaxioms\.json` sets `autonomy`/m;
   let { printed } = await run(() => PROFILE, { base: DIRECT, cli: true });
-  assert.match(printed, /^delegated mode takes effect in this change\. Ask the owner first, as the entry says:\n  If `docaxioms\.json` sets `autonomy`/m);
-  assert.match(printed, /^checks loosened or changed, for line 5 of the acceptance sheet \(to confirm, and new since the base\): \d+$/m);
-  ({ printed } = await run(() => {}, { cli: true }));
-  assert.doesNotMatch(printed, /takes effect in this change/);
+  assert.match(printed, LINE5);
+  assert.match(printed, QUESTIONS);
+  assert.equal(printed.match(/takes effect in this change/g).length, 1);
+  assert.ok(printed.search(LINE5) < printed.search(QUESTIONS));
+  for (const base of [PROFILE, as("balanced"), DIRECT]) {
+    const files = { "docs/design.md": design(base.autonomy ?? "delegated") };
+    ({ printed } = await run(() => {}, { base, files, cli: true }));
+    assert.match(printed, LINE5, JSON.stringify(base.autonomy));
+    assert.doesNotMatch(printed, /takes effect in this change/);
+  }
+  ({ printed } = await run(() => PROFILE, { base: null, cli: true }));
+  assert.match(printed, /^checks loosened or changed, for line 5 of the acceptance sheet \(what waits for the owner, and what the agent records; no base profile was compared with\): /m);
+});
+
+test("the command prints line 5 as unknown where the project cannot be read, and goes on", () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-upkeep-"));
+  try {
+    writeFileSync(join(root, "docaxioms.json"), "[]");
+    let printed;
+    try { printed = execFileSync(process.execPath, [BIN, "onboard", "--root", root], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch (error) { printed = error.stdout; assert.equal(error.stderr, ""); }
+    assert.match(printed, /^checks loosened or changed, for line 5 of the acceptance sheet: unknown/m);
+    assert.match(printed, /to fix before mechanical acceptance passes$/m);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 // --- Line 5 of the acceptance sheet --------------------------------------------------------------------------------
@@ -157,18 +203,21 @@ const LOOSER = { set: "card.maxLines", template: 45, now: 80 };
 const OTHER = { set: "ignore", now: "gen" };
 
 test("line 5: with a base profile, what still waits for the owner and what this change set anew, each once", async () => {
-  // The base allowed 60 by the owner; this change raises it to 80 and records that by the owner too, and sets a value
-  // nobody records.
-  const allowed = (line) => design("delegated", `D-2 allows it.\n\n${block(line)}`);
+  // The base allowed 60 by the owner (D-2); this change raises it to 80, which a new row of the owner (D-3) records,
+  // and sets a value nobody records.
+  const allowed = (line, more = "") => design("delegated", `D-2 allows it.\n\n${block(line)}${more}`);
   const out = (await run(({ put }) => {
-    put("docs/design.md", allowed(JSON.stringify(LOOSER)));
+    put("docs/decisions.md", table(DELEGATION, row("D-2", "owner"), row("D-3", "owner", "active", "[design](design.md#more)")));
+    put("docs/design.md", allowed(JSON.stringify(LOOSE), `\n## More\n\nD-3 allows it.\n\n${block(JSON.stringify(LOOSER))}`));
     return { ...PROFILE, card: { file: "CURRENT.md", maxLines: 80 }, ignore: ["gen"] };
   }, { withOnboard: true, base: { ...PROFILE, card: { file: "CURRENT.md", maxLines: 60 } }, files: { "docs/decisions.md": table(DELEGATION, row("D-2", "owner")), "docs/design.md": allowed(JSON.stringify(LOOSE)) } })).onboard;
   assert.equal(out.changedChecks.base, true);
-  const lines = out.changedChecks.lines.map((one) => JSON.parse(one));
-  assert.equal(lines.filter((one) => one.set === "card.maxLines").length, 1);
-  assert.ok(lines.some((one) => one.set === "card.maxLines" && one.now === 80));
-  assert.ok(lines.some((one) => one.set === "ignore"), JSON.stringify(lines));
+  // 80 is recorded, so not pending, and still line 5's: it is new since the base.
+  assert.ok(!out.pending.includes(JSON.stringify(LOOSER)), out.pending.join("\n"));
+  assert.ok(out.changedChecks.lines.includes(JSON.stringify(LOOSER)));
+  assert.equal(out.changedChecks.lines.filter((one) => JSON.parse(one).set === "card.maxLines").length, 1);
+  assert.ok(out.changedChecks.lines.includes(JSON.stringify(OTHER)));
+  assert.deepEqual(out.changedChecks.lines.slice(0, out.pending.length), out.pending);
   assert.equal(new Set(out.changedChecks.lines).size, out.changedChecks.lines.length);
   // An allowance the base had already, unchanged, is not this change's.
   const kept = (await run(() => {}, { withOnboard: true, base: { ...PROFILE, card: { file: "CURRENT.md", maxLines: 60 } }, files: { "docs/decisions.md": table(DELEGATION, row("D-2", "owner")), "docs/design.md": allowed(JSON.stringify(LOOSE)) } })).onboard;
@@ -178,17 +227,21 @@ test("line 5: with a base profile, what still waits for the owner and what this 
 
 test("line 5: without a base profile, what waits for the owner and what the agent records, and that there was no base", async () => {
   const both = design("delegated", `D-2 allows it.\n\n${block(JSON.stringify(LOOSE))}\n## More\n\nD-3 allows it.\n\n${block(JSON.stringify(OTHER))}`);
-  const out = (await run(() => ({ ...PROFILE, card: { file: "CURRENT.md", maxLines: 60 }, ignore: ["gen", "tmp"] }), {
-    withOnboard: true, base: null,
-    files: { "docs/decisions.md": table(DELEGATION, row("D-2", "agent (D-1)"), row("D-3", "owner", "active", "[design](design.md#more)")), "docs/design.md": both },
-  })).onboard;
-  assert.equal(out.changedChecks.base, false);
-  // What is pending, tmp too, then the agent's maxLines; the owner's gen is not the agent's.
-  assert.ok(out.pending.includes(JSON.stringify({ set: "ignore", now: "tmp" })));
-  assert.deepEqual(out.changedChecks.lines, [...out.pending, JSON.stringify(LOOSE)]);
+  const files = { "docs/decisions.md": table(DELEGATION, row("D-2", "agent (D-1)"), row("D-3", "owner", "active", "[design](design.md#more)")), "docs/design.md": both };
+  // A first onboarding, and no base at all.
+  for (const options of [{ base: null }, { git: false }]) {
+    const out = (await run(() => ({ ...PROFILE, card: { file: "CURRENT.md", maxLines: 60 }, ignore: ["gen", "tmp"] }), { ...options, withOnboard: true, files })).onboard;
+    assert.equal(out.changedChecks.base, false);
+    // What is pending, tmp too, then the agent's maxLines; the owner's gen is not the agent's.
+    assert.ok(out.pending.includes(JSON.stringify({ set: "ignore", now: "tmp" })));
+    assert.deepEqual(out.changedChecks.lines, [...out.pending, JSON.stringify(LOOSE)], JSON.stringify(options));
+  }
 });
 
 // --- Gardening falls due -------------------------------------------------------------------------------------------
+
+const logged = (root, line) => writeFileSync(join(root, "docs/log.md"), `${readFileSync(join(root, "docs/log.md"), "utf8")}\n## 2026-12-10\n\n${line}\n`);
+const AUDIT = "- Garden: descriptions and the stage card; 1 findings; by the owner";
 
 test("gardening is due after 10 commits that touch code, counted since the log's latest Garden: line", async () => {
   // Without a Garden: line, from the first commit on, which touches code too: 1 and 8 are not due, 1 and 9 are.
@@ -197,10 +250,11 @@ test("gardening is due after 10 commits that touch code, counted since the log's
   assert.equal(out.garden.level, "aid");
   out = await run(({ commits }) => commits(9));
   assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
+  assert.match(out.garden.messages[0], /since the first commit, and the logs hold no Garden: line/);
   // A Garden: line after 5 commits: 9 more are not due, 10 are.
-  const audited = (more) => ({ put, git, commits, root }) => {
+  const audited = (more) => ({ git, commits, root }) => {
     commits(5);
-    put("docs/log.md", `${readFileSync(join(root, "docs/log.md"), "utf8")}\n## 2026-12-10\n\n- Garden: descriptions and the stage card; 1 findings; by the owner\n`);
+    logged(root, AUDIT);
     git("commit", "-qam", "garden");
     commits(more);
   };
@@ -208,61 +262,186 @@ test("gardening is due after 10 commits that touch code, counted since the log's
   assert.deepEqual(out.garden.codes, []);
   out = await run(audited(10));
   assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
+  assert.match(out.garden.messages[0], /since the log's latest Garden: line \(written in [0-9a-f]{12}\)/);
   // A Garden: line not committed yet: the audit is now.
-  out = await run(({ put, commits, root }) => { commits(12); put("docs/log.md", `${readFileSync(join(root, "docs/log.md"), "utf8")}\nGarden: all; 0 findings; by the owner\n`); });
+  out = await run(({ commits, root }) => { commits(12); logged(root, "Garden: all; 0 findings; by the owner"); });
   assert.deepEqual(out.garden.codes, []);
 });
 
-test("commits that touch only documents, the core or ignored code are not counted", async () => {
+test("a Garden: line not committed yet is an audit just made, also when its text is the same as an earlier one's", async () => {
+  const out = await run(({ git, commits, root }) => { logged(root, AUDIT); git("commit", "-qam", "garden"); commits(12); logged(root, AUDIT); });
+  assert.deepEqual(out.garden.codes, []);
+});
+
+test("a Garden: line taken out of the log is not an audit: counting goes back to the one before, or to the first commit", async () => {
+  let out = await run(({ git, commits, root }) => {
+    logged(root, AUDIT);
+    git("commit", "-qam", "garden");
+    commits(9);
+    writeFileSync(join(root, "docs/log.md"), FILES["docs/log.md"]);
+    git("commit", "-qam", "drop it");
+  });
+  assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
+  // Two audits, the newest taken out: counted from the first one.
+  out = await run(({ git, commits, root }) => {
+    logged(root, AUDIT);
+    git("commit", "-qam", "garden 1");
+    commits(5);
+    const before = readFileSync(join(root, "docs/log.md"), "utf8");
+    logged(root, "- Garden: again; 0 findings; by the owner");
+    git("commit", "-qam", "garden 2");
+    commits(5);
+    writeFileSync(join(root, "docs/log.md"), before);
+    git("commit", "-qam", "drop the second");
+  });
+  assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
+});
+
+test("the latest Garden: line of several logs counts", async () => {
+  const logs = { ...PROFILE, log: ["docs/log.md", "docs/log2.md"] };
+  const out = await run(({ git, commits, root }) => {
+    commits(5);
+    writeFileSync(join(root, "docs/log2.md"), `# Log 2\n\n## 2026-12-11\n\n${AUDIT}\n`);
+    git("add", "-A");
+    git("commit", "-qm", "garden in the second log");
+    commits(9);
+  }, { base: logs, files: { "README.md": `${FILES["README.md"]}[l2](docs/log2.md)\n` } });
+  assert.deepEqual(out.garden.codes, []);
+});
+
+test("commits that touch only documents, the core or ignored code are not counted; one that moves code out is", async () => {
   let out = await run(({ commits }) => { commits(4, "docs/a.md"); commits(4, "law/x.mjs"); commits(4, "gen/g.mjs"); commits(8); },
     { files: { "law/x.mjs": "x\n", "gen/g.mjs": "g\n" }, base: { ...PROFILE, ignore: ["gen"] } });
   assert.deepEqual(out.garden.codes, []);
+  // Moving code into an ignored folder touches code: 1 and 8, and the move, are 10.
+  out = await run(({ git, commits }) => { commits(8); git("mv", "src/a.mjs", "gen/a.mjs"); git("commit", "-qm", "move"); },
+    { files: { "gen/keep.md": "k\n" }, base: { ...PROFILE, ignore: ["gen"] } });
+  assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
 });
 
-test("without a log, outside git or before the first commit, commits are not counted, and a note says so", async () => {
-  let out = await run(() => { const { log, ...rest } = PROFILE; return rest; });
+test("in a project inside a larger repository, the core and ignored folders are the project's", async () => {
+  const out = await run(({ commits }) => { commits(4, "law/x.mjs"); commits(4, "src/gen/g.mjs"); commits(8); },
+    { under: "app", files: { "law/x.mjs": "x\n", "src/gen/g.mjs": "g\n" }, base: { ...PROFILE, ignore: ["src/gen"] } });
   assert.deepEqual(out.garden.codes, []);
-  assert.ok(out.garden.notes.some((one) => /commits that touch code were not counted/.test(one)), out.garden.notes.join("\n"));
-  out = await run(() => PROFILE, { git: false });
-  assert.ok(out.garden.notes.some((one) => /commits that touch code were not counted/.test(one)), out.garden.notes.join("\n"));
 });
 
-test("gardening is due when one check reports findings for 3 or more codeToDocs mappings", async () => {
-  const mapped = (count) => ({ ...PROFILE, codeToDocs: Array.from({ length: count }, (_, at) => ({ code: `src/m${at}.mjs`, docs: ["docs/a.md"] })) });
+test("a commit whose code a merge left out still touched code", async () => {
+  // 1 and 8 on work, and 1 on a side branch whose merge keeps work's tree: 10.
+  let out = await run(({ git, commits }) => {
+    commits(8);
+    git("switch", "-qc", "side");
+    commits(1, "src/side.mjs");
+    git("switch", "-q", "work");
+    git("merge", "-q", "-s", "ours", "--no-edit", "side");
+  });
+  assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
+});
+
+test("a file whose name starts with a control character or a line break is a file like any other, and a commit counts once", async () => {
+  // 1 and 7, and one commit of three code files, two named with a control character first: 9, not due.
+  let out = await run(({ put, git, commits }) => {
+    commits(7);
+    for (const name of ["\u0001a.mjs", "\u0001b.mjs", "c.mjs"]) put(name, "x\n");
+    git("add", "-A");
+    git("commit", "-qm", "odd names");
+  });
+  assert.deepEqual(out.garden.codes, []);
+  // A code file whose name starts with a line break is code: 1, 8 and it are 10.
+  out = await run(({ commits }) => { commits(8); commits(1, "\nodd.mjs"); });
+  assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
+});
+
+test("in a shallow clone, the commit at its edge is not counted, and a note says so", async () => {
+  // 1 and 12 commits; a clone of the last 10 has 9 with parents, and its edge.
+  const out = await run(({ commits }) => commits(12), {
+    at: (top) => {
+      const clone = join(top, "clone");
+      execFileSync("git", ["clone", "-q", "--depth", "10", "--branch", "work", `file://${top}`, clone], { stdio: "ignore" });
+      return clone;
+    },
+  });
+  assert.deepEqual(out.garden.codes, []);
+  assert.ok(out.garden.notes.some((one) => /does not hold the whole history/.test(one)), out.garden.notes.join("\n"));
+});
+
+test("without a log, outside git, with no commit, or with no extensions, commits are not counted, and a note says why", async () => {
+  const notes = async (change, options) => (await run(change, options)).garden;
+  const { log, ...noLog } = PROFILE;
+  for (const [out, why] of [
+    [await notes(() => noLog), /there is no log \(log is not set\)/],
+    [await notes(() => PROFILE, { git: false }), /the project is not in git/],
+    [await notes(() => PROFILE, { commit: false }), /the repository has no commit yet/],
+    [await notes(() => ({ ...PROFILE, codeExtensions: [] })), /codeExtensions lists no extension/],
+    [await notes(() => ({ ...PROFILE, codeExtensions: 7 })), /codeExtensions is not valid/],
+  ]) {
+    assert.deepEqual(out.codes, []);
+    assert.equal(out.checked, 0);
+    assert.ok(out.notes.some((one) => why.test(one) && /commits that touch code were not counted/.test(one)), out.notes.join("\n"));
+  }
+});
+
+test("gardening is due when one check reports findings for 3 or more codeToDocs mappings, not 3 findings", async () => {
+  const mapped = (count, docs = ["docs/a.md"]) => ({ ...PROFILE, codeToDocs: Array.from({ length: count }, (_, at) => ({ code: `src/m${at}.mjs`, docs })) });
   const files = Object.fromEntries([0, 1, 2].map((at) => [`src/m${at}.mjs`, "export {};\n"]));
   const touch = (count) => ({ put }) => { for (let at = 0; at < count; at += 1) put(`src/m${at}.mjs`, "export const x = 1;\n"); };
   let out = await run(touch(2), { base: mapped(3), files });
   assert.deepEqual(out.garden.codes, []);
   out = await run(touch(3), { base: mapped(3), files });
   assert.deepEqual(out.garden.codes, ["garden-due-mappings"]);
+  // One mapping with three documents is one mapping.
+  out = await run(touch(1), { base: mapped(1, ["docs/a.md", "docs/design.md", "CURRENT.md"]), files });
+  assert.deepEqual(out.garden.codes, []);
+  // Mappings compared with nothing count nothing, and a note says so.
+  out = await run(touch(3), { base: mapped(3), files, git: false });
+  assert.deepEqual(out.garden.codes, []);
+  assert.ok(out.garden.notes.some((one) => /no codeToDocs mapping was compared/.test(one)), out.garden.notes.join("\n"));
 });
 
 // --- A new decision is named in the log ----------------------------------------------------------------------------
 
-test("a decision new since the base that no log names is reported; named, or only its status changed, it is not", async () => {
-  let out = await run(({ put }) => { put("docs/decisions.md", table(DELEGATION, row("D-2", "owner"))); put("docs/design.md", design("delegated", "D-2 here.\n")); });
-  assert.deepEqual(out.logged.codes, ["decision-not-logged"]);
-  assert.equal(out.logged.level, "aid");
-  out = await run(({ put }) => {
-    put("docs/decisions.md", table(DELEGATION, row("D-2", "owner")));
-    put("docs/design.md", design("delegated", "D-2 here.\n"));
-    put("docs/log.md", `${FILES["docs/log.md"]}\n## 2026-12-12\n\n- Decided D-2.\n`);
-  });
+const withD2 = (by = "owner") => ({ put }) => { put("docs/decisions.md", table(DELEGATION, row("D-2", by))); put("docs/design.md", design("delegated", "D-2 here.\n")); };
+
+test("a decision new since the base that no log names is reported, the owner's or the agent's; named, or only its status changed, it is not", async () => {
+  for (const by of ["owner", "agent (D-1)"]) {
+    const out = await run(withD2(by));
+    assert.deepEqual(out.logged.codes, ["decision-not-logged"], by);
+    assert.equal(out.logged.level, "aid");
+  }
+  let out = await run((tools) => { withD2()(tools); tools.put("docs/log.md", `${FILES["docs/log.md"]}\n## 2026-12-12\n\n- Decided D-2.\n`); });
   assert.deepEqual(out.logged.codes, []);
+  // D-20 is not D-2.
+  out = await run((tools) => { withD2()(tools); tools.put("docs/log.md", `${FILES["docs/log.md"]}\n## 2026-12-12\n\n- Decided D-20.\n`); });
+  assert.deepEqual(out.logged.codes, ["decision-not-logged"]);
   // A row of the base whose status alone changes is not new.
   out = await run(({ put }) => { put("docs/decisions.md", table(DELEGATION, row("D-2", "owner", "withdrawn (2026-12-12, by owner: no)"))); put("docs/design.md", design("delegated", "D-2 here.\n")); },
     { files: { "docs/decisions.md": table(DELEGATION, row("D-2", "owner")), "docs/design.md": design("delegated", "D-2 here.\n"), "docs/log.md": "# Log\n" } });
   assert.deepEqual(out.logged.codes, []);
 });
 
+test("a base profile that sets no decisions file has no rows, as the By rules read it: a row added now is new", async () => {
+  const { decisions, autonomy, ...bare } = PROFILE;
+  const out = await run((tools) => { withD2()(tools); return DIRECT; },
+    { base: bare, files: { "docs/decisions.md": "# Decisions\n\nD-1 and D-2 are planned.\n" } });
+  assert.deepEqual(out.logged.codes, ["decision-not-logged"]);
+});
+
 test("in a first onboarding, without a base or without a log, new decisions are not looked for in the log: a note", async () => {
-  const added = ({ put }) => { put("docs/decisions.md", table(DELEGATION, row("D-2", "owner"))); put("docs/design.md", design("delegated", "D-2 here.\n")); };
   for (const options of [{ base: null }, { git: false }]) {
-    const out = await run((tools) => { added(tools); return PROFILE; }, options);
+    const out = await run((tools) => { withD2()(tools); return PROFILE; }, options);
     assert.deepEqual(out.logged.codes, [], JSON.stringify(options));
     assert.ok(out.logged.notes.length, JSON.stringify(options));
   }
-  const out = await run((tools) => { added(tools); const { log, ...rest } = PROFILE; return rest; });
+  const out = await run((tools) => { withD2()(tools); const { log, ...rest } = PROFILE; return rest; });
   assert.deepEqual(out.logged.codes, []);
   assert.ok(out.logged.notes.some((one) => /no log/.test(one)), out.logged.notes.join("\n"));
+});
+
+test("the codeToDocs comparison runs once per project, and a failure is kept: every reader gets the same error", () => {
+  let reads = 0;
+  const p = { profile: { get codeToDocs() { reads += 1; throw new Error("cannot read"); } } };
+  const first = (() => { try { mappedChanges(p); } catch (error) { return error; } })();
+  const second = (() => { try { mappedChanges(p); } catch (error) { return error; } })();
+  assert.equal(first?.message, "cannot read");
+  assert.equal(second, first);
+  assert.equal(reads, 1);
 });
