@@ -433,7 +433,9 @@ function pathPrefixSuggestions(p) {
 function baseSuggestions(p) {
   if (!inGitRepo(p.root)) return [];
   const head = git(p.root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], [0, 1]);
-  const branch = head.status === 0 ? /^refs\/remotes\/(origin\/.+)$/.exec(head.out.replace(/\n$/, ""))?.[1] : undefined;
+  // The name as git prints it, less its line ending: any other character may be part of a ref's name.
+  const ref = head.out.replace(/\r?\n$/, "");
+  const branch = head.status === 0 && ref.startsWith("refs/remotes/origin/") && ref.length > "refs/remotes/origin/".length ? ref.slice("refs/remotes/".length) : undefined;
   const base = p.baseRef();
   // Without a history role, the base is set with the role, whose dir, banner and erratum are required.
   const role = p.profile.history ? "" : " (the profile has no history, which also needs dir, banner and erratum)";
@@ -449,7 +451,8 @@ function entrySuggestions(p) {
   // The name as the folder on disk has it too: one git records in other letters fails as agent-file-name.
   const found = [...new Set(p.currentDocs)]
     .filter((file) => file.includes("/") && basename(file) === AGENTS && !entries.has(file) && namesOnDisk(p, file)?.includes(AGENTS)).sort();
-  // Only a path the profile can hold; one it cannot (a name with spaces at an end, a backslash) is said, not offered.
+  // Only a path the profile's validator takes (isPath); one it refuses (a leading space, a backslash, a first folder
+  // named like a drive) is said, not offered.
   const missing = found.filter(isPath);
   const unfit = found.filter((file) => !isPath(file)).map((file) => suggestion("suggest-entries", `${JSON.stringify(file)}: an agent starts reading in that folder, but docaxioms.json cannot list the path in entries; rename the folder to list it`, file));
   const one = missing.length === 1;
