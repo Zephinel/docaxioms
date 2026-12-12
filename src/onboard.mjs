@@ -8,7 +8,7 @@ import { decisionRows } from "./decisions.mjs";
 import { toLf } from "./eol.mjs";
 import { governanceReport } from "./governance.mjs";
 import { git, inGitRepo } from "./git.mjs";
-import { coreFiles, replaceable } from "./manage.mjs";
+import { coreFiles, inFolders, replaceable } from "./manage.mjs";
 import { isAddress } from "./markdown.mjs";
 import { invalidSettings, isPath } from "./profile.mjs";
 import { baseline, canonical, differences, notCompared, relaxations, stricter } from "./relaxations.mjs";
@@ -498,21 +498,14 @@ function replacedLinkSuggestions(p, replaced) {
 }
 
 /**
- * { replaced, failing, pending, recorded, recordedLines, notes, inferred, governance, suggestions, enabled }: what init renamed and where it is
- * now (undefined when there is no record of init; null when it could not be read, so that it is not known; `pending`,
- * `recorded` and `recordedLines` are null in the same way), everything that does not pass, what is looser than the
- * template (relaxations.mjs), and what could not be compared. Mechanical acceptance passes when `failing` is empty;
- * the rest does not change that, and neither does `governance`, the governance report (governance.mjs), there when the
- * profile could be read. Nor do `suggestions` (values worked out from the repository that the profile does not have,
- * and links to check) and `enabled` (what the profile turns on beyond the template; null when not known). It does not
- * show that what was moved is still right.
+ * The entry template's paragraph on what to ask the owner first under balanced or delegated mode (mode-agreed §1), with
+ * its links to the project's folders, as init writes them.
  */
-/** The entry template's paragraph on what to ask the owner first under balanced or delegated mode (mode-agreed §1). */
-export function askFirstText() {
+export function askFirstText(p) {
   const template = readFileSync(new URL("../templates/AGENTS.md", import.meta.url), "utf8");
   const found = toLf(template).split("\n\n").find((one) => one.startsWith("If `docaxioms.json` sets `autonomy`"));
   if (!found) throw new Error("templates/AGENTS.md has no paragraph on what to ask the owner first");
-  return found.trim();
+  return inFolders(found.trim(), p.profile.init?.docs, p.profile.core?.dir);
 }
 
 /**
@@ -533,6 +526,19 @@ function changedChecks(p, allowances) {
   return { base: false, lines: [...lines.values()] };
 }
 
+/**
+ * { replaced, failing, pending, recorded, recordedLines, notes, inferred, governance, suggestions, enabled, askFirst,
+ * changedChecks }: what init renamed and where it is
+ * now (undefined when there is no record of init; null when it could not be read, so that it is not known; `pending`,
+ * `recorded` and `recordedLines` are null in the same way), everything that does not pass, what is looser than the
+ * template (relaxations.mjs), and what could not be compared. Mechanical acceptance passes when `failing` is empty;
+ * the rest does not change that, and neither does `governance`, the governance report (governance.mjs), there when the
+ * profile could be read. Nor do `suggestions` (values worked out from the repository that the profile does not have,
+ * and links to check) and `enabled` (what the profile turns on beyond the template; null when not known). It does not
+ * show that what was moved is still right. Nor do `askFirst`, the questions to ask the owner first, given in the change
+ * where balanced or delegated mode takes effect (null otherwise), and `changedChecks`, line 5 of the acceptance sheet
+ * (null when what is looser than the template is not known).
+ */
 export async function onboard(root, given) {
   const results = await check(root, given);
   const errors = results.flatMap(({ name, errors: reasons = [] }) => reasons.map((one) => failure("check-not-run", `${name}: could not run: ${one.replace(/^not run: /, "")}`)));
@@ -547,7 +553,7 @@ export async function onboard(root, given) {
     // Every check has said why already; without them, say it here, so that this is never a pass.
     return {
       failing: [...gates, ...(errors.length ? errors : [failure("check-not-run", `onboard: could not run: ${why(error)}`)])],
-      replaced: null, pending: null, recorded: null, recordedLines: null, suggestions: [], enabled: null,
+      replaced: null, pending: null, recorded: null, recordedLines: null, suggestions: [], enabled: null, askFirst: null, changedChecks: null,
       notes: [...notes, "suggestions and what is enabled beyond the template: not worked out, as the project could not be read"],
     };
   }
@@ -641,7 +647,7 @@ export async function onboard(root, given) {
   if (effect.note) unsure.push(effect.note);
   return {
     governance,
-    askFirst: effect.mode ? { mode: effect.mode, text: askFirstText() } : null,
+    askFirst: effect.mode ? { mode: effect.mode, text: askFirstText(p) } : null,
     changedChecks: allowances ? changedChecks(p, allowances) : null,
     pending: allowances?.pending ?? null,
     recorded: allowances?.recorded ?? null,

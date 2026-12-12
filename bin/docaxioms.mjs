@@ -205,7 +205,7 @@ try {
     // Line 5 of the acceptance sheet: lines of the same form as those to confirm.
     if (changedChecks === null) console.log("checks loosened or changed, for line 5 of the acceptance sheet: unknown (see the FAIL lines)");
     else {
-      const what = changedChecks.base ? "to confirm, and new since the base" : "to confirm, and recorded by the agent; there is no base profile to compare with";
+      const what = changedChecks.base ? "what waits for the owner, and what is new since the base" : "what waits for the owner, and what the agent records; no base profile was compared with";
       console.log(`checks loosened or changed, for line 5 of the acceptance sheet (${what}): ${changedChecks.lines.length || "none"}`);
       for (const line of changedChecks.lines) console.log(`  ${line}`);
     }

@@ -457,11 +457,25 @@ export function recordedIn(p) {
 
 /**
  * What the codeToDocs aid finds, worked out once per project: { findings, notes, checked, reported }, where `reported`
- * is how many mappings have a finding (GARDEN.md: gardening falls due at 3).
+ * is how many mappings have a finding (GARDEN.md: gardening falls due at 3). One that fails throws the same error to
+ * every reader.
  */
 const mappedOnce = new WeakMap();
 export function mappedChanges(p) {
-  if (mappedOnce.has(p)) return mappedOnce.get(p);
+  if (!mappedOnce.has(p)) {
+    // A failure is kept too: every reader gets the same error, and nothing is worked out twice.
+    try {
+      mappedOnce.set(p, { outcome: mappingOutcome(p) });
+    } catch (error) {
+      mappedOnce.set(p, { error });
+    }
+  }
+  const { outcome, error } = mappedOnce.get(p);
+  if (error) throw error;
+  return outcome;
+}
+
+function mappingOutcome(p) {
   const mappings = p.profile.codeToDocs ?? [];
   const diffCache = new Map();
   const notedDegraded = new Set();
@@ -500,9 +514,7 @@ export function mappedChanges(p) {
       }
     }
   }
-  const outcome = { findings, notes, checked, reported: reported.size };
-  mappedOnce.set(p, outcome);
-  return outcome;
+  return { findings, notes, checked, reported: reported.size };
 }
 
 export function descriptionDocs(p, extraExempt = []) {

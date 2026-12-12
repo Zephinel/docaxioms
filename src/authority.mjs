@@ -25,6 +25,12 @@ function newness(baseline, before, paired, was) {
   return (row) => !paired.has(row) && (before.length > 0 || !new RegExp(citing(escape(row.name))).test(baseText));
 }
 
+/**
+ * The decisions settings the base is read with: the base profile's (none when it sets none), else the current ones.
+ * Every rule that tells new rows from the base's reads them so.
+ */
+const baseDecisions = (p, baseline) => (baseline.profile ?? p.profile).decisions;
+
 /** Each row whose By cell is of no form, and each row with more cells than its table's header. */
 export function byWritten(p) {
   const rows = rowsOf(p);
@@ -90,7 +96,7 @@ export function byRules(p) {
     : `${ref} is not now the owner's delegation for ${mode} mode (an active row whose By is owner and whose landing records {"set":"autonomy","now":"${mode}"})`);
 
   const before = baseline.state === "none" ? [] : baseline.decisionRows();
-  const was = (baseline.profile ?? p.profile).decisions;
+  const was = baseDecisions(p, baseline);
   const paired = pairs(before, rows);
   if (baseline.state === "profile") {
     const isNew = newness(baseline, before, paired, was);
@@ -210,7 +216,7 @@ export function modeLeft(p) {
   const rows = rowsOf(p) ?? [];
   const before = baseline.decisionRows();
   const paired = pairs(before, rows);
-  const isNew = newness(baseline, before, paired, baseline.profile.decisions);
+  const isNew = newness(baseline, before, paired, baseDecisions(p, baseline));
   const file = p.profile.decisions?.file ?? "docaxioms.json";
   const findings = [];
   if (!rows.some((row) => isNew(row) && explicit(row))) {
@@ -246,7 +252,7 @@ export function decisionsLogged(p) {
   if (baseline.state === "none") return none([...notes, "without a base, which decisions are new is not known, so none was looked for in the log"]);
   if (baseline.state === "first") return none([...notes, "the base has no docaxioms.json, a first onboarding: its decision rows were not made in this change, so none was looked for in the log"]);
   const before = baseline.decisionRows();
-  const isNew = newness(baseline, before, pairs(before, rows), baseline.profile?.decisions ?? p.profile.decisions);
+  const isNew = newness(baseline, before, pairs(before, rows), baseDecisions(p, baseline));
   const text = logs.map((file) => p.read(file)).join("\n");
   const { file } = p.profile.decisions;
   const fresh = rows.filter(isNew);
@@ -259,13 +265,17 @@ export function decisionsLogged(p) {
  * Whether balanced or delegated mode takes effect in this change (mode-agreed §1, modes-impl W15): the mode now is one
  * of them, an active row of the owner records it, and at the base it was not in effect: the base's mode was another
  * (not written is direct), the base had no usable profile (a first onboarding too), or no row of the owner recorded it
- * there. { mode } when it takes effect; { note } when that cannot be told, without a base; {} otherwise. No state is
+ * there. { mode } when it takes effect; { note } when that cannot be told: without a base, or with a setting it reads
+ * not valid; {} otherwise (also before the owner records the mode, which floor 1 fails). No state is
  * kept: the base is the record of what was in effect.
  */
 export function modeTakesEffect(p) {
-  if (p.unknown(["autonomy"]).length) return {};
+  if (p.unknown(["autonomy"]).length) return { note: "autonomy is not valid, so whether a mode takes effect in this change was not worked out" };
   const mode = p.profile.autonomy;
-  if (!DELEGATING.has(mode) || unreadable(p).length || !recordedIn(p).delegations.length) return {};
+  if (!DELEGATING.has(mode)) return {};
+  const invalid = unreadable(p);
+  if (invalid.length) return { note: `${invalid.map(settingName).join(", ")} is not valid, so whether ${mode} mode takes effect in this change was not worked out` };
+  if (!recordedIn(p).delegations.length) return {};
   const baseline = p.baseline();
   if (baseline.state === "none" || baseline.degraded) {
     const where = p.profile.core?.dir ? `${p.profile.core.dir}/GUIDE.md` : "the GUIDE of docaxioms";
