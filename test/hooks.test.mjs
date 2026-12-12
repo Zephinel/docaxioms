@@ -3,7 +3,7 @@
 // hooks the project has, and turning none of them on or off.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -14,8 +14,10 @@ import { onboardingGuide } from "../src/manage.mjs";
 const BIN = fileURLToPath(new URL("../bin/docaxioms.mjs", import.meta.url));
 const POSIX = process.platform !== "win32";
 // The fixtures, and installHooks with them, read no configuration of this machine's user or system.
-const EMPTY = join(mkdtempSync(join(tmpdir(), "docaxioms-hooks-config-")), "config");
+const CONFIG = mkdtempSync(join(tmpdir(), "docaxioms-hooks-config-"));
+const EMPTY = join(CONFIG, "config");
 writeFileSync(EMPTY, "");
+test.after(() => rmSync(CONFIG, { recursive: true, force: true }));
 process.env.GIT_CONFIG_GLOBAL = EMPTY;
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 
@@ -43,8 +45,8 @@ function snapshot(top) {
       const file = join(dir, name);
       if (name === "objects" || name === "logs") continue;
       const stat = lstatSync(file);
+      seen[file] = `${stat.mode} ${stat.isDirectory() ? "folder" : stat.isSymbolicLink() ? `link ${readlinkSync(file)}` : readFileSync(file, "base64")}`;
       if (stat.isDirectory()) walk(file);
-      else seen[file] = `${stat.mode} ${stat.isSymbolicLink() ? "link" : readFileSync(file, "base64")}`;
     }
   };
   walk(top);
@@ -111,7 +113,7 @@ test("hooks: the command says what it made and what to commit", () => {
     const { status, out, err } = cli();
     assert.equal(status, 0, err);
     assert.match(out, /^made \.githooks\/pre-commit\nmade \.githooks\/pre-push\nset core\.hooksPath to \.githooks in this clone\ncommit \.githooks\/pre-commit and \.githooks\/pre-push; /);
-    assert.match(out, /stops a commit or push while docaxioms is not installed/);
+    assert.match(out, /a failed check, or no docaxioms for npx to find, stops the commit or push/);
   });
 });
 
@@ -132,6 +134,19 @@ test("hooks: a project with hooks or a hooks setting of its own keeps them, and 
     [({ git }) => git("config", "core.hooksPath", "./.githooks"), /core\.hooksPath is set to "\.\/\.githooks"/],
     // .githooks that is no folder.
     [({ put, top }) => put(".githooks", "x\n", top), /\.githooks is there and is not a folder/],
+    // Names that differ in case only: a disk that ignores case finds them under git's names.
+    [({ put, top }) => put(".githooks/Commit-Msg", "#!/bin/sh\n", top), /\.githooks\/Commit-Msg is there/],
+    [({ put, top }) => put(".git/hooks/Pre-Push", "#!/bin/sh\n", top), /\.git\/hooks\/Pre-Push is there/],
+    // A hook a push runs is looked for in the git folder: .githooks there would be turned on.
+    [({ put, top }) => put(".git/.githooks/pre-receive", "#!/bin/sh\n", top), /\.git\/\.githooks\/pre-receive is there/],
+    // A hook of the same name in git's own folder is the project's even where the setting already points here.
+    [({ put, top }) => { put(".git/hooks/pre-commit", "#!/bin/sh\n", top); writeFileSync(EMPTY, "[core]\n\thooksPath = .githooks\n"); }, /\.git\/hooks\/pre-commit is there/],
+    // The repository's own value, masked by an include that says .githooks: writing would replace it.
+    [({ git, top }) => {
+      git("config", "core.hooksPath", "tools/hooks");
+      writeFileSync(join(top, ".git", "extra"), "[core]\n\thooksPath = .githooks\n");
+      appendFileSync(join(top, ".git", "config"), "[include]\n\tpath = extra\n");
+    }, /core\.hooksPath is set to "tools\/hooks" in this repository/],
   ];
   if (POSIX) {
     cases.push(
@@ -150,7 +165,7 @@ test("hooks: a project with hooks or a hooks setting of its own keeps them, and 
     );
   }
   for (const [before, reason] of cases) {
-    repo(({ top, root, profile, cli }) => {
+    try { repo(({ top, root, profile, cli }) => {
       const was = snapshot(top);
       const out = installHooks(root, profile);
       assert.equal(out.state, "own", String(reason));
@@ -162,7 +177,7 @@ test("hooks: a project with hooks or a hooks setting of its own keeps them, and 
       assert.match(printed.out, reason);
       assert.match(printed.out, /nothing was changed\n$/);
       assert.deepEqual(snapshot(top), was, String(reason));
-    }, { before });
+    }, { before }); } finally { writeFileSync(EMPTY, ""); }
   }
 });
 
@@ -195,7 +210,7 @@ test("hooks: the setting reaches every work tree, so a hook of another work tree
       writeFileSync(join(linked, ".githooks", "pre-commit"), "#!/bin/sh\nmake lint\n", { mode: 0o755 });
       const out = installHooks(root, profile);
       assert.equal(out.state, "own");
-      assert.match(out.reasons.join("; "), /\.githooks of the work tree .*-linked\/pre-commit is there/);
+      assert.match(out.reasons.join("; "), /-linked\/\.githooks\/pre-commit \(another work tree\) is there/);
       assert.equal(existsSync(join(top, ".githooks")), false);
       // From the linked work tree, git's own hooks folder is the repository's.
       writeFileSync(join(top, ".git", "hooks", "pre-push"), "#!/bin/sh\n", { mode: 0o755 });
@@ -203,6 +218,45 @@ test("hooks: the setting reaches every work tree, so a hook of another work tree
       assert.match(installHooks(linked, profile).reasons.join("; "), /hooks\/pre-push is there/);
     } finally { rmSync(linked, { recursive: true, force: true }); }
   });
+});
+
+test("hooks: a work tree whose setting differs, through a conditional include, is the project's own setting", () => {
+  repo(({ top, git, root, profile }) => {
+    git("add", "-A");
+    git("commit", "-qm", "base");
+    const linked = `${top}-linked`;
+    const extra = join(CONFIG, "other");
+    try {
+      writeFileSync(extra, "[core]\n\thooksPath = tools/hooks\n");
+      writeFileSync(EMPTY, `[includeIf "onbranch:other"]\n\tpath = ${extra}\n`);
+      git("worktree", "add", "-q", "-b", "other", linked);
+      const out = installHooks(root, profile);
+      assert.equal(out.state, "own");
+      assert.match(out.reasons.join("; "), /core\.hooksPath is set to "tools\/hooks" in the work tree .*-linked/);
+    } finally { writeFileSync(EMPTY, ""); rmSync(extra, { force: true }); rmSync(linked, { recursive: true, force: true }); }
+  });
+});
+
+test("hooks: hooks of this command that run for this user only are this command's", { skip: !POSIX }, () => {
+  repo(({ top, root, profile }) => {
+    mkdirSync(join(top, ".githooks"));
+    for (const name of ["pre-commit", "pre-push"]) writeFileSync(join(top, ".githooks", name), hookScript(root, top), { mode: 0o700 });
+    assert.deepEqual(installHooks(root, profile), { state: "installed", wrote: [], set: true, reasons: [] });
+  });
+});
+
+test("hooks: a repository whose folder ends in a space, with the project in a folder that starts with one", () => {
+  const outer = realpathSync.native(mkdtempSync(join(tmpdir(), "docaxioms-hooks-space-")));
+  try {
+    const top = join(outer, "repo ");
+    const root = join(top, " app");
+    mkdirSync(root, { recursive: true });
+    for (const [file, text] of Object.entries(files(undefined, true))) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); }
+    execFileSync("git", ["-C", top, "init", "-q", "-b", "main"]);
+    assert.equal(installHooks(root, PROFILE).state, "installed");
+    assert.match(readFileSync(join(top, ".githooks", "pre-commit"), "utf8"), /\ncd '\.\/ app' && npx --no-install docaxioms check\n$/);
+    assert.equal(existsSync(join(outer, ".githooks")), false);
+  } finally { rmSync(outer, { recursive: true, force: true }); }
 });
 
 test("hooks: a new clone of a project that holds them only sets core.hooksPath", () => {
@@ -248,7 +302,7 @@ test("hooks: when the setting cannot be written, the files made are taken away",
     // git writes its configuration through a lock file in .git, which a folder that cannot be written refuses.
     chmodSync(join(top, ".git"), 0o555);
     try {
-      assert.throws(() => installHooks(root, profile), /config/);
+      assert.throws(() => installHooks(root, profile), /git config --local core\.hooksPath \.githooks failed/);
     } finally { chmodSync(join(top, ".git"), 0o755); }
     assert.equal(existsSync(join(top, ".githooks")), false);
   });
@@ -284,8 +338,8 @@ test("hooks: the onboarding guide asks the owner once under direct, installs onl
   assert.match(part, /`npx --no-install docaxioms hooks`/);
   assert.match(part, /- Under balanced or delegated, run it once the owner's row records the mode; before that it refuses\./);
   assert.match(part, /- Under direct, ask the owner once, with yes as the default answer: "[^"]+\?" Run it only after a yes\. After a no, install nothing; show the owner the local hook in "Run the check" instead\./);
-  assert.match(part, /prints `hooks not installed: this project has its own hooks` and says why\. Under balanced or delegated, write that line in line 3 of the acceptance sheet; under direct, in the log\./);
+  assert.match(part, /prints `hooks not installed: this project has its own hooks` and says why\. Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet; under direct, in the log\./);
   // The README's local hook, which the guide shows after a no, says what a hook holds.
   const readme = readFileSync(fileURLToPath(new URL("../README.md", import.meta.url)), "utf8");
-  assert.match(readme, /\*\*A local hook, optional\.\*\* `docaxioms hooks` adds `\.githooks\/pre-commit` and `pre-push`, each running `npx --no-install docaxioms check`/);
+  assert.match(readme, /\*\*A local hook, optional\.\*\* `docaxioms hooks` adds `\.githooks\/pre-commit` and `pre-push` and sets `core\.hooksPath`, unless the project has hooks; each holds:\n\n  ```sh\n  #!\/bin\/sh\n  npx --no-install docaxioms check\n  ```\n/);
 });

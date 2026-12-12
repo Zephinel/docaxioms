@@ -2,7 +2,7 @@
 // by git, with `core.hooksPath` set in this repository. The agent runs it once the owner's row records balanced or
 // delegated mode, or under direct once the owner said yes. It never overwrites, and it turns no hook of the project
 // on or off: where the project has one, it changes nothing and says so. A hook is a reminder on this machine, not a gate.
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { modeAuthorized } from "./authority.mjs";
 import { project } from "./check.mjs";
@@ -38,7 +38,9 @@ const line = (out) => out.replace(/\n$/, "");
  */
 const ours = (file, script) => {
   const stat = statOf(file);
-  return Boolean(stat?.isFile()) && (!POSIX || (stat.mode & 0o111) === 0o111) && readFileSync(file).equals(Buffer.from(script));
+  const bytes = Buffer.from(script);
+  if (!stat?.isFile() || stat.size !== bytes.length || !readFileSync(file).equals(bytes)) return false;
+  try { if (POSIX) accessSync(file, constants.X_OK); return true; } catch { return false; }
 };
 
 /**
@@ -67,39 +69,55 @@ export function installHooks(root, profile) {
   const shown = (file) => relative(top, file).split(sep).join("/");
   const reasons = [];
 
-  // Where git looks for hooks now, from any level of its configuration; only the exact value this command sets is
-  // taken as pointing here. An empty value is a value.
-  const setting = (scope) => {
-    const run = git(root, ["config", ...scope, "--null", "--get", "core.hooksPath"], [0, 1]);
+  // What setting core.hooksPath to .githooks reaches, by git's own rules: in every work tree of the repository, the
+  // hooks git runs there now (its effective setting, or git's own hooks folder when there is none), and the folders a
+  // relative .githooks then names: the top of the work tree for most hooks, the git folder for those a push runs
+  // (githooks(5)). Each hook there must be one this command wrote, or the project has its own. Names are compared
+  // without case, as a disk that ignores case finds them. An empty value is a value.
+  const setting = (at, scope = []) => {
+    const run = git(at, ["config", ...scope, "--null", "--get", "core.hooksPath"], [0, 1]);
     return run.status ? undefined : run.out.replace(/\0$/, "");
   };
-  const path = setting([]);
-  const pointed = path === HOOKS_DIR;
-  if (path !== undefined && !pointed) reasons.push(`core.hooksPath is set to ${JSON.stringify(path)}`);
-  // Setting core.hooksPath turns off every hook in git's own folder, not only those of the same name.
-  if (path === undefined) {
-    const own = join(common, "hooks");
-    for (const name of listOf(own).filter((one) => HOOK_NAMES.has(one)).sort()) reasons.push(`${shown(join(own, name))} is there`);
-  }
-  // The setting is the repository's, so it reaches the hooks folder of every work tree of it: in each, a hook is
-  // this command's or the project's own.
-  const trees = git(root, ["worktree", "list", "--porcelain", "-z"]).out.split("\0")
-    .filter((one) => one.startsWith("worktree ")).map((one) => one.slice("worktree ".length));
+  const hookNames = (folder) => listOf(folder).filter((one) => HOOK_NAMES.has(one.toLowerCase())).sort();
+  // Each work tree git lists, with the folder it is at; a bare repository has none, and one whose folder is gone
+  // cannot run a hook.
+  const trees = git(root, ["worktree", "list", "--porcelain", "-z"]).out.split("\0\0")
+    .map((record) => record.split("\0").filter(Boolean))
+    .filter((fields) => fields[0]?.startsWith("worktree ") && !fields.includes("bare"))
+    .map((fields) => fields[0].slice("worktree ".length))
+    .filter((tree) => statOf(tree));
   if (!trees.includes(top)) trees.unshift(top);
+  const local = setting(root, ["--local"]);
+  if (local !== undefined && local !== HOOKS_DIR) reasons.push(`core.hooksPath is set to ${JSON.stringify(local)} in this repository`);
+  const own = join(common, "hooks");
+  let unset = false;
   const write = [];
+  const seen = new Set();
   for (const tree of trees) {
-    const folder = join(tree, HOOKS_DIR);
-    const stat = statOf(folder);
-    const where = tree === top ? HOOKS_DIR : `${HOOKS_DIR} of the work tree ${tree}`;
-    if (!stat) { if (tree === top) write.push(...HOOKS); continue; }
-    if (!stat.isDirectory()) { reasons.push(`${where} is there and is not a folder`); continue; }
-    const names = listOf(folder);
-    for (const name of names.filter((one) => HOOK_NAMES.has(one)).sort()) {
-      if (!HOOKS.includes(name) || !ours(join(folder, name), script)) reasons.push(`${where}/${name} is there`);
+    const where = (path) => (tree === top ? shown(path) : `${path} (another work tree)`);
+    const path = setting(tree);
+    if (path !== undefined && path !== HOOKS_DIR) reasons.push(`core.hooksPath is set to ${JSON.stringify(path)}${tree === top ? "" : ` in the work tree ${tree}`}`);
+    if (path === undefined) unset = true;
+    const gitDir = line(git(tree, ["rev-parse", "--absolute-git-dir"]).out);
+    for (const base of [tree, gitDir, common]) {
+      const folder = join(base, HOOKS_DIR);
+      if (seen.has(folder)) continue;
+      seen.add(folder);
+      const stat = statOf(folder);
+      if (!stat) { if (folder === dir) write.push(...HOOKS); continue; }
+      if (!stat.isDirectory()) { reasons.push(`${where(folder)} is there and is not a folder of its own`); continue; }
+      const names = hookNames(folder);
+      for (const name of names) {
+        // This command's hooks are only ever at the top of a work tree, under their own names.
+        if (base === gitDir || base === common || !HOOKS.includes(name) || !ours(join(folder, name), script)) reasons.push(`${where(join(folder, name))} is there`);
+      }
+      if (folder === dir) write.push(...HOOKS.filter((name) => !names.includes(name)));
     }
-    if (tree === top) write.push(...HOOKS.filter((name) => !names.includes(name)));
   }
-  if (reasons.length) return { state: "own", wrote: [], set: false, reasons };
+  // git's own hooks folder is the repository's: a hook there of the same name is the project's in any case, and
+  // where a work tree has no setting, every hook there would be turned off.
+  for (const name of hookNames(own).filter((one) => unset || HOOKS.includes(one.toLowerCase()))) reasons.push(`${shown(join(own, name))} is there`);
+  if (reasons.length) return { state: "own", wrote: [], set: false, reasons: [...new Set(reasons)] };
 
   // Files git ignores cannot be tracked, so a clone would not get them.
   const files = HOOKS.map((name) => `${HOOKS_DIR}/${name}`);
@@ -109,14 +127,13 @@ export function installHooks(root, profile) {
   // Each file is made new, and what this run made is taken away again if a later step fails.
   const made = [];
   const madeDir = !statOf(dir);
-  const local = setting(["--local"]);
   try {
     if (madeDir) mkdirSync(dir);
     for (const name of write) {
       const file = join(dir, name);
       const handle = openSync(file, "wx", 0o700);
       made.push(file);
-      try { writeSync(handle, script); } finally { closeSync(handle); }
+      try { writeFileSync(handle, script); } finally { closeSync(handle); }
       chmodSync(file, 0o755);
     }
     if (local !== HOOKS_DIR) git(root, ["config", "--local", "core.hooksPath", HOOKS_DIR]);

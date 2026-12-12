@@ -58,9 +58,10 @@ export function inGitRepo(root) {
   if (run.status === 0) {
     if (run.stdout.trim() !== "true") return false;
     // A project in a folder its repository ignores is not part of that repository: git lists none of its files.
-    const prefix = git(root, ["rev-parse", "--show-prefix"]).out.trim().replace(/\/$/, "");
+    // Only the line ending goes: a folder's name may start or end with a space.
+    const prefix = git(root, ["rev-parse", "--show-prefix"]).out.replace(/\n$/, "").replace(/\/$/, "");
     if (!prefix) return true;
-    const top = git(root, ["rev-parse", "--show-toplevel"]).out.trim();
+    const top = git(root, ["rev-parse", "--show-toplevel"]).out.replace(/\n$/, "");
     return git(top, ["check-ignore", "-q", "--", prefix], [0, 1]).status === 1;
   }
   if (/not a git repository/i.test(run.stderr) && !gitAbove(root)) return false;
