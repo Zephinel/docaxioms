@@ -154,6 +154,10 @@ test("a setting the questions step reads that is not valid leaves it not worked 
   let out = await asks(() => ({ ...PROFILE, card: { file: "CURRENT.md", maxLines: "x" } }), { base: DIRECT });
   assert.equal(out.askFirst, null);
   assert.ok(out.notes.some((one) => /card\.maxLines is not valid, so whether delegated mode takes effect in this change was not worked out/.test(one)), out.notes.join("\n"));
+  // One that recorded() reads.
+  out = await asks(() => ({ ...PROFILE, decisions: { ...PROFILE.decisions, id: 5 } }), { base: DIRECT });
+  assert.equal(out.askFirst, null);
+  assert.ok(out.notes.some((one) => /decisions(?:\.id)? is not valid, so whether delegated mode takes effect in this change was not worked out/.test(one)), out.notes.join("\n"));
   out = await asks(() => ({ ...PROFILE, autonomy: "delgated" }), { base: DIRECT });
   assert.equal(out.askFirst, null);
   assert.ok(out.notes.some((one) => /the questions to ask the owner first: not worked out/.test(one)), out.notes.join("\n"));
@@ -240,17 +244,24 @@ test("line 5: without a base profile, what waits for the owner and what the agen
 
 // --- Gardening falls due -------------------------------------------------------------------------------------------
 
+// Counted, and not due: the commits were counted (not a failure turned into a note), and fewer than 10 touched code.
+const counted = (out) => {
+  assert.deepEqual(out.garden.codes, []);
+  assert.equal(out.garden.checked, 1, out.garden.notes.join("\n"));
+  assert.ok(!out.garden.notes.some((one) => /not counted|could not/.test(one)), out.garden.notes.join("\n"));
+};
+const put2 = (root, file, text) => writeFileSync(join(root, file), text);
 const logged = (root, line) => writeFileSync(join(root, "docs/log.md"), `${readFileSync(join(root, "docs/log.md"), "utf8")}\n## 2026-12-10\n\n${line}\n`);
 const AUDIT = "- Garden: descriptions and the stage card; 1 findings; by the owner";
 
 test("gardening is due after 10 commits that touch code, counted since the log's latest Garden: line", async () => {
   // Without a Garden: line, from the first commit on, which touches code too: 1 and 8 are not due, 1 and 9 are.
   let out = await run(({ commits }) => commits(8));
-  assert.deepEqual(out.garden.codes, []);
+  counted(out);
   assert.equal(out.garden.level, "aid");
   out = await run(({ commits }) => commits(9));
   assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
-  assert.match(out.garden.messages[0], /since the first commit, and the logs hold no Garden: line/);
+  assert.match(out.garden.messages[0], /since the first commit \(the logs hold no Garden: line\): gardening is due/);
   // A Garden: line after 5 commits: 9 more are not due, 10 are.
   const audited = (more) => ({ git, commits, root }) => {
     commits(5);
@@ -259,13 +270,17 @@ test("gardening is due after 10 commits that touch code, counted since the log's
     commits(more);
   };
   out = await run(audited(9));
-  assert.deepEqual(out.garden.codes, []);
+  counted(out);
   out = await run(audited(10));
   assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
-  assert.match(out.garden.messages[0], /since the log's latest Garden: line \(written in [0-9a-f]{12}\)/);
+  assert.match(out.garden.messages[0], /since the commits that wrote the Garden: lines the logs hold \([0-9a-f]{12}\)/);
   // A Garden: line not committed yet: the audit is now.
   out = await run(({ commits, root }) => { commits(12); logged(root, "Garden: all; 0 findings; by the owner"); });
-  assert.deepEqual(out.garden.codes, []);
+  counted(out);
+  // In a log that HEAD does not have yet.
+  out = await run(({ commits, root }) => { commits(12); writeFileSync(join(root, "docs/log2.md"), `# Log 2\n\n${AUDIT}\n`); },
+    { base: { ...PROFILE, log: ["docs/log.md", "docs/log2.md"] }, files: { "README.md": `${FILES["README.md"]}[l2](docs/log2.md)\n` } });
+  counted(out);
 });
 
 test("a Garden: line not committed yet is an audit just made, also when its text is the same as an earlier one's", async () => {
@@ -297,22 +312,29 @@ test("a Garden: line taken out of the log is not an audit: counting goes back to
   assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
 });
 
-test("the latest Garden: line of several logs counts", async () => {
-  const logs = { ...PROFILE, log: ["docs/log.md", "docs/log2.md"] };
-  const out = await run(({ git, commits, root }) => {
+test("of several logs, the latest Garden: line counts, in whichever log and in either order", async () => {
+  const README = { "README.md": `${FILES["README.md"]}[l2](docs/log2.md)\n` };
+  // An audit in the first log, 5 commits, an audit in the second, then `more`.
+  const two = (more) => ({ git, commits, root }) => {
+    logged(root, AUDIT);
+    git("commit", "-qam", "garden in the first log");
     commits(5);
-    writeFileSync(join(root, "docs/log2.md"), `# Log 2\n\n## 2026-12-11\n\n${AUDIT}\n`);
+    writeFileSync(join(root, "docs/log2.md"), `# Log 2\n\n## 2026-12-11\n\n- Garden: again; 0 findings; by the owner\n`);
     git("add", "-A");
     git("commit", "-qm", "garden in the second log");
-    commits(9);
-  }, { base: logs, files: { "README.md": `${FILES["README.md"]}[l2](docs/log2.md)\n` } });
-  assert.deepEqual(out.garden.codes, []);
+    commits(more);
+  };
+  for (const log of [["docs/log.md", "docs/log2.md"], ["docs/log2.md", "docs/log.md"]]) {
+    const base = { ...PROFILE, log };
+    counted(await run(two(9), { base, files: README }));
+    assert.deepEqual((await run(two(10), { base, files: README })).garden.codes, ["garden-due-commits"], log.join());
+  }
 });
 
 test("commits that touch only documents, the core or ignored code are not counted; one that moves code out is", async () => {
   let out = await run(({ commits }) => { commits(4, "docs/a.md"); commits(4, "law/x.mjs"); commits(4, "gen/g.mjs"); commits(8); },
     { files: { "law/x.mjs": "x\n", "gen/g.mjs": "g\n" }, base: { ...PROFILE, ignore: ["gen"] } });
-  assert.deepEqual(out.garden.codes, []);
+  counted(out);
   // Moving code into an ignored folder touches code: 1 and 8, and the move, are 10.
   out = await run(({ git, commits }) => { commits(8); git("mv", "src/a.mjs", "gen/a.mjs"); git("commit", "-qm", "move"); },
     { files: { "gen/keep.md": "k\n" }, base: { ...PROFILE, ignore: ["gen"] } });
@@ -322,7 +344,26 @@ test("commits that touch only documents, the core or ignored code are not counte
 test("in a project inside a larger repository, the core and ignored folders are the project's", async () => {
   const out = await run(({ commits }) => { commits(4, "law/x.mjs"); commits(4, "src/gen/g.mjs"); commits(8); },
     { under: "app", files: { "law/x.mjs": "x\n", "src/gen/g.mjs": "g\n" }, base: { ...PROFILE, ignore: ["src/gen"] } });
-  assert.deepEqual(out.garden.codes, []);
+  counted(out);
+  // And the project's own code counts there: 1 and 9.
+  const due = await run(({ commits }) => commits(9), { under: "app" });
+  assert.deepEqual(due.garden.codes, ["garden-due-commits"]);
+});
+
+test("a file named as the core folder once was code, before the folder took its place", async () => {
+  // 1 and 8 commits of src/a.mjs, and one of a file spec.mjs, which the core folder spec.mjs later replaces: 10.
+  const out = await run(({ git, commits, put, root }) => {
+    commits(8);
+    put("spec.mjs", "code\n");
+    git("add", "-A");
+    git("commit", "-qm", "a file");
+    rmSync(join(root, "spec.mjs"));
+    put("spec.mjs/GUIDE.md", GUIDE);
+    git("add", "-A");
+    git("commit", "-qm", "the core folder");
+    return { ...PROFILE, core: { ...PROFILE.core, dir: "spec.mjs" } };
+  });
+  assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
 });
 
 test("a commit whose code a merge left out still touched code", async () => {
@@ -345,7 +386,7 @@ test("a file whose name starts with a control character or a line break is a fil
     git("add", "-A");
     git("commit", "-qm", "odd names");
   });
-  assert.deepEqual(out.garden.codes, []);
+  counted(out);
   // A code file whose name starts with a line break is code: 1, 8 and it are 10.
   out = await run(({ commits }) => { commits(8); commits(1, "\nodd.mjs"); });
   assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
@@ -444,4 +485,41 @@ test("the codeToDocs comparison runs once per project, and a failure is kept: ev
   assert.equal(first?.message, "cannot read");
   assert.equal(second, first);
   assert.equal(reads, 1);
+});
+
+test("a base that cannot be read leaves line 5 not worked out, said in a note, and onboard still gives its whole result", async () => {
+  const { decisions, autonomy, ...bare } = PROFILE;
+  // The base's docaxioms.json is a blob only main has; with it gone from the object store, reading the base fails.
+  const out = (await run(({ git, root, top }) => {
+    const blob = execFileSync("git", ["-C", top, "rev-parse", "main:docaxioms.json"], { encoding: "utf8" }).trim();
+    put2(root, "docaxioms.json", JSON.stringify({ ...bare, budgets: [] }));
+    git("commit", "-qam", "profile");
+    rmSync(join(top, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+    return { ...bare, budgets: [] };
+  }, { base: bare, withOnboard: true })).onboard;
+  assert.equal(out.changedChecks, null);
+  assert.ok(out.notes.some((one) => /checks loosened or changed, for line 5: not worked out/.test(one)), out.notes.join("\n"));
+  assert.ok(Array.isArray(out.failing));
+});
+
+test("an ignore that is not valid leaves new decisions not looked for in the log, said in a note", async () => {
+  const out = await run((tools) => { withD2()(tools); return { ...PROFILE, ignore: "docs/old" }; });
+  assert.deepEqual(out.logged.codes, []);
+  assert.equal(out.logged.checked, 0);
+  assert.ok(out.logged.notes.some((one) => /ignore is not valid/.test(one)), out.logged.notes.join("\n"));
+});
+
+test("blame numbers the log's lines as the file has them, whatever text conversion the project sets for it", async () => {
+  // A conversion that drops the log's first 3 lines would shift every line blame numbers.
+  const out = await run(({ git, commits, root, top }) => {
+    git("config", "diff.strip.textconv", "sed 1,3d");
+    writeFileSync(join(root, ".gitattributes"), "docs/log.md diff=strip\n");
+    git("add", "-A");
+    git("commit", "-qm", "attributes");
+    commits(4);
+    logged(root, AUDIT);
+    git("commit", "-qam", "garden");
+    commits(9);
+  });
+  counted(out);
 });

@@ -648,7 +648,7 @@ export async function onboard(root, given) {
   return {
     governance,
     askFirst: effect.mode ? { mode: effect.mode, text: askFirstText(p) } : null,
-    changedChecks: allowances ? changedChecks(p, allowances) : null,
+    changedChecks: (allowances && advise("checks loosened or changed, for line 5", [], () => changedChecks(p, allowances))) ?? null,
     pending: allowances?.pending ?? null,
     recorded: allowances?.recorded ?? null,
     recordedLines: allowances?.recordedLines ?? null,
