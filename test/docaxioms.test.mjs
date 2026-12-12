@@ -10,6 +10,9 @@ import { fileURLToPath } from "node:url";
 import { check, project } from "../src/check.mjs";
 import { checkCommand, init, packageVersion, source, update } from "../src/manage.mjs";
 import { parseMarkdown } from "../src/markdown.mjs";
+import { parseDecisionRows } from "../src/decisions.mjs";
+import { SCHEMA } from "../src/profile.mjs";
+import { canonical, differences } from "../src/relaxations.mjs";
 import { slug } from "github-slugger";
 import { toString } from "mdast-util-to-string";
 import { visit } from "unist-util-visit";
@@ -653,6 +656,51 @@ test("the template entry leads to each part of the guide by name, not to the who
   }
   // Every part of the guide is reached from the entry: a new part needs a line here, by the task that reaches it.
   assert.deepEqual([...parts.keys()].filter((name) => !guide.some(({ anchor }) => anchor === name)), []);
+});
+
+// W17: what the core, the templates and this repository's decisions say about the three modes.
+test("the guide's profile table has a row for every key the profile takes", () => {
+  const guide = readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8");
+  // Only the table under the heading: its lines run from the first that starts with | to the first that does not.
+  const after = guide.slice(guide.indexOf("## The profile")).split("\n");
+  const start = after.findIndex((line) => line.startsWith("|"));
+  const end = after.findIndex((line, i) => i > start && !line.startsWith("|"));
+  const rows = after.slice(start, end).join("\n");
+  const named = new Set([...rows.matchAll(/^\| (.+?) \|/gm)].flatMap(([, cell]) => [...cell.matchAll(/`([^`]+)`/g)].map(([, key]) => key)));
+  assert.deepEqual(Object.keys(SCHEMA).filter((key) => !named.has(key)), []);
+});
+
+test("the guide writes the line that records each mode as the check asks for it, under balanced and under delegated", () => {
+  const guide = readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8");
+  const written = [...guide.matchAll(/`(\{"set":"autonomy"[^`]*\})`/g)].map(([, line]) => canonical(JSON.parse(line)));
+  for (const mode of ["balanced", "delegated"]) {
+    const wanted = differences({}, { autonomy: mode }).filter((one) => one.set === "autonomy").map(canonical);
+    assert.equal(wanted.length, 1, mode);
+    assert.ok(written.includes(wanted[0]), `${mode}: ${written.join(" ")}`);
+  }
+});
+
+test("the template's decisions table and this repository's have a By column, in the header and the delimiter row", () => {
+  const at = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  for (const file of ["templates/docs/decisions.md", "docs/decisions.md"]) {
+    const tables = [];
+    visit(parseMarkdown(at(file)).tree, "table", (node) => { tables.push(node); });
+    assert.equal(tables.length, 1, file);
+    // The delimiter row decides how many columns the table has; the header names them.
+    assert.equal(tables[0].align.length, 6, file);
+    assert.deepEqual(tables[0].children[0].children.map((cell) => toString(cell)), ["Id", "What was asked", "What was decided", "Status", "Landing", "By"], file);
+  }
+  const rows = parseDecisionRows(parseMarkdown(at("docs/decisions.md")), { id: "AD-" });
+  assert.ok(rows.length > 0 && rows.every((row) => row.columns === 6), "every row sits under a header of six columns");
+});
+
+test("the template entry asks the owner first under balanced or delegated mode, right after its first paragraph", () => {
+  const entry = parseMarkdown(readFileSync(new URL("../templates/AGENTS.md", import.meta.url), "utf8"));
+  assert.deepEqual(entry.tree.children.slice(0, 3).map((node) => node.type), ["heading", "paragraph", "paragraph"]);
+  const second = toString(entry.tree.children[2]);
+  assert.match(second, /^If docaxioms\.json sets autonomy to balanced or delegated, stop and ask the owner, in plain words with a default answer, before you decide: /);
+  for (const topic of ["product intent", "where data is kept", "privacy", "cannot be undone", "licences", "the mode, the delegation or the floors"]) assert.ok(second.includes(topic), topic);
+  assert.match(second, /Under balanced, also ask before an architectural choice, and leave every looser setting to the owner\./);
 });
 
 // Defects 6, 28 and 34: a decision number inside a longer name, agent files the budget missed, and a drive read as an address.
