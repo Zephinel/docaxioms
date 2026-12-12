@@ -160,7 +160,15 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 - 验收单第 5 行的工具输出：完整实现 mode-agreed 第 5 节第 3 条的两支（有基线 profile：pending ∪ N；没有：pending ∪ 当前 agent 名下生效的 recordedLines，注明没有比较基线），canonical 去重。
 - 次序：排在 W17 之后合入（日志格式由 W17 写进 GUIDE）。
 
-**W16 `onboard` 的建议段。** 接入链收尾第 4 项（迭代方案第一节），总次序要求与第 3 阶段同批；不影响退出码。
+**W16 `onboard` 的建议段。** 接入链收尾第 4 项（迭代方案第一节），总次序要求与第 3 阶段同批；不影响退出码。实现（2026-12-12）：`onboard` 的结果多两项，都不进 `failing`。`suggestions`：从仓库推出、profile 里还没有的取值，以及要人看一眼的链接，每条一个 code；`enabled`：相对模板更严的设置，每项一行 `{ set, now }`（更低的上限为 `{ set, template, now }`），读不到时为 null。命令行在 note 之后、“owner to confirm”之前打印 `suggestions: N` 与 `enabled beyond the template: N` 两段。推出的规则，只写这些，不再推测：
+- `codeExtensions`：项目文件（不含 core、history 与被忽略的）里，扩展名在连线 aid 的常见源码表里、又没有被 `codeExtensions` 覆盖的，按扩展名列出与文件数；不在表里的语言不建议。
+- `commands`：只看根目录。`package.json` 的 `scripts` 是非空对象、且没有规则读它时，建议 `{"prefix":"npm run","jsonFile":"package.json","key":"scripts"}`；`Makefile`、`makefile`、`GNUmakefile` 没有规则读时，建议 `{"prefix":"make","makefile":…}`。`package.json` 解析不了时出 note，不建议。
+- `pathPrefixes`：根目录下放着项目文件、名字不以 `.` 开头、不是 core 目录、也没有前缀覆盖（前缀等于它、在它下面或在它上面）的文件夹。
+- 比较基线：只认 git 记下的 `refs/remotes/origin/HEAD`；它与当前基线不同时建议改成它。没有 origin/HEAD 或不在 git 里时不建议（基线类检查自己出 note）。
+- `entries`：根目录以外、`entries` 没有列出的现行 `AGENTS.md`；文案写明改 `entries` 会列进待 owner 确认。
+- 指向被替换路径的链接（A2）：被替换的文件还没退役时，现行文档里解析到它原路径的 Markdown 链接与 HTML 的 `href`、`src`（`init` 不改写 HTML 链接），链到文件夹的按它的 README 算，按行报一次；不看 `init` 放在被替换路径上的模板本身（模板互相链接是本意）、日志与决策表的旧行。这一对退役后不再报。
+- “已启用的项目配置”（`relaxations.mjs` 的 `stricter`，`differences` 的另一面）：`codeExtensions`、`pathPrefixes` 新加的项；`commands`、`sections`、`codeToDocs`、`projectChecks` 里模板没有的规则；`evolutionary`、`research.openUntil` 有值；卡片上限低于模板；预算规则不是模板原样、又没有自己的豁免、共享模式上没有高于模板的上限。放宽的一面仍只在待 owner 确认。
+每一步读的设置有无效的，这一步不建议，出一行 `not worked out` 的 note；需要替换记录而它未知时同样。已知限制：命令只认根目录的 npm 与 make；基线只认 origin/HEAD；扩展名只认表里的语言；被替换路径的链接只在退役前提醒。测试在 `test/suggestions.test.mjs`。
 
 **W17 `core/`、模板与接入指南（待决定第 10 项的一批，作为一条 owner 决定先定措辞）。**
 - 5 处措辞：`templates/docs/decisions.md:3`、`templates/docs/README.md:3`、`core/GUIDE.md:29`、本仓库 `docs/decisions.md:3` 与表头；两张决策表的表头与分隔行补第 6 格。

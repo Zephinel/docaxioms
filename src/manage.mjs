@@ -21,6 +21,8 @@ export const CORE_SOURCE = "https://github.com/Zephinel/docaxioms";
 // The templates whose place a project's own file of that name gives up: entry, card, index and plan. Its decisions,
 // log and history README are records, and stay.
 const REPLACED = ["AGENTS.md", "CLAUDE.md", "CURRENT.md", `${DOCS}/README.md`, `${DOCS}/plan.md`];
+/** The paths of the templates that take the place of a project's file, in a project whose documents are in `folder`. */
+export const replaceable = (folder = DOCS) => REPLACED.map((rel) => (rel.startsWith(`${DOCS}/`) ? `${folder}/${rel.slice(DOCS.length + 1)}` : rel));
 const aside = (file) => file.replace(/\.md$/, ".project.md");
 const hash = (file) => sha256(readFileSync(file));
 const stop = (why) => { throw new Error(why); };

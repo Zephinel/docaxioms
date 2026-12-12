@@ -81,6 +81,8 @@ const SOURCE = new Set([
 /** A setting's path as a note names it; an empty key shows as "". */
 export const settingName = (path) => path.map((key) => key || '""').join(".");
 const extensionOf = (file) => /\.[^./]+$/.exec(file)?.[0].toLowerCase();
+/** Whether a file's ending is one of SOURCE, in any case of letters. */
+export const isSourceFile = (file) => SOURCE.has(extensionOf(file));
 
 const BASE_UNKNOWN = "the history setting is not valid, so which base to compare with is not known, and nothing was compared with one";
 
@@ -1158,7 +1160,7 @@ const CHECKS = [
         .flatMap((path) => p.unknown(path)).map(settingName))];
       if (unknown.length) return { findings: [], notes: [`${unknown.join(", ")} is not valid, so whether code and descriptions are wired was not looked at`], checked: 0 };
       const findings = [];
-      const looksLikeSource = p.all.filter((file) => !p.inCore(file) && !p.inHistory(file) && SOURCE.has(extensionOf(file)));
+      const looksLikeSource = p.all.filter((file) => !p.inCore(file) && !p.inHistory(file) && isSourceFile(file));
       const sample = (files) => files.slice(0, 3).join(", ") + (files.length > 3 ? ` (+${files.length - 3})` : "");
       if (!p.profile.codeExtensions?.length && looksLikeSource.length) {
         findings.push(found("code-extensions-empty", `docaxioms.json: codeExtensions is empty, while ${looksLikeSource.length} ${looksLikeSource.length === 1 ? "file looks" : "files look"} like source code (${sample(looksLikeSource)}); set codeExtensions, so that the checks read code`, "docaxioms.json"));
