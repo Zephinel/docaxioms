@@ -203,7 +203,7 @@ try {
       console.log(`${recorded.count} looser than the template and recorded in ${recorded.by.join(", ")}; only the repository's record was read, not who approved it`);
     }
     // Line 5 of the acceptance sheet: lines of the same form as those to confirm.
-    if (changedChecks === null) console.log("checks loosened or changed, for line 5 of the acceptance sheet: unknown (see the FAIL lines)");
+    if (changedChecks === null) console.log("checks loosened or changed, for line 5 of the acceptance sheet: unknown (see the notes and FAIL lines)");
     else {
       const what = changedChecks.base ? "what waits for the owner, and what is new since the base" : "what waits for the owner, and what the agent records; no base profile was compared with";
       console.log(`checks loosened or changed, for line 5 of the acceptance sheet (${what}): ${changedChecks.lines.length || "none"}`);
