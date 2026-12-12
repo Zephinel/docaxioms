@@ -661,7 +661,11 @@ test("the template entry leads to each part of the guide by name, not to the who
 // W17: what the core, the templates and this repository's decisions say about the three modes.
 test("the guide's profile table has a row for every key the profile takes", () => {
   const guide = readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8");
-  const rows = guide.slice(guide.indexOf("## The profile"));
+  // Only the table under the heading: its lines run from the first that starts with | to the first that does not.
+  const after = guide.slice(guide.indexOf("## The profile")).split("\n");
+  const start = after.findIndex((line) => line.startsWith("|"));
+  const end = after.findIndex((line, i) => i > start && !line.startsWith("|"));
+  const rows = after.slice(start, end).join("\n");
   const named = new Set([...rows.matchAll(/^\| (.+?) \|/gm)].flatMap(([, cell]) => [...cell.matchAll(/`([^`]+)`/g)].map(([, key]) => key)));
   assert.deepEqual(Object.keys(SCHEMA).filter((key) => !named.has(key)), []);
 });

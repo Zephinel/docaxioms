@@ -6,7 +6,7 @@ If `docaxioms.json` sets `autonomy` to `balanced` or `delegated`, stop and ask t
 
 Open the part of [`docaxioms/GUIDE.md`](docaxioms/GUIDE.md) that the task reaches, before you start and again whenever the task reaches another part:
 - Changing code or what a document says, finishing a step, adding an open item or research, finding a limit, changing what is active, or closing or dropping an item: [Which document owns what](docaxioms/GUIDE.md#which-document-owns-what).
-- The owner decided something, or overturned or withdrew a decision (record each with who decided it: the owner, or the agent under the owner's delegation): [Which document owns what](docaxioms/GUIDE.md#which-document-owns-what).
+- A decision was made, overturned or withdrawn, by the owner or by the agent under the owner's delegation (record each with who decided it): [Which document owns what](docaxioms/GUIDE.md#which-document-owns-what).
 - A document is out of date, research moves to history, or a file in history needs a fix: [Retire a document](docaxioms/GUIDE.md#retire-a-document).
 - Writing a passage that depends on specific code, changing code that a description pins, or a check that prints `aid` or `note`: [Code pins, review aids, and gardening](docaxioms/GUIDE.md#code-pins-review-aids-and-gardening).
 - Adding a document, a link or an anchor, renaming a heading, closing an item, and before you finish a change: [Accept a change](docaxioms/GUIDE.md#accept-a-change).
