@@ -13,7 +13,7 @@ import { parseArgs } from "node:util";
 import { initAnswers } from "../src/ask.mjs";
 import { check, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
-import { HOOKS, HOOKS_DIR, installHooks } from "../src/hooks.mjs";
+import { HOOKS, installHooks } from "../src/hooks.mjs";
 import { checkCommand, init, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
@@ -242,20 +242,17 @@ try {
   if (command === "hooks") {
     const { values } = parseArgs({ args: rest, options: { root: { type: "string", default: "." } } });
     const root = resolve(values.root);
-    const { state, wrote, set, reasons } = installHooks(root, loadProfile(root, { strict: true }));
-    const files = HOOKS.map((name) => `${HOOKS_DIR}/${name}`).join(" and ");
+    const { state, folder, wrote, reasons } = installHooks(root, loadProfile(root, { strict: true }));
     if (state === "own") {
       // The line for the owner: line 3 of the acceptance sheet, or the log under direct.
-      console.log("hooks not installed: this project has its own hooks");
+      console.log("hooks not installed: this repository has its own hooks or hooks setting");
       for (const reason of reasons) console.log(`  ${reason}`);
       console.log("nothing was changed");
     } else if (state === "already") {
-      console.log(`hooks already installed: ${files} run the check`);
+      console.log(`hooks already installed: ${HOOKS.join(" and ")} in ${folder} run the check`);
     } else {
       for (const file of wrote) console.log(`made ${file}`);
-      if (set) console.log(`set core.hooksPath to ${HOOKS_DIR} in this clone`);
-      if (wrote.length) console.log(`commit ${wrote.join(" and ")}; a new clone runs docaxioms hooks again to set core.hooksPath`);
-      console.log("A hook is a reminder, not a gate: --no-verify skips it; a failed check, or no docaxioms for npx to find, stops the commit or push");
+      console.log("Nothing to commit: run docaxioms hooks again in each new clone. A hook is a reminder, not a gate: --no-verify skips it; a failed check, or no docaxioms for npx to find, stops the commit or push");
     }
     process.exit(0);
   }
