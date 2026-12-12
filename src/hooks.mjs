@@ -13,6 +13,8 @@ export const HOOKS = ["pre-commit", "pre-push"];
 // Where the file system has no executable bit, git runs a hook without one.
 const POSIX = process.platform !== "win32";
 
+// The first lines of every hook this command writes, whatever the project folder.
+const HEADER = "#!/bin/sh\n# Installed by docaxioms hooks: runs the check of one project.";
 const quoted = (text) => `'${text.replace(/'/g, "'\\''")}'`;
 
 /**
@@ -24,11 +26,14 @@ export function hookScript(root, top) {
   const rel = relative(top, root).split(sep).join("/");
   const dir = quoted(rel ? `./${rel}` : ".");
   return [
-    "#!/bin/sh",
-    "# Installed by docaxioms hooks: runs the check. A reminder, not a gate: --no-verify skips it.",
+    HEADER,
+    "# A reminder, not a gate: --no-verify skips it.",
     `dir=${dir}`,
     'if [ ! -f "$dir/docaxioms.json" ]; then echo "docaxioms hooks: no $dir/docaxioms.json in this work tree; the check is skipped" >&2; exit 0; fi',
-    'cd "$dir" && npx --no-install docaxioms check',
+    // A folder that leads out of the work tree, through a link, holds another project: not this one.
+    'top=$(pwd -P) && real=$(cd -P "$dir" && pwd -P) || exit 1',
+    'case "$real" in "$top"|"$top"/*) ;; *) echo "docaxioms hooks: $dir leads out of this work tree; the check is skipped" >&2; exit 0;; esac',
+    'cd "$real" && npx --no-install docaxioms check',
     "",
   ].join("\n");
 }
@@ -46,7 +51,8 @@ const pathOf = (out, what) => {
 const ours = (file, script) => {
   const stat = statOf(file);
   const bytes = Buffer.from(script);
-  if (!stat?.isFile() || stat.size !== bytes.length || !readFileSync(file).equals(bytes)) return false;
+  if (!stat?.isFile() || stat.size !== bytes.length) return false;
+  try { if (!readFileSync(file).equals(bytes)) return false; } catch { return false; }
   try { if (POSIX) accessSync(file, constants.X_OK); return true; } catch { return false; }
 };
 
@@ -54,7 +60,8 @@ const ours = (file, script) => {
  * Installs the hooks for the project at `root` with `profile`. Returns { state, folder, wrote, reasons }: `installed`
  * when it wrote a hook, `already` when both were there as it writes them, `own` when the repository has hooks or a
  * hooks setting of its own in the way (each reason names one) and nothing was changed. Throws, changing nothing,
- * outside a git work tree, and under balanced or delegated until a row of the owner records the mode.
+ * outside a git work tree, where autonomy is not valid, under balanced or delegated until a row of the owner records
+ * the mode, and where git prints a path that is not UTF-8; throws, taking away what it made, when a step fails.
  */
 export function installHooks(root, profile) {
   const p = project(root, profile);
@@ -68,14 +75,16 @@ export function installHooks(root, profile) {
   }
   if (!inGitRepo(root)) throw new Error(`hooks not installed: ${root} is not in a git work tree`);
 
-  const top = realpathSync.native(pathOf(git(root, ["rev-parse", "--show-toplevel"]).out, "the work tree"));
-  const folder = join(resolve(root, pathOf(git(root, ["rev-parse", "--git-common-dir"]).out, "the repository")), "hooks");
-  const script = hookScript(realpathSync.native(root), top);
+  // git runs in the folder itself, not in the link that may lead to it, and prints relative paths from there.
+  const real = realpathSync.native(root);
+  const top = realpathSync.native(pathOf(git(real, ["rev-parse", "--show-toplevel"]).out, "the work tree"));
+  const folder = join(resolve(real, pathOf(git(real, ["rev-parse", "--git-common-dir"]).out, "the repository")), "hooks");
+  const script = hookScript(real, top);
   const reasons = [];
 
   // With core.hooksPath set, in any of git's configuration levels, git does not read its own hooks folder here.
   const setting = git(root, ["config", "--null", "--get", "core.hooksPath"], [0, 1]);
-  if (!setting.status) reasons.push(`core.hooksPath is set to ${JSON.stringify(setting.out.replace(/\0$/, ""))}, so git does not run the hooks in ${folder}`);
+  if (!setting.status) reasons.push(`core.hooksPath is set to ${JSON.stringify(setting.out.replace(/\0$/, ""))}; this command leaves a hooks setting as it is`);
   const stat = statOf(folder);
   // A linked folder may be shared with other repositories.
   if (stat && !stat.isDirectory()) reasons.push(`${folder} is ${stat.isSymbolicLink() ? "a link" : "not a folder"}`);
@@ -84,10 +93,15 @@ export function installHooks(root, profile) {
     const file = join(folder, name);
     // A link to nothing could lead to a hook this command makes, which would turn it on.
     if (statOf(file)?.isSymbolicLink()) {
-      try { statSync(file); } catch (error) { if (error.code !== "ENOENT") throw error; reasons.push(`${file} is a link to nothing`); }
+      try { statSync(file); } catch (error) { if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw error; reasons.push(`${file} is a link to nothing`); }
     }
     // Names are compared without case, as a disk that ignores case finds them.
-    if (HOOKS.includes(name.toLowerCase()) && !(HOOKS.includes(name) && ours(file, script))) reasons.push(`${file} is there`);
+    if (HOOKS.includes(name.toLowerCase()) && !(HOOKS.includes(name) && ours(file, script))) {
+      // One this command made for another folder, or by another version, is not replaced: this command never deletes.
+      let made = false;
+      try { made = statOf(file).isFile() && readFileSync(file, "utf8").startsWith(HEADER); } catch { /* not readable: not known to be ours */ }
+      reasons.push(made ? `${file} is there, made by docaxioms hooks for another folder or version: remove it by hand, then run the command again` : `${file} is there`);
+    }
   }
   if (reasons.length) return { state: "own", folder, wrote: [], reasons };
   const write = HOOKS.filter((name) => !names.includes(name));
@@ -103,8 +117,10 @@ export function installHooks(root, profile) {
       made.push(file);
       try { writeFileSync(handle, script); } finally { closeSync(handle); }
       chmodSync(file, 0o755);
-      if (!ours(file, script)) throw new Error(`hooks not installed: ${file} was written but cannot run here`);
+      if (!ours(file, script)) throw new Error(`hooks not installed: ${file} was written but is not executable for this user`);
     }
+    // A file git's configuration includes could be one of these: git must still read its configuration.
+    git(real, ["config", "--list"]);
   } catch (error) {
     const left = [];
     for (const file of made.reverse()) { try { unlinkSync(file); } catch { left.push(file); } }
