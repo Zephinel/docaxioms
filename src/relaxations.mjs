@@ -128,6 +128,41 @@ export function differences(template, now) {
 }
 
 /**
+ * What the profile turns on beyond the template, the other side of `differences`: settings that only make a check
+ * stricter. Each is one line { set, now }, or { set, template, now } for a cap that is lower. Nothing here is the
+ * owner's to confirm.
+ */
+export function stricter(template, now) {
+  const out = [];
+  const added = (set, before, after) => unique(after).filter((one) => !list(before).includes(one)).map((one) => allowed(set, one));
+  out.push(...added("codeExtensions", template.codeExtensions, now.codeExtensions));
+  out.push(...added("pathPrefixes", template.pathPrefixes, now.pathPrefixes));
+  // Rules and mappings the template has none of: each one is one line.
+  for (const set of ["commands", "sections", "codeToDocs", "projectChecks"]) {
+    for (const one of list(now[set])) if (!list(template[set]).some((other) => same(other, one))) out.push(allowed(set, one));
+  }
+  for (const [set, value] of [["evolutionary", now.evolutionary], ["research.openUntil", now.research?.openUntil]]) {
+    if (value !== undefined) out.push(allowed(set, value));
+  }
+  // A cap below the template's.
+  const lower = (set, before, after, files) => CAPS
+    .filter((cap) => before?.[cap] !== undefined && after?.[cap] !== undefined && after[cap] < before[cap])
+    .map((cap) => difference(`${set}.${cap}`, before[cap], after[cap], files));
+  out.push(...lower("card", template.card, now.card));
+  // A budget rule that is not the template's and lets nothing through that a rule of the template would not: no
+  // exemption of its own, and no cap above the template's on a pattern they share. A rule that does is in `differences`.
+  const rules = list(template.budgets);
+  for (const rule of list(now.budgets)) {
+    if (rules.some((one) => same(one, rule))) continue;
+    const shared = rules.filter((one) => list(one.files).some((files) => list(rule.files).includes(files)));
+    const exempts = unique(rule.exempt).some((member) => !shared.some((one) => list(one.exempt).includes(member)));
+    const above = shared.some((one) => CAPS.some((cap) => one[cap] !== undefined && !(rule[cap] <= one[cap])));
+    if (!exempts && !above) out.push(allowed("budgets", rule));
+  }
+  return out;
+}
+
+/**
  * The lines of the `docaxioms-allow` blocks under the heading `anchor` of `document`, before the next heading, when
  * that stretch mentions the decision `name`: { lines: [{ key (canonical), written }], notes }. The notes say why
  * blocks there are not read.

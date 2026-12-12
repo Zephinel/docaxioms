@@ -1,0 +1,209 @@
+// onboard's suggestions and what the profile turns on beyond the template (W16): read only, never a failure.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { init, templateProfile } from "../src/manage.mjs";
+import { onboard } from "../src/onboard.mjs";
+import { stricter } from "../src/relaxations.mjs";
+
+const CLI = fileURLToPath(new URL("../bin/docaxioms.mjs", import.meta.url));
+
+const inProject = (name, run) => test(name, async () => {
+  const root = mkdtempSync(join(tmpdir(), "docaxioms-suggest-"));
+  const at = (file) => join(root, file);
+  const read = (file) => readFileSync(at(file), "utf8");
+  const write = (file, text) => {
+    mkdirSync(dirname(at(file)), { recursive: true });
+    writeFileSync(at(file), text);
+  };
+  const profile = () => JSON.parse(read("docaxioms.json"));
+  const set = (change) => {
+    const next = profile();
+    change(next);
+    write("docaxioms.json", JSON.stringify(next));
+  };
+  try {
+    await run({ root, at, read, write, profile, set, run: () => onboard(root, profile()) });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const said = (out, code) => out.suggestions.filter((one) => one.code === code).map((one) => one.message);
+
+inProject("values worked out from the repository are suggested until the profile has them, and are never a failure", async ({ root, write, set, run }) => {
+  write("package.json", JSON.stringify({ name: "x", scripts: { test: "node t.mjs" } }));
+  write("Makefile", "build:\n\techo\n");
+  write("src/a.mjs", "export const a = 1;\n");
+  write("src/b.mjs", "export const b = 1;\n");
+  write("lib/c.py", "c = 1\n");
+  write("lib/data.json", "{}\n");
+  write(".github/x.yml", "a: 1\n");
+  write("pkg/AGENTS.md", "# Pkg\n\nRules here.\n");
+  init(root, null);
+  const before = await run();
+  assert.deepEqual(said(before, "suggest-code-extensions"), [
+    'docaxioms.json: codeExtensions does not hold ".mjs" (2 files), ".py" (1 file), which look like source code; add the endings of the project\'s code, so that the checks read it',
+  ]);
+  assert.deepEqual(said(before, "suggest-commands"), [
+    'docaxioms.json: package.json defines scripts, and no rule of commands reads it; add {"prefix":"npm run","jsonFile":"package.json","key":"scripts"}, so that documents name only scripts that are there',
+    'docaxioms.json: Makefile defines make targets, and no rule of commands reads it; add {"prefix":"make","makefile":"Makefile"}, so that documents name only make targets that are there',
+  ]);
+  // Not the core's folder, not a folder whose name starts with a dot, not one a prefix covers.
+  assert.deepEqual(said(before, "suggest-path-prefixes"), [
+    'docaxioms.json: pathPrefixes does not cover "lib/", "pkg/", "src/"; add the folders whose paths documents name, so that a path named there must exist',
+  ]);
+  assert.deepEqual(said(before, "suggest-entries"), [
+    'docaxioms.json: entries does not list "pkg/AGENTS.md", where an agent starts reading in that folder; add them (a change to entries is listed for the owner to confirm)',
+  ]);
+  // Outside git there is no remote to say what the base is.
+  assert.deepEqual(said(before, "suggest-base"), []);
+  assert.ok(!before.failing.some((one) => one.code.startsWith("suggest")));
+  assert.deepEqual(before.enabled, []);
+
+  set((p) => {
+    p.codeExtensions = [".mjs", ".py"];
+    p.commands = [{ prefix: "npm run", jsonFile: "package.json", key: "scripts" }, { prefix: "make", makefile: "Makefile" }];
+    p.pathPrefixes = [...p.pathPrefixes, "lib/", "pkg/", "src/"];
+    p.entries = [...p.entries, "pkg/AGENTS.md"];
+  });
+  const after = await run();
+  assert.deepEqual(after.suggestions, []);
+  assert.deepEqual(after.enabled, [
+    { set: "codeExtensions", now: ".mjs" },
+    { set: "codeExtensions", now: ".py" },
+    { set: "pathPrefixes", now: "lib/" },
+    { set: "pathPrefixes", now: "pkg/" },
+    { set: "pathPrefixes", now: "src/" },
+    { set: "commands", now: { prefix: "npm run", jsonFile: "package.json", key: "scripts" } },
+    { set: "commands", now: { prefix: "make", makefile: "Makefile" } },
+  ]);
+  // The suggestions changed nothing that fails.
+  assert.deepEqual(after.failing.map((one) => one.code), before.failing.map((one) => one.code));
+});
+
+inProject("a package.json without scripts suggests no command rule; one that is not JSON says why in a note", async ({ root, write, run }) => {
+  write("package.json", JSON.stringify({ name: "x" }));
+  init(root, null);
+  let out = await run();
+  assert.deepEqual(said(out, "suggest-commands"), []);
+  write("package.json", "{ not json");
+  out = await run();
+  assert.deepEqual(said(out, "suggest-commands"), []);
+  assert.ok(out.notes.some((one) => one.startsWith("suggested commands: not worked out: package.json: ")), out.notes.join("\n"));
+});
+
+inProject("an invalid setting leaves that suggestion not worked out, said in a note, and the others still run", async ({ root, write, set, run }) => {
+  write("src/a.mjs", "export const a = 1;\n");
+  init(root, null);
+  set((p) => { p.codeExtensions = 5; });
+  const out = await run();
+  assert.deepEqual(said(out, "suggest-code-extensions"), []);
+  assert.ok(out.notes.some((one) => one.startsWith("suggested codeExtensions: not worked out: docaxioms.json has an invalid setting (codeExtensions)")), out.notes.join("\n"));
+  assert.equal(said(out, "suggest-path-prefixes").length, 1);
+  assert.equal(out.enabled, null);
+});
+
+inProject("links to a path where init put a template are listed, Markdown and HTML, until the file that was there is retired", async ({ root, at, read, write, run }) => {
+  write("AGENTS.md", '# Ours\n\nSee [the plan](docs/plan.md) and <a href="docs/plan.md">the plan again</a>.\n');
+  write("docs/plan.md", "# Plan\n");
+  write("docs/README.md", "# Index\n");
+  write("README.md", "# X\n\nRead [the rules](AGENTS.md) and [the plan](docs/plan.md).\n\n```\n[not a link](docs/plan.md)\n```\n\nThe [index](docs/).\n");
+  init(root, null);
+  // The renamed file's Markdown link now leads to the renamed plan; its HTML link was left as written.
+  assert.match(read("AGENTS.project.md"), /\[the plan\]\(docs\/plan\.project\.md\)/);
+  let out = await run();
+  assert.deepEqual(said(out, "link-to-replaced"), [
+    "AGENTS.project.md:3: has an HTML link, which init does not rewrite, to docs/plan.md, where init put the template; what was there is now docs/plan.project.md: check that the link means the template, or point it at the document that now holds what it needs",
+    "README.md:3: links to AGENTS.md, where init put the template; what was there is now AGENTS.project.md: check that the link means the template, or point it at the document that now holds what it needs",
+    "README.md:3: links to docs/plan.md, where init put the template; what was there is now docs/plan.project.md: check that the link means the template, or point it at the document that now holds what it needs",
+    "README.md:9: links to docs/README.md, where init put the template; what was there is now docs/README.project.md: check that the link means the template, or point it at the document that now holds what it needs",
+  ]);
+  // The templates link to each other on purpose (CURRENT.md and AGENTS.md lead to the plan and the index): not listed.
+  assert.ok(!out.suggestions.some((one) => ["AGENTS.md", "CURRENT.md", "docs/README.md"].includes(one.file)));
+
+  // Once the plan is retired, links to its old path are no longer listed; those to AGENTS.md still are.
+  mkdirSync(at("docs/history/onboarding/docs"), { recursive: true });
+  renameSync(at("docs/plan.project.md"), at("docs/history/onboarding/docs/plan.project.md"));
+  write("docs/history/onboarding/docs/plan.project.md", "# Plan\n\nOut of date.\n");
+  out = await run();
+  assert.deepEqual(said(out, "link-to-replaced").map((one) => one.split(", where")[0]), ["README.md:3: links to AGENTS.md", "README.md:9: links to docs/README.md"]);
+});
+
+inProject("the old rows of decisions and the log are records, and their links are not listed", async ({ root, write, run }) => {
+  write("AGENTS.md", "# Ours\n");
+  write("docs/log.md", "# Log\n\n## 2026-01-01\n\nMoved [the rules](../AGENTS.md).\n");
+  write("docs/decisions.md", "# Decisions\n\n| ID | Question | Decision | Status | Where |\n|---|---|---|---|---|\n| D-1 | Rules | In [AGENTS](../AGENTS.md) | superseded | [x](../AGENTS.md) |\n| D-2 | Rules | In [AGENTS](../AGENTS.md) | active | [x](../AGENTS.md) |\n");
+  init(root, null);
+  const out = await run();
+  assert.deepEqual(said(out, "link-to-replaced").map((one) => one.split(":").slice(0, 2).join(":")), ["docs/decisions.md:6"]);
+});
+
+test("the remote's default branch is suggested as the base when it is another", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "docaxioms-suggest-base-"));
+  const root = join(dir, "work");
+  const origin = join(dir, "origin.git");
+  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
+  try {
+    mkdirSync(root);
+    execFileSync("git", ["init", "-q", "--bare", "-b", "trunk", origin]);
+    git("init", "-q", "-b", "trunk");
+    git("remote", "add", "origin", origin);
+    init(root, null);
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    git("push", "-q", "origin", "trunk");
+    const profile = () => JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8"));
+    // No origin/HEAD yet: nothing is suggested.
+    assert.deepEqual(said(await onboard(root, profile()), "suggest-base"), []);
+    git("remote", "set-head", "origin", "trunk");
+    assert.deepEqual(said(await onboard(root, profile()), "suggest-base"), [
+      'docaxioms.json: the base is origin/main, but the remote\'s default branch is origin/trunk; set history.base to "origin/trunk"',
+    ]);
+    const next = profile();
+    next.history.base = "origin/trunk";
+    writeFileSync(join(root, "docaxioms.json"), JSON.stringify(next));
+    assert.deepEqual(said(await onboard(root, next), "suggest-base"), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("what is on beyond the template: added rules and lower caps, not what lets more through", () => {
+  const template = templateProfile();
+  const now = structuredClone(template);
+  now.card.maxLines = 30;
+  now.evolutionary = ["was"];
+  now.research.openUntil = "2027-01-01";
+  now.sections = [{ document: "docs/a.md", required: ["## A"] }];
+  now.budgets = [
+    { files: ["**/AGENTS.md", "**/CLAUDE.md"], maxLines: 80, maxChars: 6000 },
+    { files: "README.md", maxLines: 150 },
+    { files: ["**/AGENTS.md"], maxLines: 50, maxChars: 4000, exempt: ["x/AGENTS.md"] },
+    { files: ["**/CLAUDE.md"], maxLines: 120, maxChars: 6000 },
+  ];
+  assert.deepEqual(stricter(template, now), [
+    { set: "sections", now: { document: "docs/a.md", required: ["## A"] } },
+    { set: "evolutionary", now: ["was"] },
+    { set: "research.openUntil", now: "2027-01-01" },
+    { set: "card.maxLines", template: 45, now: 30 },
+    { set: "budgets", now: { files: ["**/AGENTS.md", "**/CLAUDE.md"], maxLines: 80, maxChars: 6000 } },
+    { set: "budgets", now: { files: "README.md", maxLines: 150 } },
+  ]);
+  assert.deepEqual(stricter(template, template), []);
+});
+
+inProject("the command line prints the suggestions and what is on, and they do not change the exit code", async ({ root, write, set }) => {
+  write("src/a.mjs", "export const a = 1;\n");
+  init(root, null);
+  set((p) => { p.pathPrefixes = [...p.pathPrefixes, "src/"]; });
+  const result = spawnSync(process.execPath, [CLI, "onboard", "--root", root], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /\nsuggestions: 1\n  docaxioms\.json: codeExtensions does not hold "\.mjs" \(1 file\)/);
+  assert.match(result.stdout, /\nenabled beyond the template: 1\n  \{"set":"pathPrefixes","now":"src\/"\}\n/);
+  assert.match(result.stdout, /mechanical acceptance passed/);
+});

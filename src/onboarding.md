@@ -38,6 +38,8 @@ Set these in the profile before you move text. "The profile" in `GUIDE.md` has e
 | `entries` | The documents where readers start |
 | `ignore` | What was never the project's documentation: generated files, vendored code, test samples, outside material |
 
+Under `suggestions`, `onboard` gives values it works out from the repository for `codeExtensions`, `commands`, `pathPrefixes`, `history.base` and `entries`. Check each before you take it. Under `enabled beyond the template` it lists what the profile turns on that the template does not have. (A6, M2)
+
 `ignore` takes names and paths, not patterns, with no `/` at the start or end. (A6)
 
 - A name without `/`, such as `vendor`, leaves out every file and folder of that name, at any depth.
@@ -64,7 +66,7 @@ Take each file that the first line of `onboard` names. Put every fact in the one
 
 Records that were there before stay as they are: a decisions file, a log, files in the history folder. Do not rewrite them. If the check cannot read old decision rows, or fails on old history files without a banner, stop and ask the owner. (A5, A0)
 
-`init` changed links only between the files it renamed. A link from another document to a replaced path now leads to the new file: check that it means that one. `init` also did not change `@` imports or HTML links in the renamed files. (A2)
+`init` changed links only between the files it renamed. A link from another document to a replaced path now leads to the new file: check that it means that one. `init` also did not change `@` imports or HTML links in the renamed files. Until the file that was at a replaced path is retired, `onboard` lists under `suggestions` each Markdown or HTML link to that path, outside the templates, the log and old decision rows. (A2)
 
 ## 4. Retire each renamed file
 
