@@ -1,7 +1,7 @@
 // onboard's suggestions and what the profile turns on beyond the template (W16): read only, never a failure.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -163,11 +163,14 @@ inProject("entries: more than one folder is said in the plural; an AGENTS.md in 
   write("a/AGENTS.md", "# A\n");
   write("b/AGENTS.md", "# B\n");
   write("c/agents.md", "# C\n");
+  write(" d/AGENTS.md", "# D\n");
   init(root, null);
   const out = await run();
   assert.ok(out.failing.some((one) => one.code === "agent-file-name" && one.file === "c/agents.md"));
   assert.deepEqual(said(out, "suggest-entries"), [
     'docaxioms.json: entries does not list "a/AGENTS.md", "b/AGENTS.md", where an agent starts reading in those folders; add them (a change to entries is listed for the owner to confirm)',
+    // A path the profile cannot hold is said, not offered.
+    '" d/AGENTS.md": an agent starts reading in that folder, but docaxioms.json cannot list the path in entries; rename the folder to list it',
   ]);
 });
 
@@ -347,7 +350,7 @@ inProject("without core.dir the steps that leave out the core say so, and the co
   init(root, null);
   set((p) => { delete p.core.dir; });
   const out = await run();
-  assert.deepEqual(said(out, "suggest-path-prefixes"), []);
+  for (const code of ["suggest-path-prefixes", "suggest-code-extensions", "suggest-entries", "link-to-replaced"]) assert.deepEqual(said(out, code), [], code);
   const stopped = out.notes.filter((one) => one.includes("sets no core.dir")).map((one) => one.split(":")[0]).sort();
   assert.deepEqual(stopped, ["links to replaced paths", "suggested codeExtensions", "suggested entries", "suggested pathPrefixes"]);
 });
@@ -466,6 +469,12 @@ test("what is on beyond the template: added rules and lower caps, not what lets 
     { set: "garden.exempt", template: "CLAUDE.md", now: null },
   ]);
   // A value the template has too is not beyond it.
+  // Exemptions are a set too; one taken away is not the template's rule.
+  const exempting = { ...template, budgets: [{ ...template.budgets[0], exempt: ["b/AGENTS.md", "a/AGENTS.md"] }] };
+  assert.deepEqual(stricter(exempting, { ...template, budgets: [{ ...template.budgets[0], exempt: ["a/AGENTS.md", "b/AGENTS.md", "a/AGENTS.md"] }] }), []);
+  assert.deepEqual(stricter(exempting, { ...template, budgets: [{ ...template.budgets[0], exempt: ["a/AGENTS.md"] }] }), [
+    { set: "budgets", now: { ...template.budgets[0], exempt: ["a/AGENTS.md"] } },
+  ]);
   const rich = { ...template, evolutionary: { phrases: ["was"] }, research: { ...template.research, openUntil: "## Open" } };
   assert.deepEqual(stricter(rich, structuredClone(rich)), []);
 });
@@ -546,7 +555,7 @@ inProject("the command line: both counts at 0, the parts in order between the no
   assert.equal(result.status, 1);
 });
 
-test("an AGENTS.md that git records but the disk spells otherwise is not suggested as an entry", { skip: process.platform === "linux" && "needs a disk that ignores case" }, async () => {
+test("an AGENTS.md that git records but the disk spells otherwise is not suggested as an entry", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "docaxioms-suggest-case-"));
   const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" });
   try {
@@ -556,6 +565,11 @@ test("an AGENTS.md that git records but the disk spells otherwise is not suggest
     writeFileSync(join(root, "pkg/AGENTS.md"), "# P\n");
     git("add", "-A");
     renameSync(join(root, "pkg/AGENTS.md"), join(root, "pkg/agents.md"));
+    // Only on a disk that ignores case does git's spelling still lead to the file, under another name in the folder.
+    if (!existsSync(join(root, "pkg/AGENTS.md")) || !readdirSync(join(root, "pkg")).includes("agents.md") || !git("ls-files", "pkg").includes("pkg/AGENTS.md")) {
+      t.skip("needs a disk that ignores case");
+      return;
+    }
     const out = await onboard(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")));
     assert.deepEqual(said(out, "suggest-entries"), []);
     assert.ok(out.failing.some((one) => one.code === "agent-file-name"));

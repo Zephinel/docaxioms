@@ -8,7 +8,7 @@ import { governanceReport } from "./governance.mjs";
 import { git, inGitRepo } from "./git.mjs";
 import { coreFiles, replaceable } from "./manage.mjs";
 import { isAddress } from "./markdown.mjs";
-import { invalidSettings } from "./profile.mjs";
+import { invalidSettings, isPath } from "./profile.mjs";
 import { baseline, notCompared, relaxations, stricter } from "./relaxations.mjs";
 
 const AGENTS = "AGENTS.md";
@@ -433,7 +433,7 @@ function pathPrefixSuggestions(p) {
 function baseSuggestions(p) {
   if (!inGitRepo(p.root)) return [];
   const head = git(p.root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], [0, 1]);
-  const branch = head.status === 0 ? /^refs\/remotes\/(origin\/.+)$/.exec(head.out.trim())?.[1] : undefined;
+  const branch = head.status === 0 ? /^refs\/remotes\/(origin\/.+)$/.exec(head.out.replace(/\n$/, ""))?.[1] : undefined;
   const base = p.baseRef();
   // Without a history role, the base is set with the role, whose dir, banner and erratum are required.
   const role = p.profile.history ? "" : " (the profile has no history, which also needs dir, banner and erratum)";
@@ -447,12 +447,15 @@ function entrySuggestions(p) {
   const entries = new Set(p.profile.entries ?? []);
   // Only the name a tool looks for: one in other letters fails as agent-file-name until it is renamed.
   // The name as the folder on disk has it too: one git records in other letters fails as agent-file-name.
-  const missing = [...new Set(p.currentDocs)]
+  const found = [...new Set(p.currentDocs)]
     .filter((file) => file.includes("/") && basename(file) === AGENTS && !entries.has(file) && namesOnDisk(p, file)?.includes(AGENTS)).sort();
+  // Only a path the profile can hold; one it cannot (a name with spaces at an end, a backslash) is said, not offered.
+  const missing = found.filter(isPath);
+  const unfit = found.filter((file) => !isPath(file)).map((file) => suggestion("suggest-entries", `${JSON.stringify(file)}: an agent starts reading in that folder, but docaxioms.json cannot list the path in entries; rename the folder to list it`, file));
   const one = missing.length === 1;
-  return missing.length
+  return [...(missing.length
     ? [suggestion("suggest-entries", `docaxioms.json: entries does not list ${quoted(missing)}, where an agent starts reading in ${one ? "that folder" : "those folders"}; add ${one ? "it" : "them"} (a change to entries is listed for the owner to confirm)`, "docaxioms.json")]
-    : [];
+    : []), ...unfit];
 }
 
 /**
