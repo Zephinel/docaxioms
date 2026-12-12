@@ -2,13 +2,14 @@
 // state: everything is read from the repository each time.
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { actualPath, agentName, check, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
+import { actualPath, agentName, check, isSourceFile, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
 import { decisionRows } from "./decisions.mjs";
 import { governanceReport } from "./governance.mjs";
-import { coreFiles } from "./manage.mjs";
+import { git, inGitRepo } from "./git.mjs";
+import { coreFiles, replaceable } from "./manage.mjs";
 import { isAddress } from "./markdown.mjs";
-import { invalidSettings } from "./profile.mjs";
-import { notCompared, relaxations } from "./relaxations.mjs";
+import { invalidSettings, isPath } from "./profile.mjs";
+import { baseline, notCompared, relaxations, stricter } from "./relaxations.mjs";
 
 const AGENTS = "AGENTS.md";
 const BRIDGE = "CLAUDE.md";
@@ -369,13 +370,140 @@ function budgetFailures(p) {
   return [...said.values()];
 }
 
+const suggestion = (code, message, file, line) => ({ code, message, ...(file !== undefined && { file }), ...(line !== undefined && { line }) });
+const quoted = (values) => values.map((one) => JSON.stringify(one)).join(", ");
+const files = (count) => `${count} ${count === 1 ? "file" : "files"}`;
+
+/** Endings of source code in common languages that the project has and codeExtensions does not cover. */
+function codeExtensionSuggestions(p) {
+  const covered = (file) => (p.profile.codeExtensions ?? []).some((extension) => file.endsWith(extension));
+  const counts = new Map();
+  // A conflicted index lists a path once per stage: each file counts once.
+  for (const file of new Set(p.all)) {
+    if (p.inCore(file) || p.inHistory(file) || !isSourceFile(file) || covered(file)) continue;
+    const ending = /\.[^./]+$/.exec(file)[0];
+    counts.set(ending, (counts.get(ending) ?? 0) + 1);
+  }
+  if (!counts.size) return [];
+  const found = [...counts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([ending, count]) => `${JSON.stringify(ending)} (${files(count)})`);
+  return [suggestion("suggest-code-extensions", `docaxioms.json: codeExtensions does not hold ${found.join(", ")}, which look like source code; add the endings of the project's code, so that the checks read it`, "docaxioms.json")];
+}
+
 /**
- * { replaced, failing, pending, recorded, recordedLines, notes, inferred, governance }: what init renamed and where it is
+ * Whether a rule of `commands` reads `file` as `key` says, and with `also` true of the rule. A valid rule has one
+ * source. Like every step here, it compares paths as written, not the files they are on disk.
+ */
+const readsCommands = (p, key, file, also = () => true) => (p.profile.commands ?? [])
+  .some((rule) => rule[key] === file && also(rule));
+const commandSuggestion = (file, rule, what) => suggestion("suggest-commands", `docaxioms.json: no rule of commands reads the ${what} of ${file}; add ${JSON.stringify(rule)}, so that documents name only ${what} that are there`, "docaxioms.json");
+
+/** The scripts of the root's package.json, when no rule of `commands` reads its `scripts` key. */
+function npmSuggestions(p) {
+  if (!p.all.includes("package.json")) return [];
+  let parsed;
+  try { parsed = JSON.parse(p.read("package.json")); } catch (error) { throw new Error(`package.json: ${why(error)}`); }
+  const scripts = parsed?.scripts;
+  const some = scripts && typeof scripts === "object" && !Array.isArray(scripts) && Object.keys(scripts).length;
+  return some && !readsCommands(p, "jsonFile", "package.json", (rule) => rule.key === "scripts")
+    ? [commandSuggestion("package.json", { prefix: "npm run", jsonFile: "package.json", key: "scripts" }, "scripts")]
+    : [];
+}
+
+/** The make files at the root that no rule of `commands` reads; the file is not read for targets. */
+function makeSuggestions(p) {
+  return ["GNUmakefile", "makefile", "Makefile"].filter((file) => p.all.includes(file) && !readsCommands(p, "makefile", file))
+    .map((file) => commandSuggestion(file, { prefix: "make", makefile: file }, "make targets"));
+}
+
+/** The folders at the root that hold files of the project and that no path prefix covers. */
+function pathPrefixSuggestions(p) {
+  const prefixes = p.profile.pathPrefixes ?? [];
+  const core = p.profile.core?.dir;
+  const folders = [...new Set(p.all.filter((file) => file.includes("/")).map((file) => file.split("/")[0]))]
+    // The core's folder, or the folder at the root that holds it.
+    .filter((folder) => !folder.startsWith(".") && !(core && `${core}/`.startsWith(`${folder}/`)))
+    .filter((folder) => !prefixes.some((prefix) => `${folder}/`.startsWith(prefix) || prefix.startsWith(`${folder}/`)))
+    .sort();
+  return folders.length
+    ? [suggestion("suggest-path-prefixes", `docaxioms.json: pathPrefixes does not cover ${quoted(folders.map((one) => `${one}/`))}; add the folders whose paths documents name, so that a path named there must exist`, "docaxioms.json")]
+    : [];
+}
+
+/** The remote's default branch, as git recorded it for origin, when the base is another. */
+function baseSuggestions(p) {
+  if (!inGitRepo(p.root)) return [];
+  const head = git(p.root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], [0, 1]);
+  // The name as git prints it, less its line ending: any other character may be part of a ref's name.
+  const ref = head.out.replace(/\r?\n$/, "");
+  const branch = head.status === 0 && ref.startsWith("refs/remotes/origin/") && ref.length > "refs/remotes/origin/".length ? ref.slice("refs/remotes/".length) : undefined;
+  const base = p.baseRef();
+  // Without a history role, the base is set with the role, whose dir, banner and erratum are required.
+  const role = p.profile.history ? "" : " (the profile has no history, which also needs dir, banner and erratum)";
+  return branch && branch !== base
+    ? [suggestion("suggest-base", `docaxioms.json: the base is ${base}, but the remote's default branch is ${branch}; set history.base to ${JSON.stringify(branch)}${role}`, "docaxioms.json")]
+    : [];
+}
+
+/** The AGENTS.md files in folders below the root that entries does not list: an agent starts reading there. */
+function entrySuggestions(p) {
+  const entries = new Set(p.profile.entries ?? []);
+  // Only the name a tool looks for: one in other letters fails as agent-file-name until it is renamed.
+  // The name as the folder on disk has it too: one git records in other letters fails as agent-file-name.
+  const found = [...new Set(p.currentDocs)]
+    .filter((file) => file.includes("/") && basename(file) === AGENTS && !entries.has(file) && namesOnDisk(p, file)?.includes(AGENTS)).sort();
+  // Only a path the profile's validator takes (isPath); one it refuses (a leading space, a backslash, a first folder
+  // named like a drive) is said, not offered.
+  const missing = found.filter(isPath);
+  const unfit = found.filter((file) => !isPath(file)).map((file) => suggestion("suggest-entries", `${JSON.stringify(file)}: an agent starts reading in that folder, but docaxioms.json cannot list the path in entries; rename the folder to list it`, file));
+  const one = missing.length === 1;
+  return [...(missing.length
+    ? [suggestion("suggest-entries", `docaxioms.json: entries does not list ${quoted(missing)}, where an agent starts reading in ${one ? "that folder" : "those folders"}; add ${one ? "it" : "them"} (a change to entries is listed for the owner to confirm)`, "docaxioms.json")]
+    : []), ...unfit];
+}
+
+/**
+ * Links in current documents to a path where init put a template in place of the project's file, while that file is
+ * not retired: the link does not break, so only this says to check it (A2). Markdown links in the renamed files were
+ * rewritten at init; HTML links were not. The templates themselves, the log and the old rows of decisions are left out.
+ */
+function replacedLinkSuggestions(p, replaced) {
+  if (!replaced.some((one) => one.state !== "retired")) return [];
+  // The pair a link names is the one whose recorded path it leads to, retired or not, compared as written: not as the
+  // file it is on disk, which a later link or another case of letters can make two recorded paths share.
+  const pairOf = (path) => replaced.find((one) => one.from === path);
+  const isLog = logFiles(p);
+  const isRecord = oldRows(p);
+  const templates = new Set(replaceable(p.profile.init?.docs ?? baseline(p).inferred));
+  const found = [...new Set(p.currentDocs)].sort().filter((file) => !isLog(file) && !templates.has(file)).flatMap((file) => {
+    const said = new Set();
+    const sites = [
+      ...p.links(file).filter((link) => !link.image).map((link) => ({ ...link, html: false })),
+      // HTML drops the spaces around a URL before it reads it.
+      ...p.markdown(file).htmlLinkSites().map(({ url, line }) => ({ ...p.targetOf(file, url.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "")), line, html: true })),
+    ];
+    return sites.filter((site) => site.path !== undefined && !site.outside && !isRecord(file, site.line)).flatMap((site) => {
+      // A link to a folder leads to its README, as the link check reads it.
+      const pair = pairOf(p.isFolder(site.path) ? (site.path === "." ? "README.md" : `${site.path}/README.md`) : site.path);
+      const one = pair?.state === "retired" ? undefined : pair;
+      const key = `${site.line} ${one?.from}`;
+      if (!one || said.has(key)) return [];
+      said.add(key);
+      const how = site.html ? "has an HTML link, which init does not rewrite," : "links";
+      return [suggestion("link-to-replaced", `${file}:${site.line}: ${how} to ${one.from}, where init put the template after renaming what was there to ${one.to}: check that the link means the template, or point it at the document that now holds what it needs`, file, site.line)];
+    });
+  });
+  return found.sort((a, b) => a.line - b.line).sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+}
+
+/**
+ * { replaced, failing, pending, recorded, recordedLines, notes, inferred, governance, suggestions, enabled }: what init renamed and where it is
  * now (undefined when there is no record of init; null when it could not be read, so that it is not known; `pending`,
  * `recorded` and `recordedLines` are null in the same way), everything that does not pass, what is looser than the
  * template (relaxations.mjs), and what could not be compared. Mechanical acceptance passes when `failing` is empty;
  * the rest does not change that, and neither does `governance`, the governance report (governance.mjs), there when the
- * profile could be read. It does not show that what was moved is still right.
+ * profile could be read. Nor do `suggestions` (values worked out from the repository that the profile does not have,
+ * and links to check) and `enabled` (what the profile turns on beyond the template; null when not known). It does not
+ * show that what was moved is still right.
  */
 export async function onboard(root, given) {
   const results = await check(root, given);
@@ -389,7 +517,11 @@ export async function onboard(root, given) {
     p = project(realpathSync(root), given);
   } catch (error) {
     // Every check has said why already; without them, say it here, so that this is never a pass.
-    return { failing: [...gates, ...(errors.length ? errors : [failure("check-not-run", `onboard: could not run: ${why(error)}`)])], replaced: null, pending: null, recorded: null, recordedLines: null, notes };
+    return {
+      failing: [...gates, ...(errors.length ? errors : [failure("check-not-run", `onboard: could not run: ${why(error)}`)])],
+      replaced: null, pending: null, recorded: null, recordedLines: null, suggestions: [], enabled: null,
+      notes: [...notes, "suggestions and what is enabled beyond the template: not worked out, as the project could not be read"],
+    };
   }
   // A step that cannot run, for instance on a file it cannot read, fails with why, as a check that cannot run does;
   // the other steps still run (A6).
@@ -445,6 +577,36 @@ export async function onboard(root, given) {
     run("coverage", [...records, ["entries"], ["reachable"], ["card", "file"], ["research"]], () => coverageFailures(p, replaced), { needsInit: true }),
     run("budgets", [...docs, ["budgets"]], () => budgetFailures(p)),
   ].flatMap((one) => one ?? []);
+  // Suggestions, and what the profile turns on beyond the template: read only, never a failure. One that cannot be
+  // worked out says so in a note, and nothing is suggested for it.
+  const unsure = [];
+  // Which template: the one init.docs names, or, when it is not written, the one decisions.file and core.dir point to.
+  // As baseline() decides it, from the valid profile: a null or invalid init.docs is not there.
+  const template = p.profile.init?.docs === undefined ? [["init", "docs"], ["decisions", "file"], ["core", "dir"]] : [["init", "docs"]];
+  const advise = (name, reads, work, { needsInit = false, needsCore = false } = {}) => {
+    const bad = unread(reads);
+    if (bad.length) return void unsure.push(`${name}: not worked out: docaxioms.json has an invalid setting (${bad.join(", ")})`);
+    // Without core.dir, which files are the core's, to leave out, is not known.
+    if (needsCore && !p.profile.core?.dir) return void unsure.push(`${name}: not worked out: docaxioms.json sets no core.dir, so which files are the core's is not known`);
+    if (needsInit && replaced === null) return void unsure.push(`${name}: not worked out: it needs what init replaced, which is not known`);
+    try {
+      return work();
+    } catch (error) {
+      unsure.push(`${name}: not worked out: ${why(error)}`);
+      return undefined;
+    }
+  };
+  const suggestions = [
+    advise("suggested codeExtensions", [...docs, ["codeExtensions"]], () => codeExtensionSuggestions(p), { needsCore: true }),
+    advise("suggested npm commands", [["ignore"], ["commands"]], () => npmSuggestions(p)),
+    advise("suggested make commands", [["ignore"], ["commands"]], () => makeSuggestions(p)),
+    advise("suggested pathPrefixes", [["ignore"], ["core", "dir"], ["pathPrefixes"]], () => pathPrefixSuggestions(p), { needsCore: true }),
+    advise("suggested base", [["history", "base"]], () => baseSuggestions(p)),
+    advise("suggested entries", [...docs, ["entries"]], () => entrySuggestions(p), { needsCore: true }),
+    advise("links to replaced paths", [...records, ["init"], ...template], () => replacedLinkSuggestions(p, replaced), { needsInit: true, needsCore: true }),
+  ].flatMap((one) => one ?? []);
+  const enabled = advise("enabled beyond the template", [["codeExtensions"], ["pathPrefixes"], ["commands"], ["sections"], ["codeToDocs"],
+    ["projectChecks"], ["evolutionary"], ["research", "openUntil"], ["card"], ["budgets"], ["garden"], ...template], () => stricter(baseline(p).template, p.profile)) ?? null;
   // Read only, and never a failure: what this batch changed in what governs the checks, for the owner to see.
   const governance = governanceReport(p, invalid);
   return {
@@ -454,7 +616,9 @@ export async function onboard(root, given) {
     recordedLines: allowances?.recordedLines ?? null,
     ...(allowances?.inferred !== undefined && { inferred: allowances.inferred }),
     // A note the check said already, with the check's name, is not said again.
-    notes: [...notes, ...(allowances?.notes ?? []).filter((one) => !results.some((result) => result.notes?.includes(one)))],
+    notes: [...notes, ...(allowances?.notes ?? []).filter((one) => !results.some((result) => result.notes?.includes(one))), ...unsure],
+    suggestions,
+    enabled,
     replaced: replaced === null ? null : given?.init != null ? replaced : undefined,
     failing: [...errors, ...gates, ...stopped, ...failing],
   };

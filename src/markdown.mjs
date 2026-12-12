@@ -96,6 +96,22 @@ export function parseMarkdown(text) {
   };
   const linksIn = (subtree) => linkSitesIn(subtree).map((site) => site.url);
 
+  // The `href` and `src` of each HTML element outside code, as written, with the line its tag starts on. A link
+  // rewrite (rewriteDestinations) does not reach these.
+  const htmlLinkSites = () => {
+    const sites = [];
+    visit(tree, "html", (node) => {
+      const base = node.position.start.offset;
+      const held = withoutPrefixes(text.slice(base, node.position.end.offset), node.value);
+      for (const element of htmlContent(held).elements) {
+        for (const { name, value } of element.attrs) {
+          if ((name === "href" || name === "src") && value) sites.push({ url: value, line: node.position.start.line + element.sourceCodeLocation.startLine - 1 });
+        }
+      }
+    });
+    return sites;
+  };
+
   const anchors = anchorsOf(tree, text, sections);
   // Inline code spans (fenced code blocks are `code` nodes and never included here).
   const inlineCodes = [];
@@ -224,6 +240,7 @@ export function parseMarkdown(text) {
     sections,
     links: () => linksIn(tree),
     linkSites: () => linkSitesIn(tree),
+    htmlLinkSites,
     linksIn,
     passage,
     place,
