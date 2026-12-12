@@ -4,7 +4,7 @@
 
 **Checks a project's documentation against its code: it fails on broken links, broken or doubled anchors, stale code pins, decisions without a landing, and documents over budget.**
 
-> **Status**: pre-release (`0.x`); commands and profile keys may still change. This README describes `main`, which can be ahead of the npm package; installing from GitHub gets `main`.
+> **Status**: pre-release (`0.x`); commands and profile keys may still change. This README describes `main`, which can be ahead of the npm package.
 
 ## Use it in a project
 
@@ -35,8 +35,9 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `init <dir>` | Sets up a project; never overwrites its files. At a terminal it asks the mode, then the docs folder; `--mode`, `--docs` answer, `-d` skips. `--core` names its folder |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
 | `onboard` | Exits 1 while a mechanical step of the move is left or could not run, not for what it lists for the owner or suggests. `--guide` prints [how to move](src/onboarding.md). Writes nothing |
+| `hooks` | Adds git hooks that run the check, unless the project has hooks |
 
-`check`, `pin`, `garden` and `onboard` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, `check` gives each finding a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. A CLI run from a git checkout of docaxioms pins and compares its commit too. `update` makes a core checked out with CRLF LF again.
+All but `init` and `update` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, `check` gives each finding a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each file in `core/`; a local edit, or a CLI of another version, fails the check. A CLI run from a git checkout of docaxioms pins and compares its commit too. `update` makes a core checked out with CRLF LF again.
 
 ### Profile checks
 
@@ -44,7 +45,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 - **Code-to-docs mapping (`aid`):** `codeToDocs` globs flag documents left untouched when mapped source files change in git.
 - **Budgets (`gate`):** `budgets` (and `card`) cap entry documents such as `AGENTS.md` and the stage card `CURRENT.md`.
 - **Commands (`gate`):** `commands` checks backticked commands in current descriptions against a JSON file's keys (such as `package.json` scripts), a `Makefile`, or a list.
-- **Project checks:** `projectChecks` names a module whose default export is a list of `{ name, axioms, level?, run(project) }`. `run` returns its findings as a list of text, or as `{ problems, notes }` with lists of text; anything else, even an empty object, is reported as an error.
+- **Project checks:** `projectChecks` names a module whose default export is a list of `{ name, axioms, level?, run(project) }`. `run` returns a list of text, or `{ problems, notes }` of such lists; anything else, even `{}`, is an error.
 
 Every key is in [the profile](core/GUIDE.md#the-profile).
 
@@ -54,9 +55,9 @@ Every key is in [the profile](core/GUIDE.md#the-profile).
 
 `docaxioms check` exits 1 when a gate fails, so any tool can call it; nothing calls it for you. From the strongest hold to the weakest:
 
-- **A required CI check.** Require it in CI for merging. It holds for the revision CI tested. Fetch enough history for the comparison base (`history.base`, `codeToDocs`); without it those checks only print a note, and `--require-base` fails. On the base branch itself, such as a push to `main`, the base is HEAD, so they compare nothing committed: they hold on pull requests.
-- **The project's verify command.** Call it from the task that people and agents already run (`npm run check`, `make check`, …), so that any agent following `AGENTS.md` runs it too.
-- **A local hook, optional.** `docaxioms hooks` adds `pre-commit` and `pre-push` hooks that run it, never over the project's own. It is a reminder, not a gate: a new clone runs it again, `--no-verify` skips it, and `check` reads the working tree, not what is staged.
+- **A required CI check.** Require it for merging; it holds for the revision CI tested. Fetch enough history for the comparison base (`history.base`, `codeToDocs`); without it those checks only print a note, and `--require-base` fails. On the base branch itself the base is HEAD, so they compare nothing: they hold on pull requests.
+- **The project's verify command.** Call it from the task people and agents already run (`npm run check`, `make check`, …), so agents following `AGENTS.md` run it.
+- **A local hook, optional.** `docaxioms hooks` adds `.githooks/pre-commit` and `pre-push`, each running `npx --no-install docaxioms check`, and sets `core.hooksPath`, unless the project has hooks. A reminder, not a gate: each clone reruns the command, `--no-verify` skips it, `check` reads the working tree, not what is staged, and without docaxioms installed it stops each commit.
 
 Never enforce with `--report`. Without a local install, `npx --no-install` can run a global or cached copy: the check fails if its version differs from the pinned one, not if only its build does.
 
@@ -76,13 +77,13 @@ npm ci
 npm run check
 ```
 
-While docaxioms is in development, `npm run check` runs the tests, which hold this repository's links, paths, commands and axiom pin, then prints the rest of its own check as a report; CI runs it on every pull request and it must pass to merge. Agents start from [`AGENTS.md`](AGENTS.md). A change to `core/AXIOMS.lock.md` follows that file's own "Changing this file" and updates its pin in `docaxioms.json` in the same commit.
+While docaxioms is in development, `npm run check` runs the tests, which hold this repository's links, paths, commands and axiom pin, then reports the rest of its own check; it must pass in CI to merge. Agents start from [`AGENTS.md`](AGENTS.md). A change to `core/AXIOMS.lock.md` follows that file's own "Changing this file" and updates its pin in `docaxioms.json` in the same commit.
 
 | Part | What it is |
 |---|---|
 | [`core/`](core) | The specification projects pin: the axioms, [`GUIDE.md`](core/GUIDE.md), [`GARDEN.md`](core/GARDEN.md), and licence |
 | [`bin/docaxioms.mjs`](bin/docaxioms.mjs) | The CLI |
-| [`src/`](src) | The engine: checks, pins, gardening, `init`, `update`, `onboard` and its guide; the package's export |
+| [`src/`](src) | The engine: checks, pins, gardening, hooks, `init`, `update`, `onboard` and its guide; the package's export |
 | [`templates/`](templates) | Starter documents, the `CLAUDE.md` bridge, and the profile |
 | [`test/`](test) | Tests, with seeded faults on a Python fixture |
 | [`docs/decisions.md`](docs/decisions.md) | What the owner decided about docaxioms; its ids, statuses and landings are in the check's report |
