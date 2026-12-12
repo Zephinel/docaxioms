@@ -7,7 +7,7 @@ A read-only audit procedure for checking current descriptions (K3) and the stage
 - After a significant refactor or release.
 - Periodically, on a schedule or before a major planning cycle.
 - It is due after 10 commits that touch code since the log's latest `Garden:` line (since the first commit if there is none), or when one check reports findings for 3 or more `codeToDocs` mappings. Without a log, outside version control, or with no commits to count, only the second counts, and the first is noted as not counted.
-- Before that, one or two `codeToDocs` mappings, or opt-in evolutionary phrasing, from `docaxioms check --report` are a reason to consider an audit.
+- Before that, findings for one or two `codeToDocs` mappings, or opt-in evolutionary phrasing, from `docaxioms check --report` are a reason to consider an audit.
 
 Under direct mode the owner runs it, or has the agent run it. Under balanced or delegated mode the agent runs steps 1 to 5 in a new session that only reads, and the report says that the agent ran it; the working session then does steps 6 and 7.
 
