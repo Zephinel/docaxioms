@@ -187,7 +187,8 @@ try {
     // Never a failure: values worked out from the repository, links to look at, and what is on beyond the template.
     // Each line of what is enabled says so, so that none reads as a line to copy into a docaxioms-allow block.
     console.log(`suggestions: ${suggestions.length}`);
-    for (const { message } of suggestions) console.log(`  ${message}`);
+    // One line each: a line break in a name or a value the repository holds is shown, not printed.
+    for (const { message } of suggestions) console.log(`  ${message.replace(/\r\n|\r|\n/g, "\\n")}`);
     console.log(`enabled beyond the template, read only: ${enabled === null ? "unknown (see the notes)" : enabled.length}`);
     for (const line of enabled ?? []) console.log(`  enabled: ${JSON.stringify(line)}`);
     // Reported, never a failure: whether to allow them is the owner's.

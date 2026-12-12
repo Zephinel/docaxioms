@@ -389,22 +389,24 @@ function codeExtensionSuggestions(p) {
   return [suggestion("suggest-code-extensions", `docaxioms.json: codeExtensions does not hold ${found.join(", ")}, which look like source code; add the endings of the project's code, so that the checks read it`, "docaxioms.json")];
 }
 
-/** Whether a rule of `commands` reads `file` as `key` says, and with `also` true of the rule. */
+/** Whether a rule of `commands` reads `file` as `key` says, and with `also` true of the rule. A valid rule has one source. */
 const readsCommands = (p, key, file, also = () => true) => (p.profile.commands ?? [])
   .some((rule) => typeof rule[key] === "string" && identity(p, rule[key]) === identity(p, file) && also(rule));
-const commandSuggestion = (file, rule, what) => suggestion("suggest-commands", `docaxioms.json: ${file} defines ${what}, and no rule of commands reads them; add ${JSON.stringify(rule)}, so that documents name only ${what} that are there`, "docaxioms.json");
+const commandSuggestion = (file, rule, what) => suggestion("suggest-commands", `docaxioms.json: no rule of commands reads the ${what} of ${file}; add ${JSON.stringify(rule)}, so that documents name only ${what} that are there`, "docaxioms.json");
 
 /** The scripts of the root's package.json, when no rule of `commands` reads its `scripts` key. */
 function npmSuggestions(p) {
-  if (!p.all.includes("package.json") || readsCommands(p, "jsonFile", "package.json", (rule) => rule.key === "scripts")) return [];
-  let scripts;
-  try { scripts = JSON.parse(p.read("package.json")).scripts; } catch (error) { throw new Error(`package.json: ${why(error)}`); }
-  return scripts && typeof scripts === "object" && !Array.isArray(scripts) && Object.keys(scripts).length
+  if (!p.all.includes("package.json")) return [];
+  let parsed;
+  try { parsed = JSON.parse(p.read("package.json")); } catch (error) { throw new Error(`package.json: ${why(error)}`); }
+  const scripts = parsed?.scripts;
+  const some = scripts && typeof scripts === "object" && !Array.isArray(scripts) && Object.keys(scripts).length;
+  return some && !readsCommands(p, "jsonFile", "package.json", (rule) => rule.key === "scripts")
     ? [commandSuggestion("package.json", { prefix: "npm run", jsonFile: "package.json", key: "scripts" }, "scripts")]
     : [];
 }
 
-/** The make files at the root that no rule of `commands` reads. */
+/** The make files at the root that no rule of `commands` reads; the file is not read for targets. */
 function makeSuggestions(p) {
   return ["GNUmakefile", "makefile", "Makefile"].filter((file) => p.all.includes(file) && !readsCommands(p, "makefile", file))
     .map((file) => commandSuggestion(file, { prefix: "make", makefile: file }, "make targets"));
@@ -430,8 +432,10 @@ function baseSuggestions(p) {
   const head = git(p.root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], [0, 1]);
   const branch = head.status === 0 ? /^refs\/remotes\/(origin\/.+)$/.exec(head.out.trim())?.[1] : undefined;
   const base = p.baseRef();
+  // Without a history role, the base is set with the role, whose dir, banner and erratum are required.
+  const role = p.profile.history ? "" : " (the profile has no history, which also needs dir, banner and erratum)";
   return branch && branch !== base
-    ? [suggestion("suggest-base", `docaxioms.json: the base is ${base}, but the remote's default branch is ${branch}; set history.base to ${JSON.stringify(branch)}`, "docaxioms.json")]
+    ? [suggestion("suggest-base", `docaxioms.json: the base is ${base}, but the remote's default branch is ${branch}; set history.base to ${JSON.stringify(branch)}${role}`, "docaxioms.json")]
     : [];
 }
 
@@ -452,21 +456,30 @@ function entrySuggestions(p) {
  * rewritten at init; HTML links were not. The templates themselves, the log and the old rows of decisions are left out.
  */
 function replacedLinkSuggestions(p, replaced) {
-  const open = new Map(replaced.filter((one) => one.state !== "retired").map((one) => [identity(p, one.from), one]));
-  if (!open.size) return [];
+  if (!replaced.some((one) => one.state !== "retired")) return [];
+  // The pair a path names: the one whose recorded path it is, retired or not; else the one alone that is the same file
+  // on disk, in other letters or through a link. Two paths that are now one file name neither, since which one a link
+  // meant cannot be told.
+  const pairOf = (path) => {
+    const written = replaced.find((one) => one.from === path);
+    if (written) return written;
+    const same = replaced.filter((one) => identity(p, one.from) === identity(p, path));
+    return same.length === 1 ? same[0] : undefined;
+  };
   const isLog = logFiles(p);
   const isRecord = oldRows(p);
   const templates = new Set(replaceable(p.profile.init?.docs ?? baseline(p).inferred).map((file) => identity(p, file)));
   const found = [...new Set(p.currentDocs)].sort().filter((file) => !isLog(file) && !templates.has(identity(p, file))).flatMap((file) => {
     const said = new Set();
     const sites = [
-      ...p.links(file).map((link) => ({ ...link, html: false })),
+      ...p.links(file).filter((link) => !link.image).map((link) => ({ ...link, html: false })),
       // HTML drops the spaces around a URL before it reads it.
       ...p.markdown(file).htmlLinkSites().map(({ url, line }) => ({ ...p.targetOf(file, url.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "")), line, html: true })),
     ];
     return sites.filter((site) => site.path !== undefined && !site.outside && !isRecord(file, site.line)).flatMap((site) => {
       // A link to a folder leads to its README, as the link check reads it.
-      const one = open.get(identity(p, p.isFolder(site.path) ? (site.path === "." ? "README.md" : `${site.path}/README.md`) : site.path));
+      const pair = pairOf(p.isFolder(site.path) ? (site.path === "." ? "README.md" : `${site.path}/README.md`) : site.path);
+      const one = pair?.state === "retired" ? undefined : pair;
       const key = `${site.line} ${one?.from}`;
       if (!one || said.has(key)) return [];
       said.add(key);
@@ -563,7 +576,8 @@ export async function onboard(root, given) {
   // worked out says so in a note, and nothing is suggested for it.
   const unsure = [];
   // Which template: the one init.docs names, or, when it is not written, the one decisions.file and core.dir point to.
-  const template = given?.init?.docs === undefined ? [["init", "docs"], ["decisions", "file"], ["core", "dir"]] : [["init", "docs"]];
+  // As baseline() decides it, from the valid profile: a null or invalid init.docs is not there.
+  const template = p.profile.init?.docs === undefined ? [["init", "docs"], ["decisions", "file"], ["core", "dir"]] : [["init", "docs"]];
   const advise = (name, reads, work, { needsInit = false } = {}) => {
     const bad = unread(reads);
     if (bad.length) return void unsure.push(`${name}: not worked out: docaxioms.json has an invalid setting (${bad.join(", ")})`);
@@ -585,7 +599,7 @@ export async function onboard(root, given) {
     advise("links to replaced paths", [...records, ["init"], ...template], () => replacedLinkSuggestions(p, replaced), { needsInit: true }),
   ].flatMap((one) => one ?? []);
   const enabled = advise("enabled beyond the template", [["codeExtensions"], ["pathPrefixes"], ["commands"], ["sections"], ["codeToDocs"],
-    ["projectChecks"], ["evolutionary"], ["research", "openUntil"], ["card"], ["budgets"], ...template], () => stricter(baseline(p).template, p.profile)) ?? null;
+    ["projectChecks"], ["evolutionary"], ["research", "openUntil"], ["card"], ["budgets"], ["garden"], ...template], () => stricter(baseline(p).template, p.profile)) ?? null;
   // Read only, and never a failure: what this batch changed in what governs the checks, for the owner to see.
   const governance = governanceReport(p, invalid);
   return {
