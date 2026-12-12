@@ -135,6 +135,11 @@ A pass shows that structure and settings are as expected. It does not show that 
 
 Then make the check run by itself: in the project's verify command and in CI; under balanced or delegated, CI runs `docaxioms check --require-base`, as "Accept a change" in `GUIDE.md` says. "Run the check" in the README of the docaxioms package says what each holds.
 
-Git hooks can run it too, before each commit and push: `npx --no-install docaxioms hooks` writes `.githooks/pre-commit` and `.githooks/pre-push` and sets `core.hooksPath` in this clone; commit the two files. Under balanced or delegated, run it once the owner's row records the mode. Under direct, ask the owner once, with yes as the default answer: "Install git hooks that run the check before each commit and push?" Run it only after a yes; after a no, point to "Run the check" instead. It never overwrites, and it turns off no hook: when the project has hooks of its own, it changes nothing and says `hooks not installed: this project has its own hooks`. Write that in line 3 of the acceptance sheet, or under direct in the log. A hook is a reminder on this machine, not a gate. (A0, A6)
+Git hooks can run it too, before each commit and push. `npx --no-install docaxioms hooks` writes `.githooks/pre-commit` and `.githooks/pre-push` at the top of the work tree, each running the check in the project's folder, and sets `core.hooksPath` for the repository, so they run for every project in it; commit the two files.
+
+- Under balanced or delegated, run it once the owner's row records the mode; before that it refuses.
+- Under direct, ask the owner once, with yes as the default answer: "Install git hooks that run the check before each commit and push?" Run it only after a yes. After a no, install nothing; show the owner the local hook in "Run the check" instead.
+- It never overwrites, and it turns no hook of the project on or off: when the project has hooks or a hooks setting of its own, it changes nothing, prints `hooks not installed: this project has its own hooks` and says why. Under balanced or delegated, write that line in line 3 of the acceptance sheet; under direct, in the log.
+- A hook is a reminder on this machine, not a gate: `--no-verify` skips it, and while docaxioms is not installed in the project it stops each commit and push. Each new clone runs the command again. (A0, A6)
 
 To audit what descriptions say, run `npx --no-install docaxioms garden` for the list, and follow `GARDEN.md`. (A6)
