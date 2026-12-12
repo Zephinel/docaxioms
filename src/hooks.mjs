@@ -13,27 +13,22 @@ export const HOOKS = ["pre-commit", "pre-push"];
 // Where the file system has no executable bit, git runs a hook without one.
 const POSIX = process.platform !== "win32";
 
-// The first lines of every hook this command writes, whatever the project folder.
-const HEADER = "#!/bin/sh\n# Installed by docaxioms hooks: runs the check of one project.";
 const quoted = (text) => `'${text.replace(/'/g, "'\\''")}'`;
 
 /**
  * What each hook holds: from the top of the work tree, where git runs these hooks, the check in the project's folder.
- * Work trees that use git's own hooks folder share it, so a work tree without the project (an older branch), whose
- * project folder leads out of the work tree, or whose profile is a link (either may be another project's), is skipped
- * with a note.
- * Paths are read whole: `$(...)` drops trailing line breaks, so a mark follows them and is taken off again.
+ * Work trees that use git's own hooks folder share it, so a work tree without the project (an older branch), or whose
+ * project folder leads out of the work tree through a link (another project), is skipped with a note.
  */
 export function hookScript(root, top) {
   const rel = relative(top, root).split(sep).join("/");
   const dir = quoted(rel ? `./${rel}` : ".");
   return [
-    HEADER,
-    "# A reminder, not a gate: --no-verify skips it.",
+    "#!/bin/sh",
+    "# Installed by docaxioms hooks: runs the check. A reminder, not a gate: --no-verify skips it.",
     `dir=${dir}`,
     'if [ ! -f "$dir/docaxioms.json" ]; then echo "docaxioms hooks: no $dir/docaxioms.json in this work tree; the check is skipped" >&2; exit 0; fi',
-    'if [ -L "$dir/docaxioms.json" ]; then echo "docaxioms hooks: $dir/docaxioms.json is a link; the check is skipped" >&2; exit 0; fi',
-    'top=$(pwd -P && echo x) && top=${top%?x} && real=$(cd -P "$dir" && pwd -P && echo x) && real=${real%?x} || exit 1',
+    'top=$(pwd -P) && real=$(cd -P "$dir" && pwd -P) || exit 1',
     'case "$real" in "$top"|"$top"/*) ;; *) echo "docaxioms hooks: $dir leads out of this work tree; the check is skipped" >&2; exit 0;; esac',
     'cd "$real" && npx --no-install docaxioms check',
     "",
@@ -59,21 +54,6 @@ const ours = (file, script) => {
 };
 
 /**
- * What an existing hook that is not this one is, when this command made it, unedited: the same lines but the folder
- * (another project of the repository, or one that moved), or this one that cannot run. Anything else says nothing.
- */
-function whose(file, script) {
-  let text;
-  try { text = statOf(file).isFile() ? readFileSync(file, "utf8") : undefined; } catch { return ""; }
-  const lines = text?.split("\n");
-  const at = script.split("\n").findIndex((one) => one.startsWith("dir="));
-  if (!lines?.[at]?.startsWith("dir=") || lines.length !== script.split("\n").length) return "";
-  if (text === script) return ", made by docaxioms hooks for this project but not executable for this user: make it executable, or remove it and run the command again";
-  const same = script.split("\n").every((one, index) => index === at || one === lines[index]);
-  return same ? `, made by docaxioms hooks for the folder ${lines[at].slice(4)}: one project of a repository holds these hooks; if that one no longer needs them, remove it by hand and run the command again` : "";
-}
-
-/**
  * Installs the hooks for the project at `root` with `profile`. Returns { state, folder, wrote, reasons }: `installed`
  * when it wrote a hook, `already` when both were there as it writes them, `own` when the repository has hooks or a
  * hooks setting of its own in the way (each reason names one) and nothing was changed. Throws, changing nothing,
@@ -91,8 +71,6 @@ export function installHooks(root, profile) {
     }
   }
   if (!inGitRepo(root)) throw new Error(`hooks not installed: ${root} is not in a git work tree`);
-  // A hook skips a profile that is a link, which may lead to another project's.
-  if (statOf(join(root, "docaxioms.json"))?.isSymbolicLink()) throw new Error("hooks not installed: docaxioms.json is a link, which the hooks would skip");
 
   // git runs in the folder itself, not in the link that may lead to it, and prints relative paths from there.
   const real = realpathSync.native(root);
@@ -102,8 +80,7 @@ export function installHooks(root, profile) {
   const reasons = [];
 
   // Any hooks setting, at any of git's configuration levels, is left as it is, whatever folder it names.
-  const hooksPath = () => git(real, ["config", "--null", "--get", "core.hooksPath"], [0, 1]);
-  const setting = hooksPath();
+  const setting = git(real, ["config", "--null", "--get", "core.hooksPath"], [0, 1]);
   if (!setting.status) reasons.push(`core.hooksPath is set to ${JSON.stringify(setting.out.replace(/\0$/, ""))}; this command leaves a hooks setting as it is`);
   const stat = statOf(folder);
   // A linked folder may be shared with other repositories.
@@ -116,7 +93,7 @@ export function installHooks(root, profile) {
       try { statSync(file); } catch (error) { if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw error; reasons.push(`${file} is a link to nothing`); }
     }
     // Names are compared without case, as a disk that ignores case finds them.
-    if (HOOKS.includes(name.toLowerCase()) && !(HOOKS.includes(name) && ours(file, script))) reasons.push(`${file} is there${whose(file, script)}`);
+    if (HOOKS.includes(name.toLowerCase()) && !(HOOKS.includes(name) && ours(file, script))) reasons.push(`${file} is there`);
   }
   if (reasons.length) return { state: "own", folder, wrote: [], reasons };
   const write = HOOKS.filter((name) => !names.includes(name));
@@ -124,6 +101,9 @@ export function installHooks(root, profile) {
   // Each file is made new, and what this run made is taken away again if a later step fails.
   const made = [];
   const madeDir = !stat;
+  // git's configuration may include a file in that folder: with the hooks written, it must read the same.
+  const settings = () => git(real, ["config", "--list", "--null"]).out;
+  const was = settings();
   try {
     if (madeDir) mkdirSync(folder);
     for (const name of write) {
@@ -132,12 +112,9 @@ export function installHooks(root, profile) {
       made.push(file);
       try { writeFileSync(handle, script); } finally { closeSync(handle); }
       chmodSync(file, 0o755);
-      if (!ours(file, script)) throw new Error(`hooks not installed: ${file} was written but is not as written, or not executable for this user`);
+      if (!ours(file, script)) throw new Error(`hooks not installed: ${file} was written but does not read back as written, or cannot run for this user`);
     }
-    // A file git's configuration includes could be one of these: git must still read its configuration, and still
-    // find no hooks setting, now that they are there.
-    git(real, ["config", "--list"]);
-    if (!hooksPath().status) throw new Error("hooks not installed: with the hooks written, git's configuration sets core.hooksPath");
+    if (settings() !== was) throw new Error("hooks not installed: with the hooks written, git's configuration reads differently");
   } catch (error) {
     const left = [];
     for (const file of made.reverse()) { try { unlinkSync(file); } catch { left.push(file); } }
