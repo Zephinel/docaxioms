@@ -187,7 +187,7 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 - 本仓库 `docaxioms.json` 不动；`package.json` 前进版本。
 - 实现（2026-12-12，AD-24）：措辞写进 GUIDE 现有的二级节（“Before work”的模式与开工核对；“Which document owns what”的 By 列、谁决定、必问清单、By 规则的作用域与“基线”“一批改动”的定义、模式的进入、切换与离开、交付与验收的三行；“Code pins…”指向 GARDEN；“Accept a change”的交付清单与 CI 跑 `check --require-base`；“The profile”的 `autonomy` 一行、确认放宽的规则、编号的 8 条底线与同批规则），GARDEN 写到期条件、只读会话与 `Garden:` 行，模板入口在首段后加条件句，两张决策表加 By 列，接入指南第 2、7、8 步按模式写。版本 0.1.0-alpha.1。新加 4 条测试（GUIDE 的 profile 表覆盖每个键、两种模式的允许行等于工具输出、两张决策表的表头与分隔行都是 6 格、模板入口第二段的条件句），都在 main 上失败。复审 5 轮，Pi 与 codex：第 1–3 轮的 P1 是 GUIDE 与检查的谓词不一致（谁能确认、By 的作用域、底线的范围）与规则之间的相互作用；第 3 轮起在复审说明里写明设计尺度（GUIDE 比检查严不算 P1，只有让读者照做会失败或承诺了不成立的保证才算）；第 5 轮两方都无 P1，其后按两方一致的两条 P2 与 P3 收了措辞。记录：[w17-review1.md](w17-review1.md) 到 [w17-review5.md](w17-review5.md)，[codex-w17-1.md](codex-w17-1.md) 到 [codex-w17-5.md](codex-w17-5.md)，[pi-w17-1.md](pi-w17-1.md) 到 [pi-w17-5.md](pi-w17-5.md)。不在本包：6 行验收单（W19）、钩子（W18）、必问清单的单次打印与 garden、日志的 aid（W15）；README 在字数预算上限，没加模式文字。
 
-**W18 钩子。** 完整实现 mode-agreed 第 4 节钩子一条，适用 balanced 与 delegated（AD-20）。测试：正常安装；`.git/hooks` 下已有同名钩子、`.githooks` 下钩子已存在、`core.hooksPath` 已指向别处，三种情况都不动并在验收单第 3 行写明；direct 不装。
+**W18 钩子。** 完整实现 mode-agreed 第 4 节钩子一条，适用三种模式：balanced 与 delegated 在模式生效后安装（AD-20）；direct 在接入时问 owner 一次，默认答案是装，owner 同意才装，不同意只给 README 的示例（AD-26，取代本节原来的“direct 不装”）。测试：正常安装；`.git/hooks` 下已有同名钩子、`.githooks` 下钩子已存在、`core.hooksPath` 已指向别处，三种情况都不动并写明（非 direct 写在验收单第 3 行，direct 写在日志）；direct 下 owner 同意才装、不同意不装。
 
 **W19 6 行验收单与两段式交付。** 完整实现 mode-agreed 第 5 节第 1 条（何时出、6 行各写什么、≤10 行不计第 5 行条目、无术语、写进日志当天并在对话给出）与第 6 节（交付不等于关闭、人说“不对”的三路、Not verified 积到 2–3 项问一句、沉默不算验收）；principle-agreed 第 3 节：6 行单只在非 direct，direct 下人当场实跑可一步验收，日常小维护不新增人的验收。收尾命令（deliver / accept）仍在依赖图第 5 步。
 
