@@ -1,41 +1,48 @@
-// Git hooks that run the check (mode-agreed §4, AD-20, AD-26, AD-27): `.githooks/pre-commit` and `pre-push`, tracked
-// by git, with `core.hooksPath` set in this repository. The agent runs it once the owner's row records balanced or
-// delegated mode, or under direct once the owner said yes. It never overwrites, and it turns no hook of the project
-// on or off: where the project has one, it changes nothing and says so. A hook is a reminder on this machine, not a gate.
-import { accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+// Git hooks that run the check (AD-20, AD-26, AD-27, AD-28): `pre-commit` and `pre-push` in git's own hooks folder of
+// the repository. The agent runs it once the owner's row records balanced or delegated mode, or under direct once
+// the owner said yes. It sets no git setting, so it turns no other hook on or off; it never overwrites, and it changes
+// nothing where those two hooks are there already or where git does not read its own hooks folder. A hook is a
+// reminder on this machine, not a gate.
+import { accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 import { modeAuthorized } from "./authority.mjs";
 import { project } from "./check.mjs";
 import { git, inGitRepo } from "./git.mjs";
-import { checkCommand } from "./manage.mjs";
 
-export const HOOKS_DIR = ".githooks";
 export const HOOKS = ["pre-commit", "pre-push"];
-
-// The names git runs a hook by (githooks(5)); a file of any other name in a hooks folder never runs.
-const HOOK_NAMES = new Set([
-  "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit", "prepare-commit-msg",
-  "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge", "pre-push", "pre-receive", "update",
-  "proc-receive", "post-receive", "post-update", "reference-transaction", "push-to-checkout", "pre-auto-gc",
-  "post-rewrite", "sendemail-validate", "fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist",
-  "p4-post-changelist", "p4-pre-submit", "post-index-change",
-]);
 // Where the file system has no executable bit, git runs a hook without one.
 const POSIX = process.platform !== "win32";
 
-/** What each hook holds: the check, run in the project's folder from the top of the work tree, where git runs hooks. */
-export const hookScript = (root, top) =>
-  `#!/bin/sh\n# Installed by docaxioms hooks: runs the check. A reminder, not a gate: --no-verify skips it.\n${checkCommand(root, top)}\n`;
+const quoted = (text) => `'${text.replace(/'/g, "'\\''")}'`;
+
+/**
+ * What each hook holds: from the top of the work tree, where git runs these hooks, the check in the project's folder.
+ * A work tree without the project, such as one on an older branch, is skipped with a note: every work tree of the
+ * repository shares git's hooks folder.
+ */
+export function hookScript(root, top) {
+  const rel = relative(top, root).split(sep).join("/");
+  const dir = quoted(rel ? `./${rel}` : ".");
+  return [
+    "#!/bin/sh",
+    "# Installed by docaxioms hooks: runs the check. A reminder, not a gate: --no-verify skips it.",
+    `dir=${dir}`,
+    'if [ ! -f "$dir/docaxioms.json" ]; then echo "docaxioms hooks: no $dir/docaxioms.json in this work tree; the check is skipped" >&2; exit 0; fi',
+    'cd "$dir" && npx --no-install docaxioms check',
+    "",
+  ].join("\n");
+}
 
 const statOf = (file) => { try { return lstatSync(file); } catch (error) { if (error.code === "ENOENT") return undefined; throw error; } };
 const listOf = (dir) => { try { return readdirSync(dir); } catch (error) { if (error.code === "ENOENT") return []; throw error; } };
-// A line git printed, without its line ending: a path may end in a space.
-const line = (out) => out.replace(/\n$/, "");
+/** A path git printed, without its line ending; one git could not print as UTF-8 is refused, not guessed. */
+const pathOf = (out, what) => {
+  const path = out.replace(/\n$/, "");
+  if (path.includes("�")) throw new Error(`hooks not installed: the path of ${what} is not valid UTF-8; nothing was changed`);
+  return path;
+};
 
-/**
- * A hook file of this command: a regular file, not a link, that runs, holding exactly `script`. Anything else under a
- * hook's name is the project's own.
- */
+/** A hook file of this command: a regular file, not a link, that runs, holding exactly `script`. */
 const ours = (file, script) => {
   const stat = statOf(file);
   const bytes = Buffer.from(script);
@@ -44,11 +51,10 @@ const ours = (file, script) => {
 };
 
 /**
- * Installs the hooks for the project at `root` with `profile`. Returns { state, wrote, set, reasons }: `installed`
- * when it wrote a hook or set `core.hooksPath`, `already` when both were in place, `own` when the project has hooks or
- * a hooks setting of its own (each reason names one) and nothing was changed. Throws, changing nothing, outside a git
- * work tree, where git ignores the hook files, and under balanced or delegated until a row of the owner records the
- * mode.
+ * Installs the hooks for the project at `root` with `profile`. Returns { state, folder, wrote, reasons }: `installed`
+ * when it wrote a hook, `already` when both were there as it writes them, `own` when the repository has hooks or a
+ * hooks setting of its own in the way (each reason names one) and nothing was changed. Throws, changing nothing,
+ * outside a git work tree, and under balanced or delegated until a row of the owner records the mode.
  */
 export function installHooks(root, profile) {
   const p = project(root, profile);
@@ -62,88 +68,49 @@ export function installHooks(root, profile) {
   }
   if (!inGitRepo(root)) throw new Error(`hooks not installed: ${root} is not in a git work tree`);
 
-  const top = line(git(root, ["rev-parse", "--show-toplevel"]).out);
-  const common = line(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).out);
-  const dir = join(top, HOOKS_DIR);
+  const top = realpathSync.native(pathOf(git(root, ["rev-parse", "--show-toplevel"]).out, "the work tree"));
+  const folder = join(resolve(root, pathOf(git(root, ["rev-parse", "--git-common-dir"]).out, "the repository")), "hooks");
   const script = hookScript(realpathSync.native(root), top);
-  const shown = (file) => relative(top, file).split(sep).join("/");
   const reasons = [];
 
-  // What setting core.hooksPath to .githooks reaches, by git's own rules: in every work tree of the repository, the
-  // hooks git runs there now (its effective setting, or git's own hooks folder when there is none), and the folders a
-  // relative .githooks then names: the top of the work tree for most hooks, the git folder for those a push runs
-  // (githooks(5)). Each hook there must be one this command wrote, or the project has its own. Names are compared
-  // without case, as a disk that ignores case finds them. An empty value is a value.
-  const setting = (at, scope = []) => {
-    const run = git(at, ["config", ...scope, "--null", "--get", "core.hooksPath"], [0, 1]);
-    return run.status ? undefined : run.out.replace(/\0$/, "");
-  };
-  const hookNames = (folder) => listOf(folder).filter((one) => HOOK_NAMES.has(one.toLowerCase())).sort();
-  // Each work tree git lists, with the folder it is at; a bare repository has none, and one whose folder is gone
-  // cannot run a hook.
-  const trees = git(root, ["worktree", "list", "--porcelain", "-z"]).out.split("\0\0")
-    .map((record) => record.split("\0").filter(Boolean))
-    .filter((fields) => fields[0]?.startsWith("worktree ") && !fields.includes("bare"))
-    .map((fields) => fields[0].slice("worktree ".length))
-    .filter((tree) => statOf(tree));
-  if (!trees.includes(top)) trees.unshift(top);
-  const local = setting(root, ["--local"]);
-  if (local !== undefined && local !== HOOKS_DIR) reasons.push(`core.hooksPath is set to ${JSON.stringify(local)} in this repository`);
-  const own = join(common, "hooks");
-  let unset = false;
-  const write = [];
-  const seen = new Set();
-  for (const tree of trees) {
-    const where = (path) => (tree === top ? shown(path) : `${path} (another work tree)`);
-    const path = setting(tree);
-    if (path !== undefined && path !== HOOKS_DIR) reasons.push(`core.hooksPath is set to ${JSON.stringify(path)}${tree === top ? "" : ` in the work tree ${tree}`}`);
-    if (path === undefined) unset = true;
-    const gitDir = line(git(tree, ["rev-parse", "--absolute-git-dir"]).out);
-    for (const base of [tree, gitDir, common]) {
-      const folder = join(base, HOOKS_DIR);
-      if (seen.has(folder)) continue;
-      seen.add(folder);
-      const stat = statOf(folder);
-      if (!stat) { if (folder === dir) write.push(...HOOKS); continue; }
-      if (!stat.isDirectory()) { reasons.push(`${where(folder)} is there and is not a folder of its own`); continue; }
-      const names = hookNames(folder);
-      for (const name of names) {
-        // This command's hooks are only ever at the top of a work tree, under their own names.
-        if (base === gitDir || base === common || !HOOKS.includes(name) || !ours(join(folder, name), script)) reasons.push(`${where(join(folder, name))} is there`);
-      }
-      if (folder === dir) write.push(...HOOKS.filter((name) => !names.includes(name)));
+  // With core.hooksPath set, in any of git's configuration levels, git does not read its own hooks folder here.
+  const setting = git(root, ["config", "--null", "--get", "core.hooksPath"], [0, 1]);
+  if (!setting.status) reasons.push(`core.hooksPath is set to ${JSON.stringify(setting.out.replace(/\0$/, ""))}, so git does not run the hooks in ${folder}`);
+  const stat = statOf(folder);
+  // A linked folder may be shared with other repositories.
+  if (stat && !stat.isDirectory()) reasons.push(`${folder} is ${stat.isSymbolicLink() ? "a link" : "not a folder"}`);
+  const names = stat?.isDirectory() ? listOf(folder).sort() : [];
+  for (const name of names) {
+    const file = join(folder, name);
+    // A link to nothing could lead to a hook this command makes, which would turn it on.
+    if (statOf(file)?.isSymbolicLink()) {
+      try { statSync(file); } catch (error) { if (error.code !== "ENOENT") throw error; reasons.push(`${file} is a link to nothing`); }
     }
+    // Names are compared without case, as a disk that ignores case finds them.
+    if (HOOKS.includes(name.toLowerCase()) && !(HOOKS.includes(name) && ours(file, script))) reasons.push(`${file} is there`);
   }
-  // git's own hooks folder is the repository's: a hook there of the same name is the project's in any case, and
-  // where a work tree has no setting, every hook there would be turned off.
-  for (const name of hookNames(own).filter((one) => unset || HOOKS.includes(one.toLowerCase()))) reasons.push(`${shown(join(own, name))} is there`);
-  if (reasons.length) return { state: "own", wrote: [], set: false, reasons: [...new Set(reasons)] };
-
-  // Files git ignores cannot be tracked, so a clone would not get them.
-  const files = HOOKS.map((name) => `${HOOKS_DIR}/${name}`);
-  const ignored = git(top, ["check-ignore", "--stdin", "-z"], [0, 1], files.map((one) => `${one}\0`).join("")).out.split("\0").filter(Boolean);
-  if (ignored.length) throw new Error(`hooks not installed: git ignores ${ignored.join(", ")}, so it cannot be committed; nothing was changed`);
+  if (reasons.length) return { state: "own", folder, wrote: [], reasons };
+  const write = HOOKS.filter((name) => !names.includes(name));
 
   // Each file is made new, and what this run made is taken away again if a later step fails.
   const made = [];
-  const madeDir = !statOf(dir);
+  const madeDir = !stat;
   try {
-    if (madeDir) mkdirSync(dir);
+    if (madeDir) mkdirSync(folder);
     for (const name of write) {
-      const file = join(dir, name);
+      const file = join(folder, name);
       const handle = openSync(file, "wx", 0o700);
       made.push(file);
       try { writeFileSync(handle, script); } finally { closeSync(handle); }
       chmodSync(file, 0o755);
+      if (!ours(file, script)) throw new Error(`hooks not installed: ${file} was written but cannot run here`);
     }
-    if (local !== HOOKS_DIR) git(root, ["config", "--local", "core.hooksPath", HOOKS_DIR]);
   } catch (error) {
     const left = [];
-    for (const file of made.reverse()) { try { unlinkSync(file); } catch { left.push(shown(file)); } }
-    if (madeDir) { try { rmdirSync(dir); } catch { left.push(HOOKS_DIR); } }
+    for (const file of made.reverse()) { try { unlinkSync(file); } catch { left.push(file); } }
+    if (madeDir) { try { rmdirSync(folder); } catch { left.push(folder); } }
     if (left.length) error.message += `; could not take away ${left.join(", ")}`;
     throw error;
   }
-  const wrote = made.map(shown);
-  return { state: wrote.length || local !== HOOKS_DIR ? "installed" : "already", wrote, set: local !== HOOKS_DIR, reasons: [] };
+  return { state: made.length ? "installed" : "already", folder, wrote: made, reasons: [] };
 }
