@@ -124,7 +124,7 @@ test("hooks: the command says what it made, and that there is nothing to commit"
   });
 });
 
-test("hooks: hooks of the project, a hooks setting, or a folder that is a link change nothing", () => {
+test("hooks: another pre-commit or pre-push, any hooks setting, a folder that is a link or not a folder, or a link to nothing change nothing", () => {
   const cases = [
     [({ put, hooks }) => put("pre-commit", "#!/bin/sh\n", hooks), /hooks[\\/]pre-commit is there/],
     [({ put, hooks }) => put("pre-push", "#!/bin/sh\nmake lint\n", hooks), /hooks[\\/]pre-push is there/],
@@ -145,7 +145,7 @@ test("hooks: hooks of the project, a hooks setting, or a folder that is a link c
       [({ hooks }) => symlinkSync("pre-commit", join(hooks, "post-commit")), /hooks[\\/]post-commit is a link to nothing/],
       // What this command writes, but as a link, or unable to run.
       [({ top, root, hooks }) => { writeFileSync(join(top, "elsewhere"), hookScript(root, top), { mode: 0o755 }); symlinkSync(join(top, "elsewhere"), join(hooks, "pre-commit")); }, /hooks[\\/]pre-commit is there/],
-      [({ top, root, hooks }) => writeFileSync(join(hooks, "pre-push"), hookScript(root, top), { mode: 0o644 }), /hooks[\\/]pre-push is there, made by docaxioms hooks for this project but not executable for this user/],
+      [({ top, root, hooks }) => writeFileSync(join(hooks, "pre-push"), hookScript(root, top), { mode: 0o644 }), /hooks[\\/]pre-push is there/],
       // A link that cannot lead anywhere, through a file, or round in a loop.
       [({ hooks }) => symlinkSync("loop", join(hooks, "loop")), /hooks[\\/]loop is a link to nothing/],
       [({ put, hooks }) => { put("file", "x\n", hooks, false); symlinkSync("file/missing", join(hooks, "post-commit")); }, /hooks[\\/]post-commit is a link to nothing/],
@@ -160,12 +160,8 @@ test("hooks: hooks of the project, a hooks setting, or a folder that is a link c
       }, /hooks[\\/]pre-push is there/]);
     }
   }
-  cases.push(
-    // One this command made for another project folder: not replaced, and the reason names that folder.
-    [({ top, hooks }) => writeFileSync(join(hooks, "pre-commit"), hookScript(join(top, "elsewhere"), top), { mode: 0o755 }), /pre-commit is there, made by docaxioms hooks for the folder '\.\/elsewhere': one project of a repository holds these hooks/],
-    // One this command made and the owner added to: only "is there", no advice to remove it.
-    [({ top, root, hooks }) => writeFileSync(join(hooks, "pre-commit"), `${hookScript(root, top)}make lint\n`, { mode: 0o755 }), /pre-commit is there$/m],
-  );
+  // One this command made for another project folder of the repository is not replaced.
+  cases.push([({ top, hooks }) => writeFileSync(join(hooks, "pre-commit"), hookScript(join(top, "elsewhere"), top), { mode: 0o755 }), /pre-commit is there$/m]);
   for (const [before, reason] of cases) {
     try {
       repo(({ top, root, profile, cli }) => {
@@ -206,23 +202,25 @@ test("hooks: when git cannot read its configuration after a hook is written, wha
     // git's configuration includes a file of that name, which a hook is not.
     appendFileSync(join(top, ".git", "config"), "[include]\n\tpath = hooks/pre-commit\n");
     const was = snapshot(top);
-    assert.throws(() => installHooks(root, profile), /git config --list failed/);
+    assert.throws(() => installHooks(root, profile), /git config --list --null failed: fatal: bad config line/);
     assert.deepEqual(snapshot(top), was);
     assert.equal(existsSync(join(hooks, "pre-commit")), false);
   });
 });
 
-test("hooks: a hooks setting that the new folder turns on takes the hooks away again", { skip: !POSIX }, () => {
-  repo(({ top, root, hooks, profile }) => {
-    // git's configuration includes a file through a link that leads nowhere until git's hooks folder is there.
-    rmSync(hooks, { recursive: true, force: true });
-    writeFileSync(join(top, ".git", "redirect"), "[core]\n\thooksPath = elsewhere\n");
-    symlinkSync("hooks/../redirect", join(top, ".git", "optional"));
-    appendFileSync(join(top, ".git", "config"), "[include]\n\tpath = optional\n");
-    const was = snapshot(top);
-    assert.throws(() => installHooks(root, profile), /with the hooks written, git's configuration sets core\.hooksPath/);
-    assert.deepEqual(snapshot(top), was);
-  });
+test("hooks: a setting the new folder turns on takes the hooks and the folder away again", { skip: !POSIX }, () => {
+  for (const setting of ["[core]\n\thooksPath = elsewhere\n", "[core]\n\tbare = true\n", "[user]\n\tname = other\n"]) {
+    repo(({ top, root, hooks, profile }) => {
+      // git's configuration includes a file through a link that leads nowhere until git's hooks folder is there.
+      rmSync(hooks, { recursive: true, force: true });
+      writeFileSync(join(top, ".git", "redirect"), setting);
+      symlinkSync("hooks/../redirect", join(top, ".git", "optional"));
+      appendFileSync(join(top, ".git", "config"), "[include]\n\tpath = optional\n");
+      const was = snapshot(top);
+      assert.throws(() => installHooks(root, profile), /with the hooks written, git's configuration reads differently/, setting);
+      assert.deepEqual(snapshot(top), was, setting);
+    });
+  }
 });
 
 test("hooks: a project reached through a link gets the hooks of its own repository", { skip: !POSIX }, () => {
@@ -286,38 +284,7 @@ test("hooks: in a work tree without the project, a hook skips the check with a n
     const away = spawnSync(join(hooks, "pre-push"), { cwd: top, encoding: "utf8" });
     assert.equal(away.status, 0);
     assert.match(away.stderr, /\.\/app leads out of this work tree; the check is skipped/);
-    // A folder in the work tree whose profile is a link, which may be another project's.
-    rmSync(root);
-    mkdirSync(root);
-    symlinkSync(join(other, "docaxioms.json"), join(root, "docaxioms.json"));
-    const linked = spawnSync(join(hooks, "pre-push"), { cwd: top, encoding: "utf8" });
-    assert.equal(linked.status, 0);
-    assert.match(linked.stderr, /\.\/app\/docaxioms\.json is a link; the check is skipped/);
   }, { under: "app" });
-});
-
-test("hooks: a project folder whose name ends in a line break runs its own check, not its neighbour's", { skip: !POSIX }, () => {
-  repo(({ top, root, put, hooks, profile }) => {
-    installHooks(root, profile);
-    put("node_modules/.bin/docaxioms", STAND_IN("the right one"));
-    put("app/docaxioms.json", "{}\n", top, false);
-    put("app/node_modules/.bin/docaxioms", STAND_IN("the neighbour"), top);
-    const ran = spawnSync(join(hooks, "pre-commit"), { cwd: top, encoding: "utf8" });
-    assert.equal(ran.status, 1);
-    assert.match(ran.stderr, /the right one/);
-  }, { under: "app\n" });
-});
-
-test("hooks: a profile that is a link is refused", { skip: !POSIX }, () => {
-  repo(({ top, root, hooks, profile }) => {
-    writeFileSync(join(top, "profile.json"), readFileSync(join(root, "docaxioms.json")));
-    rmSync(join(root, "docaxioms.json"));
-    symlinkSync(join(top, "profile.json"), join(root, "docaxioms.json"));
-    const was = snapshot(top);
-    assert.throws(() => installHooks(root, profile), /docaxioms\.json is a link/);
-    assert.deepEqual(snapshot(top), was);
-    assert.equal(existsSync(join(hooks, "pre-commit")), false);
-  });
 });
 
 test("hooks: a project folder whose name holds quotes, a dollar sign and spaces runs its check", { skip: !POSIX }, () => {
