@@ -347,9 +347,14 @@ inProject("paths are compared as written: a template path made a link to a docum
 
 inProject("without core.dir the steps that leave out the core say so, and the core's folder is not suggested", async ({ root, write, set, run }) => {
   write("src/a.mjs", "x\n");
+  write("AGENTS.md", "# Ours\n");
+  write("pkg/AGENTS.md", "# P\n\n[rules](../AGENTS.md)\n");
   init(root, null);
+  // With core.dir, each of the four steps has something to say.
+  let out = await run();
+  for (const code of ["suggest-path-prefixes", "suggest-code-extensions", "suggest-entries", "link-to-replaced"]) assert.equal(said(out, code).length, 1, code);
   set((p) => { delete p.core.dir; });
-  const out = await run();
+  out = await run();
   for (const code of ["suggest-path-prefixes", "suggest-code-extensions", "suggest-entries", "link-to-replaced"]) assert.deepEqual(said(out, code), [], code);
   const stopped = out.notes.filter((one) => one.includes("sets no core.dir")).map((one) => one.split(":")[0]).sort();
   assert.deepEqual(stopped, ["links to replaced paths", "suggested codeExtensions", "suggested entries", "suggested pathPrefixes"]);
@@ -400,6 +405,13 @@ test("the remote's default branch is suggested as the base when it is another", 
     const profile = () => JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8"));
     // No origin/HEAD yet: nothing is suggested.
     assert.deepEqual(said(await onboard(root, profile()), "suggest-base"), []);
+    // A ref's name may end in a character trim() would drop, or one a regular expression's dot does not match.
+    for (const tail of ["\u00a0", "\u2028"]) {
+      git("update-ref", `refs/remotes/origin/trunk${tail}`, "HEAD");
+      git("symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/trunk${tail}`);
+      assert.deepEqual(said(await onboard(root, profile()), "suggest-base").map((one) => one.split("set history.base to ")[1]), [JSON.stringify(`origin/trunk${tail}`)], JSON.stringify(tail));
+      git("update-ref", "-d", `refs/remotes/origin/trunk${tail}`);
+    }
     git("remote", "set-head", "origin", "trunk");
     assert.deepEqual(said(await onboard(root, profile()), "suggest-base"), [
       'docaxioms.json: the base is origin/main, but the remote\'s default branch is origin/trunk; set history.base to "origin/trunk"',
