@@ -35,7 +35,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `init <dir>` | Sets up a project; never overwrites its files. At a terminal it asks the mode, then the docs folder; `--mode`, `--docs` answer, `-d` skips. `--core` names its folder |
 | `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
 | `onboard` | Exits 1 while a mechanical step of the move is left or could not run, not for what it lists for the owner or suggests. `--guide` prints [how to move](src/onboarding.md). Writes nothing |
-| `hooks` | Adds git hooks that run the check; [when](src/onboarding.md) |
+| `hooks` | Adds git hooks; [when](src/onboarding.md) |
 
 All but `init` and `update` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, each `check` finding has a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each `core/` file; a local edit or another CLI version fails the check. A CLI run from a git checkout of docaxioms pins and compares its commit too. `update` makes a core checked out with CRLF LF again.
 
@@ -57,14 +57,14 @@ Every key is in [the profile](core/GUIDE.md#the-profile).
 
 - **A required CI check.** Require it for merging; it holds for the revision CI tested. Fetch enough history for the comparison base (`history.base`, `codeToDocs`); without it those checks only print a note, and `--require-base` fails. On the base branch itself the base is HEAD, so they compare nothing committed: they hold on pull requests.
 - **The project's verify command.** Call it from the task people and agents already run (`npm run check`, `make check`, …), so agents following `AGENTS.md` run it.
-- **A local hook, optional.** `docaxioms hooks` adds `pre-commit` and `pre-push` to git's hooks folder if nothing is in the way ([step 8](src/onboarding.md)). By hand, at the root:
+- **A local hook, optional.** `docaxioms hooks` adds `pre-commit` and `pre-push` to git's hooks folder if nothing is in the way ([step 8](src/onboarding.md)). By hand (`.git/hooks/pre-commit`, root project):
 
   ```sh
   #!/bin/sh
   npx --no-install docaxioms check
   ```
 
-  A reminder, not a gate: rerun `hooks` in each clone; `--no-verify` skips it, `check` reads the working tree, not the index, and without docaxioms for npx it stops a commit.
+  A reminder, not a gate: rerun `hooks` per clone; `--no-verify` skips it, `check` reads the working tree, not the index, and without docaxioms for npx it stops a commit.
 
 Never enforce with `--report`. Without a local install, `npx --no-install` can run a global or cached copy: the check fails if its version differs from the pinned one, not if only its build does.
 

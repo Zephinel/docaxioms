@@ -266,10 +266,10 @@ test("hooks: a linked work tree installs into the repository's hooks folder", ()
 test("hooks: in a work tree without the project, a hook skips the check with a note", { skip: !POSIX }, () => {
   repo(({ top, root, put, hooks, profile }) => {
     installHooks(root, profile);
-    put("node_modules/.bin/docaxioms", STAND_IN("ran in $(basename \"$PWD\")"));
+    put("node_modules/.bin/docaxioms", STAND_IN("ran in $(basename \"$PWD\") with $*"));
     const ran = spawnSync(join(hooks, "pre-push"), { cwd: top, encoding: "utf8" });
     assert.equal(ran.status, 1);
-    assert.match(ran.stderr, /ran in app/);
+    assert.equal(ran.stderr, `ran in app with check --root ${root}\n`);
     // As in a work tree on a branch that does not hold the project.
     rmSync(join(root, "docaxioms.json"));
     const skipped = spawnSync(join(hooks, "pre-push"), { cwd: top, encoding: "utf8" });
@@ -346,5 +346,5 @@ test("hooks: the onboarding guide says to ask the owner once under direct and in
   assert.match(part, /prints `hooks not installed: this repository has its own hooks or hooks setting` and says why, when [^\n]*\. Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet; under direct, in the log\./);
   // The README's local hook, which the guide shows after a no.
   const readme = readFileSync(fileURLToPath(new URL("../README.md", import.meta.url)), "utf8");
-  assert.match(readme, /\*\*A local hook, optional\.\*\* `docaxioms hooks` adds `pre-commit` and `pre-push` to git's hooks folder[^\n]*By hand, at the root:\n\n  ```sh\n  #!\/bin\/sh\n  npx --no-install docaxioms check\n  ```\n/);
+  assert.match(readme, /\*\*A local hook, optional\.\*\* `docaxioms hooks` adds `pre-commit` and `pre-push` to git's hooks folder[^\n]*By hand \(`\.git\/hooks\/pre-commit`, root project\):\n\n  ```sh\n  #!\/bin\/sh\n  npx --no-install docaxioms check\n  ```\n/);
 });
