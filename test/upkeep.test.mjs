@@ -529,3 +529,8 @@ test("blame numbers the log's lines as the file has them, whatever text conversi
   });
   counted(out);
 });
+
+test("the guide says that onboard prints the questions once, and only notes them without a base", () => {
+  const guide = readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8");
+  assert.match(guide, /In the change where balanced or delegated mode takes effect, `docaxioms onboard` prints these questions once, as the entry asks them; without a base it cannot tell that change, and only notes where they are\./);
+});

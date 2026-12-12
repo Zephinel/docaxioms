@@ -39,7 +39,7 @@ Documents are named here by their role. The profile says which file plays each r
   - overturning a decision of the owner.
 - **delegated**: the agent decides technical matters within the owner's delegation.
 
-In every mode these go back to the owner, in plain words and with a default answer: product intent, the user interface and the experience; where data is kept, whether it can be lost, exported or deleted; network, privacy, accounts, payment, releasing to others, and what cannot be undone; licences and outside liability; governance: the axioms, this guide, the mode, the delegation and the floors ([The profile](#the-profile) lists the floors). The test is whether it would make something the owner told users untrue.
+In every mode these go back to the owner, in plain words and with a default answer: product intent, the user interface and the experience; where data is kept, whether it can be lost, exported or deleted; network, privacy, accounts, payment, releasing to others, and what cannot be undone; licences and outside liability; governance: the axioms, this guide, the mode, the delegation and the floors ([The profile](#the-profile) lists the floors). The test is whether it would make something the owner told users untrue. In the change where balanced or delegated mode takes effect, `docaxioms onboard` prints these questions once, as the entry asks them; without a base it cannot tell that change, and only notes where they are.
 
 Ask once for a direction and its scope, then work within it: one recommendation and at most three real alternatives, in concepts the owner knows. An answer the owner did not understand is not consent (A0).
 
