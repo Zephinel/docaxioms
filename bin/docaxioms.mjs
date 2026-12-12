@@ -240,7 +240,8 @@ try {
   }
 
   if (command === "hooks") {
-    const { values } = parseArgs({ args: rest, options: { root: { type: "string", default: "." } } });
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { root: { type: "string", default: "." } } });
+    if (positionals.length) throw new Error(USAGE);
     const root = resolve(values.root);
     const { state, folder, wrote, reasons } = installHooks(root, loadProfile(root, { strict: true }));
     if (state === "own") {
@@ -295,7 +296,8 @@ try {
         console.log(`mode ${mode} is written in docaxioms.json and takes effect once a decision of the owner records it; until then the check fails. How: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
       }
       console.log("Nothing runs the check for you yet: call `docaxioms check` from the project's verify command, require it");
-      console.log("in CI, and optionally run it from a pre-push hook. \"Run the check\" in the docaxioms README says what each holds.");
+      console.log("in CI, and optionally from git hooks: docaxioms hooks installs them, once the owner agrees (onboard --guide, step 8).");
+      console.log("\"Run the check\" in the docaxioms README says what each holds.");
       console.log(`To move the project's own documents to docaxioms, read and follow: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
     } else {
       update(root, commit, { acceptAxioms: values["accept-axioms"] });

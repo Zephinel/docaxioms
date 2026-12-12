@@ -3,7 +3,7 @@
 // row records the mode; it sets no git setting, never overwrites, and turns no other hook on or off.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -126,10 +126,10 @@ test("hooks: the command says what it made, and that there is nothing to commit"
 
 test("hooks: hooks of the project, a hooks setting, or a folder that is a link change nothing", () => {
   const cases = [
-    [({ put, hooks }) => put("pre-commit", "#!/bin/sh\n", hooks), /hooks\/pre-commit is there/],
-    [({ put, hooks }) => put("pre-push", "#!/bin/sh\nmake lint\n", hooks), /hooks\/pre-push is there/],
+    [({ put, hooks }) => put("pre-commit", "#!/bin/sh\n", hooks), /hooks[\\/]pre-commit is there/],
+    [({ put, hooks }) => put("pre-push", "#!/bin/sh\nmake lint\n", hooks), /hooks[\\/]pre-push is there/],
     // A name that differs in case only: a disk that ignores case finds it under git's name.
-    [({ put, hooks }) => put("Pre-Commit", "#!/bin/sh\n", hooks), /hooks\/Pre-Commit is there/],
+    [({ put, hooks }) => put("Pre-Commit", "#!/bin/sh\n", hooks), /hooks[\\/]Pre-Commit is there/],
     // core.hooksPath set, at any level, to any value: git does not read its own folder then.
     [({ git }) => git("config", "core.hooksPath", "tools/hooks"), /core\.hooksPath is set to "tools\/hooks"/],
     [({ git }) => git("config", "core.hooksPath", ""), /core\.hooksPath is set to ""/],
@@ -142,12 +142,18 @@ test("hooks: hooks of the project, a hooks setting, or a folder that is a link c
       // The folder is a link, which may be shared with other repositories.
       [({ hooks, top }) => { rmSync(hooks, { recursive: true, force: true }); mkdirSync(join(top, "shared")); symlinkSync(join(top, "shared"), hooks); }, /hooks is a link/],
       // A link to nothing: making pre-commit would turn post-commit on.
-      [({ hooks }) => symlinkSync("pre-commit", join(hooks, "post-commit")), /hooks\/post-commit is a link to nothing/],
+      [({ hooks }) => symlinkSync("pre-commit", join(hooks, "post-commit")), /hooks[\\/]post-commit is a link to nothing/],
       // What this command writes, but as a link, or unable to run.
-      [({ top, root, hooks }) => { writeFileSync(join(top, "elsewhere"), hookScript(root, top), { mode: 0o755 }); symlinkSync(join(top, "elsewhere"), join(hooks, "pre-commit")); }, /hooks\/pre-commit is there/],
-      [({ top, root, hooks }) => writeFileSync(join(hooks, "pre-push"), hookScript(root, top), { mode: 0o644 }), /hooks\/pre-push is there/],
+      [({ top, root, hooks }) => { writeFileSync(join(top, "elsewhere"), hookScript(root, top), { mode: 0o755 }); symlinkSync(join(top, "elsewhere"), join(hooks, "pre-commit")); }, /hooks[\\/]pre-commit is there/],
+      [({ top, root, hooks }) => writeFileSync(join(hooks, "pre-push"), hookScript(root, top), { mode: 0o644 }), /hooks[\\/]pre-push is there/],
+      // A link that cannot lead anywhere, through a file.
+      [({ put, hooks }) => { put("file", "x\n", hooks, false); symlinkSync("file/missing", join(hooks, "post-commit")); }, /hooks[\\/]post-commit is a link to nothing/],
     );
+    // Executable by others only, not by this user.
+    if (process.getuid?.() !== 0) cases.push([({ top, root, hooks }) => writeFileSync(join(hooks, "pre-push"), hookScript(root, top), { mode: 0o641 }), /hooks[\\/]pre-push is there/]);
   }
+  // One this command made for another folder: not replaced, and the reason says how to go on.
+  cases.push([({ top, hooks }) => writeFileSync(join(hooks, "pre-commit"), hookScript(join(top, "elsewhere"), top), { mode: 0o755 }), /pre-commit is there, made by docaxioms hooks for another folder or version: remove it by hand/]);
   for (const [before, reason] of cases) {
     try {
       repo(({ top, root, profile, cli }) => {
@@ -181,6 +187,29 @@ test("hooks: hooks of this command that run for this user only are this command'
     for (const name of ["pre-commit", "pre-push"]) writeFileSync(join(hooks, name), hookScript(root, top), { mode: 0o700 });
     assert.deepEqual(installHooks(root, profile), { state: "already", folder: hooks, wrote: [], reasons: [] });
   });
+});
+
+test("hooks: when git cannot read its configuration after a hook is written, what was made is taken away", () => {
+  repo(({ top, root, hooks, profile }) => {
+    // git's configuration includes a file of that name, which a hook is not.
+    appendFileSync(join(top, ".git", "config"), "[include]\n\tpath = hooks/pre-commit\n");
+    const was = snapshot(top);
+    assert.throws(() => installHooks(root, profile), /git config --list failed/);
+    assert.deepEqual(snapshot(top), was);
+    assert.equal(existsSync(join(hooks, "pre-commit")), false);
+  });
+});
+
+test("hooks: a project reached through a link gets the hooks of its own repository", { skip: !POSIX }, () => {
+  repo(({ top, root, hooks, profile }) => {
+    const link = join(dirname(top), "link");
+    symlinkSync(root, link);
+    const outside = snapshot(dirname(top));
+    assert.equal(installHooks(link, profile).folder, hooks);
+    assert.ok(existsSync(join(hooks, "pre-commit")));
+    const now = snapshot(dirname(top));
+    assert.deepEqual(Object.keys(now).filter((file) => !(file in outside)).sort(), [join(hooks, "pre-commit"), join(hooks, "pre-push")]);
+  }, { under: "app" });
 });
 
 test("hooks: a hooks folder git has not made is made, and an error that stops it leaves nothing", { skip: !POSIX || process.getuid?.() === 0 }, () => {
@@ -223,10 +252,29 @@ test("hooks: in a work tree without the project, a hook skips the check with a n
     const skipped = spawnSync(join(hooks, "pre-push"), { cwd: top, encoding: "utf8" });
     assert.equal(skipped.status, 0);
     assert.match(skipped.stderr, /no \.\/app\/docaxioms\.json in this work tree; the check is skipped/);
+    // A folder of that name that leads to another project, out of the work tree.
+    const other = join(dirname(top), "other");
+    mkdirSync(other);
+    writeFileSync(join(other, "docaxioms.json"), "{}\n");
+    rmSync(root, { recursive: true });
+    symlinkSync(other, root);
+    const away = spawnSync(join(hooks, "pre-push"), { cwd: top, encoding: "utf8" });
+    assert.equal(away.status, 0);
+    assert.match(away.stderr, /\.\/app leads out of this work tree; the check is skipped/);
   }, { under: "app" });
 });
 
-test("hooks: a repository whose folder ends in a space, with the project in a folder that starts with one", () => {
+test("hooks: a project folder whose name holds quotes, a dollar sign and spaces runs its check", { skip: !POSIX }, () => {
+  repo(({ top, root, put, hooks, profile }) => {
+    installHooks(root, profile);
+    put("node_modules/.bin/docaxioms", STAND_IN("ran in $(basename \"$PWD\")"));
+    const ran = spawnSync(join(hooks, "pre-commit"), { cwd: top, encoding: "utf8" });
+    assert.equal(ran.status, 1);
+    assert.match(ran.stderr, /ran in it's "\$app" x/);
+  }, { under: `it's "$app" x` });
+});
+
+test("hooks: a repository whose folder ends in a space, with the project in a folder that starts with one", { skip: !POSIX }, () => {
   repo(({ top, root, hooks, profile }) => {
     assert.equal(installHooks(root, profile).state, "installed");
     assert.match(readFileSync(join(hooks, "pre-commit"), "utf8"), /\ndir='\.\/ app'\n/);
@@ -248,6 +296,14 @@ test("hooks: under balanced or delegated, none until a row of the owner records 
   }
 });
 
+test("hooks: the command takes no other word", () => {
+  repo(({ root }) => {
+    const run = spawnSync(process.execPath, [BIN, "hooks", "--root", root, "extra"], { encoding: "utf8" });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /^usage:/);
+  });
+});
+
 test("hooks: outside git, none", () => {
   repo(({ top, root, profile, cli }) => {
     assert.throws(() => installHooks(root, profile), /not in a git work tree/);
@@ -258,14 +314,14 @@ test("hooks: outside git, none", () => {
   }, { inGit: false });
 });
 
-test("hooks: the onboarding guide asks the owner once under direct, installs only after a yes, and says where a refusal is written down", () => {
+test("hooks: the onboarding guide says to ask the owner once under direct and install only after a yes, and where a refusal is written down", () => {
   const guide = onboardingGuide();
   const part = guide.slice(guide.indexOf("## 8."));
   assert.match(part, /`npx --no-install docaxioms hooks` writes `pre-commit` and `pre-push` into git's own hooks folder of the repository, which git does not track, and changes no git setting\./);
   assert.match(part, /- Under balanced or delegated, run it once the owner's row records the mode; before that it refuses\./);
   assert.match(part, /- Under direct, ask the owner once, with yes as the default answer: "[^"]+\?" Run it only after a yes\. After a no, install nothing; show the owner the local hook in "Run the check" instead\./);
-  assert.match(part, /prints `hooks not installed: this repository has its own hooks or hooks setting` and says why\. Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet; under direct, in the log\./);
+  assert.match(part, /prints `hooks not installed: this repository has its own hooks or hooks setting` and says why, when [^\n]*\. Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet; under direct, in the log\./);
   // The README's local hook, which the guide shows after a no.
   const readme = readFileSync(fileURLToPath(new URL("../README.md", import.meta.url)), "utf8");
-  assert.match(readme, /\*\*A local hook, optional\.\*\* `docaxioms hooks` adds `pre-commit` and `pre-push` to git's hooks folder[^\n]*\n\n  ```sh\n  #!\/bin\/sh\n  npx --no-install docaxioms check\n  ```\n/);
+  assert.match(readme, /\*\*A local hook, optional\.\*\* `docaxioms hooks` adds `pre-commit` and `pre-push` to git's hooks folder[^\n]*By hand, at the root:\n\n  ```sh\n  #!\/bin\/sh\n  npx --no-install docaxioms check\n  ```\n/);
 });
