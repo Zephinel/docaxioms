@@ -12,7 +12,7 @@ import test from "node:test";
 import { check, mappedChanges } from "../src/check.mjs";
 import { onboard } from "../src/onboard.mjs";
 
-const GARDEN = "whether gardening is due: 10 or more commits touched code since the log's latest Garden: line, or one check reported findings for 3 or more codeToDocs mappings";
+const GARDEN = "gardening falls due after 10 commits that touch code since the log's latest Garden: line (from the first commit if there is none), or when one check reports findings for 3 or more codeToDocs mappings";
 const LOGGED = "a decision new since the base is named in the log";
 const GUIDE = "# Guide\n";
 const BIN = new URL("../bin/docaxioms.mjs", import.meta.url).pathname;

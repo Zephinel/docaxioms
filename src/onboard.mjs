@@ -373,10 +373,9 @@ function budgetFailures(p) {
 }
 
 /**
- * Files the base tracked whose content git no longer tracks anywhere, but which lie on disk where git ignores them: a
- * folder moved into history by the file system and then added leaves out what .gitignore matches (A5: do not lose text).
- * A file moved by git stays tracked, and one deleted outright is not on disk; neither is this. A file is matched by its
- * text and its name. Without a base, nothing
+ * Files the base tracked at a path the index no longer has, whose text lies on disk under the same name where git
+ * ignores it: a folder moved into history by the file system and then added leaves out what .gitignore matches (A5: do
+ * not lose text). A file moved by git stays tracked, and one deleted outright is not on disk; neither is this. Without a base, nothing
  * is compared, as the checks that compare with one say already.
  */
 function untrackedFailures(p) {
@@ -384,7 +383,10 @@ function untrackedFailures(p) {
   const { state, base } = p.baseline();
   if (state === "none") return [];
   // "<mode> <blob> <stage>\t<path>" from ls-files, "<mode> blob <blob>\t<path>" from ls-tree: the blob is field `at`.
-  const entry = (line, at) => ({ head: line.slice(0, line.indexOf("\t")), blob: line.slice(0, line.indexOf("\t")).split(" ")[at], path: line.slice(line.indexOf("\t") + 1) });
+  const entry = (line, at) => {
+    const tab = line.indexOf("\t");
+    return { head: line.slice(0, tab), blob: line.slice(0, tab).split(" ")[at], path: line.slice(tab + 1) };
+  };
   // What git tracks now, by path: a file moved by git is tracked at its new path, so it is not among the ignored ones.
   const paths = new Set(git(p.root, ["ls-files", "-z", "--stage"]).out.split("\0").filter(Boolean).map((line) => entry(line, 1).path));
   // The same text may have been at more than one path.
@@ -400,7 +402,9 @@ function untrackedFailures(p) {
   const ignored = git(p.root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"]).out.split("\0")
     .filter((file) => file && !/[\r\n]/.test(file) && names.has(basename(file)));
   if (!ignored.length) return [];
-  const hashes = git(p.root, ["hash-object", "--stdin-paths"], [0], `${ignored.join("\n")}\n`).out.split("\n");
+  // hash-object reads the paths it is given on its input from the repository's top, not from the project's folder.
+  const prefix = git(p.root, ["rev-parse", "--show-prefix"]).out.replace(/\n$/, "");
+  const hashes = git(p.root, ["hash-object", "--stdin-paths"], [0], `${ignored.map((file) => prefix + file).join("\n")}\n`).out.split("\n");
   return ignored.flatMap((file, at) => {
     const was = gone.get(hashes[at])?.find((path) => basename(path) === basename(file));
     return was ? [failure("untracked", `${file}: holds what ${was} held, which the base tracked, but git ignores it here, so it is no longer tracked; add it with git add -f, so that its text is not lost`, file)] : [];
