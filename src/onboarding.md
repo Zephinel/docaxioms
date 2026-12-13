@@ -126,7 +126,7 @@ Once the base has a usable profile, `check` also names, as review aids, what wea
 
 ## 8. Report to the owner
 
-A pass shows that structure and settings are as expected. It does not show that what you moved is right. Give the owner: (A6)
+A pass shows that structure and settings are as expected. It does not show that what you moved is right. Give the owner the items below. Under balanced or delegated, give them on the acceptance sheet that "Accept a change" in `GUIDE.md` describes, at the end of this step once hooks are installed or refused: the first item on its line 1, the third on its line 3, the fourth on its line 2. (A6)
 
 - The first line of `onboard`: what was renamed and where it is now.
 - The lines of step 7 that still wait.
@@ -141,7 +141,5 @@ Git hooks can run it too, before each commit and push. `npx --no-install docaxio
 - Under direct, ask the owner once, with yes as the default answer: "Install git hooks that run the check before each commit and push?" Run it only after a yes. After a no, install nothing; show the owner the local hook in "Run the check" instead.
 - It never overwrites and turns no other hook on or off. Hooks it made for this project as it writes them count as installed. It changes nothing, prints `hooks not installed: this repository has its own hooks or hooks setting` and says why, when another `pre-commit` or `pre-push` is there (one project of a repository holds these hooks), `core.hooksPath` is set to any value, an empty one too, the folder is a link or not a folder, or a link in it leads to nothing. Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet; under direct, in the log.
 - A hook is a reminder on this machine, not a gate: `--no-verify` skips it, a failed check or no docaxioms for npx to find stops the commit or push, and npx may run a global or cached copy instead of the project's. (A0, A6)
-
-Under balanced or delegated, once hooks are installed or refused, give the acceptance sheet that "Accept a change" in `GUIDE.md` describes in place of this list. (A0)
 
 To audit what descriptions say, run `npx --no-install docaxioms garden` for the list, and follow `GARDEN.md`. (A6)
