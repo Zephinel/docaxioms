@@ -1367,7 +1367,7 @@ const CHECKS = [
   },
 
   {
-    name: "whether gardening is due: 10 or more commits touched code since the log's latest Garden: line, or one check reported findings for 3 or more codeToDocs mappings",
+    name: "gardening falls due after 10 commits that touch code since the log's latest Garden: line (from the first commit if there is none), or when one check reports findings for 3 or more codeToDocs mappings",
     axioms: "A0, A1, A6",
     level: "aid",
     run: gardenDue,

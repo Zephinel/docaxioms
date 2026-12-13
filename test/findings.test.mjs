@@ -136,7 +136,7 @@ test("each check of its own says how many objects it looked at", async () => {
     "the code the base's checks read is still read: no code extension removed, none of it ignored": 0,
     "under balanced or delegated mode, a relaxation the agent records does not come in the change that edits what it lets through": 0,
     "code changed, but the documents mapped to it did not": 1,
-    "whether gardening is due: 10 or more commits touched code since the log's latest Garden: line, or one check reported findings for 3 or more codeToDocs mappings": 1,
+    "gardening falls due after 10 commits that touch code since the log's latest Garden: line (from the first commit if there is none), or when one check reports findings for 3 or more codeToDocs mappings": 1,
     "a decision new since the base is named in the log": 0,
     "current descriptions narrate past changes": 3,
     own: undefined,

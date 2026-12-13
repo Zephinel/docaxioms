@@ -1227,7 +1227,50 @@ inProject("a file the base tracked, now on disk where git ignores it, fails onbo
   const found = await lost();
   assert.deepEqual(found.map((one) => one.file).sort(), ["docs/history/reviews/copy.log", "docs/history/reviews/run.log"]);
   assert.match(found.find((one) => one.file.endsWith("run.log")).message, /holds what docs\/reviews\/run\.log held/);
+  // Committed, the same.
+  git("commit", "-qm", "move");
+  assert.deepEqual((await lost()).map((one) => one.file).sort(), ["docs/history/reviews/copy.log", "docs/history/reviews/run.log"]);
   // Added after all: nothing to report.
   git("add", "-f", "docs/history/reviews/run.log", "docs/history/reviews/copy.log");
   assert.deepEqual(await lost(), []);
+  // An ignored file with the name of one that is gone, but other text, is not that file.
+  writeFileSync(at("docs/history/reviews/gone.log"), "other\n");
+  assert.deepEqual(await lost(), []);
+});
+
+// The same, for a project in a folder of its repository: paths are the project's, and a file of the same name at the
+// top of the repository, with other text, is not read in its place.
+test("a file the base tracked, now ignored on disk, fails onboard in a project inside a repository", async () => {
+  const top = mkdtempSync(join(tmpdir(), "docaxioms-"));
+  const root = join(top, "app");
+  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+  const write = (file, text) => {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), text);
+  };
+  try {
+    mkdirSync(root);
+    execFileSync("git", ["init", "-q"], { cwd: top });
+    init(root, null);
+    const profile = JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8"));
+    profile.history.base = "base";
+    write("docaxioms.json", JSON.stringify(profile));
+    write(".gitignore", "*.log\n");
+    write("docs/reviews/run.log", "a run\n");
+    writeFileSync(join(top, "run.log"), "not the run\n");
+    mkdirSync(join(top, "docs/history/reviews"), { recursive: true });
+    writeFileSync(join(top, "docs/history/reviews/run.log"), "not the run\n");
+    git("add", "-A");
+    git("add", "-f", "docs/reviews/run.log");
+    git("commit", "-qm", "base");
+    git("branch", "base");
+    mkdirSync(join(root, "docs/history/reviews"), { recursive: true });
+    renameSync(join(root, "docs/reviews/run.log"), join(root, "docs/history/reviews/run.log"));
+    git("add", "-A");
+    const found = (await onboard(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")))).failing
+      .filter((one) => one.code === "untracked" || one.code === "check-not-run");
+    assert.deepEqual(found.map((one) => `${one.code} ${one.file}`), ["untracked docs/history/reviews/run.log"]);
+  } finally {
+    rmSync(top, { recursive: true, force: true });
+  }
 });
