@@ -1,5 +1,5 @@
 # Hands the package to npm when the maintainer runs it from main with the version in package.json and an npm tag.
-# npm knows this workflow by its GitHub identity (OIDC, npm's trusted publishing), so no npm token is kept anywhere.
+# npm knows this workflow by its GitHub identity (OIDC, npm's trusted publishing): no npm token in the repository or here.
 # It only stages: the version becomes public once the maintainer approves it at npm, with two-factor authentication.
 name: release
 
@@ -30,11 +30,10 @@ jobs:
       contents: read
       id-token: write
     steps:
+      # In the shell: GitHub's expressions compare strings without case.
       - name: From main only
-        if: github.ref != 'refs/heads/main'
         run: |
-          echo "::error::Run it from main, not $GITHUB_REF"
-          exit 1
+          if [ "$GITHUB_REF" != refs/heads/main ]; then echo "::error::Run it from main, not $GITHUB_REF"; exit 1; fi
       - uses: actions/checkout@v4
       # Nothing is installed: what runs beside the identity is Node.js and its npm. This Node's npm can stage.
       - uses: actions/setup-node@v4
@@ -46,12 +45,13 @@ jobs:
         run: |
           have=$(node -p 'require("./package.json").version')
           if [ "$have" != "$VERSION" ]; then echo "::error::package.json has $have, not $VERSION"; exit 1; fi
+      # The newest run of check.yml on a push to main for this commit: a pull request's run tests another commit.
       - name: The check passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow check.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
-          if [ "$passed" -eq 0 ]; then echo "::error::check has not passed on $GITHUB_SHA"; exit 1; fi
+          conclusion=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow check.yml --event push --branch main --commit "$GITHUB_SHA" --limit 1 --json conclusion --jq '.[0].conclusion // "none"')
+          if [ "$conclusion" != success ]; then echo "::error::check on main has not passed on $GITHUB_SHA ($conclusion)"; exit 1; fi
       - name: Stage
         env:
           TAG: ${{ inputs.tag }}
