@@ -375,8 +375,8 @@ function budgetFailures(p) {
 /**
  * Files the base tracked at a path the index no longer has, whose text lies on disk under the same name where git
  * ignores it: a folder moved into history by the file system and then added leaves out what .gitignore matches (A5: do
- * not lose text). A file moved by git stays tracked, and one deleted outright is not on disk; neither is this. Without a base, nothing
- * is compared, as the checks that compare with one say already.
+ * not lose text). A file moved by git stays tracked, and one deleted outright is not on disk; neither is this.
+ * Without a base, nothing is compared, as the checks that compare with one say already.
  */
 function untrackedFailures(p) {
   if (!inGitRepo(p.root)) return [];
@@ -403,7 +403,7 @@ function untrackedFailures(p) {
     .filter((file) => file && !/[\r\n]/.test(file) && names.has(basename(file)));
   if (!ignored.length) return [];
   // hash-object reads the paths it is given on its input from the repository's top, not from the project's folder.
-  const prefix = git(p.root, ["rev-parse", "--show-prefix"]).out.replace(/\n$/, "");
+  const prefix = git(p.root, ["rev-parse", "--show-prefix"]).out.replace(/\r?\n$/, "");
   const hashes = git(p.root, ["hash-object", "--stdin-paths"], [0], `${ignored.map((file) => prefix + file).join("\n")}\n`).out.split("\n");
   return ignored.flatMap((file, at) => {
     const was = gone.get(hashes[at])?.find((path) => basename(path) === basename(file));

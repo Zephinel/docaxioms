@@ -1,6 +1,6 @@
 # W20：Dex 副本上 direct / balanced / delegated 三组对照
 
-Status: open (W20 发现的两项待修；试跑本身已做完)
+Status: done (W20；试跑做完，发现的两项 2026-12-13 已修，见文末补记)
 
 工作包 W20（[modes-impl.md](modes-impl.md) 第 3 节）：balanced-agreed 第 6 节的三组对照与 principle-agreed 第 5 节的“direct 在同一版工具上重跑”。2026-12-13 跑完。
 
