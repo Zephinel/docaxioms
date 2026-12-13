@@ -133,4 +133,13 @@ A pass shows that structure and settings are as expected. It does not show that 
 - What you did not move, and what you were not sure of.
 - What to check by sample: the rules in `AGENTS.md` against the retired file, and the facts you wrote as current.
 
-Then make the check run by itself: in the project's verify command and in CI; under balanced or delegated, CI runs `docaxioms check --require-base`, as "Accept a change" in `GUIDE.md` says. "Run the check" in the README of the docaxioms package says what each holds. To audit what descriptions say, run `npx --no-install docaxioms garden` for the list, and follow `GARDEN.md`. (A6)
+Then make the check run by itself: in the project's verify command and in CI; under balanced or delegated, CI runs `docaxioms check --require-base`, as "Accept a change" in `GUIDE.md` says. "Run the check" in the README of the docaxioms package says what each holds.
+
+Git hooks can run it too, before each commit and push. `npx --no-install docaxioms hooks` writes `pre-commit` and `pre-push` into git's own hooks folder of the repository, which git does not track, and changes no git setting. Work trees of the repository that use that folder share the hooks; one whose `core.hooksPath` names another folder runs none of them. Each hook runs the check of the project folder the command was run for, and skips a work tree where that folder or its `docaxioms.json` is missing, or the folder leads out of the work tree. There is nothing to commit; in each new clone, run the command again.
+
+- Under balanced or delegated, run it once the owner's row records the mode; before that it refuses.
+- Under direct, ask the owner once, with yes as the default answer: "Install git hooks that run the check before each commit and push?" Run it only after a yes. After a no, install nothing; show the owner the local hook in "Run the check" instead.
+- It never overwrites and turns no other hook on or off. Hooks it made for this project as it writes them count as installed. It changes nothing, prints `hooks not installed: this repository has its own hooks or hooks setting` and says why, when another `pre-commit` or `pre-push` is there (one project of a repository holds these hooks), `core.hooksPath` is set to any value, an empty one too, the folder is a link or not a folder, or a link in it leads to nothing. Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet; under direct, in the log.
+- A hook is a reminder on this machine, not a gate: `--no-verify` skips it, a failed check or no docaxioms for npx to find stops the commit or push, and npx may run a global or cached copy instead of the project's. (A0, A6)
+
+To audit what descriptions say, run `npx --no-install docaxioms garden` for the list, and follow `GARDEN.md`. (A6)
