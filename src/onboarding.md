@@ -126,7 +126,7 @@ Once the base has a usable profile, `check` also names, as review aids, what wea
 
 ## 8. Report to the owner
 
-A pass shows that structure and settings are as expected. It does not show that what you moved is right. Give the owner the items below. Under balanced or delegated, give them on the acceptance sheet that "Accept a change" in `GUIDE.md` describes, at the end of this step once hooks are installed or refused: the first item on its line 1, the third on its line 3, the fourth on its line 2. (A6)
+A pass shows that structure and settings are as expected. It does not show that what you moved is right. Give the owner the items below. Under balanced or delegated, give them on the acceptance sheet that "Accept a change" in `GUIDE.md` describes, at the end of this step once hooks are installed or refused: the first item on its line 1, what you did not move on its line 3, what you were not sure of on its line 6, as a question with a default answer, the fourth on its line 2. (A6)
 
 - The first line of `onboard`: what was renamed and where it is now.
 - The lines of step 7 that still wait.
