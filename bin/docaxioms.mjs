@@ -6,12 +6,14 @@
 //   docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
 //   docaxioms update <project> [--accept-axioms]
 //   docaxioms onboard [--root <dir> | --guide]
+//   docaxioms hooks  [--root <dir>]
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { initAnswers } from "../src/ask.mjs";
 import { check, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
+import { HOOKS, installHooks } from "../src/hooks.mjs";
 import { checkCommand, init, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
@@ -23,7 +25,8 @@ const USAGE = `usage:
   docaxioms garden [--root <dir>] [--json]
   docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
   docaxioms update <project> [--accept-axioms]
-  docaxioms onboard [--root <dir> | --guide]`;
+  docaxioms onboard [--root <dir> | --guide]
+  docaxioms hooks  [--root <dir>]`;
 
 function loadProfile(root, { strict = false } = {}) {
   const file = join(root, "docaxioms.json");
@@ -236,6 +239,25 @@ try {
     process.exit(failing.length ? 1 : 0);
   }
 
+  if (command === "hooks") {
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { root: { type: "string", default: "." } } });
+    if (positionals.length) throw new Error(USAGE);
+    const root = resolve(values.root);
+    const { state, folder, wrote, reasons } = installHooks(root, loadProfile(root, { strict: true }));
+    if (state === "own") {
+      // The line for the owner: line 3 of the acceptance sheet, or the log under direct.
+      console.log("hooks not installed: this repository has its own hooks or hooks setting");
+      for (const reason of reasons) console.log(`  ${reason}`);
+      console.log("nothing was changed");
+    } else if (state === "already") {
+      console.log(`hooks already installed: ${HOOKS.join(" and ")} in ${folder} run the check`);
+    } else {
+      for (const file of wrote) console.log(`made ${file}`);
+      console.log("Nothing to commit: run docaxioms hooks again in each new clone. A hook is a reminder, not a gate: --no-verify skips it; a failed check, or no docaxioms for npx to find, stops the commit or push");
+    }
+    process.exit(0);
+  }
+
   if (command === "init" || command === "update") {
     const { values, positionals } = parseArgs({
       args: rest,
@@ -274,7 +296,8 @@ try {
         console.log(`mode ${mode} is written in docaxioms.json and takes effect once a decision of the owner records it; until then the check fails. How: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
       }
       console.log("Nothing runs the check for you yet: call `docaxioms check` from the project's verify command, require it");
-      console.log("in CI, and optionally run it from a pre-push hook. \"Run the check\" in the docaxioms README says what each holds.");
+      console.log("in CI, and optionally from git hooks: docaxioms hooks installs them, once the owner agrees (onboard --guide, step 8).");
+      console.log("\"Run the check\" in the docaxioms README says what each holds.");
       console.log(`To move the project's own documents to docaxioms, read and follow: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
     } else {
       update(root, commit, { acceptAxioms: values["accept-axioms"] });

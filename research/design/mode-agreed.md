@@ -7,7 +7,7 @@
 来源：[mode-brief1.md](mode-brief1.md) 到 [mode-brief20.md](mode-brief20.md)，两方各轮答复（agy-mode*、pi-mode*）。第 7 轮是合并稿，第 8 轮是定稿稿；第 9–19 轮逐条并入两方给出的失败输入，第 12 轮起两方没有方向分歧，只剩精确化；第 20–21 轮两方确认全文（第 21 轮 agy 一致，Pi 的唯一条件——写时 gate 的“改回”统一成“改动”——已照改）。下文只写定下的；被推翻的写法只留在各轮记录里（A4）。最后一节“实现注”是落地时照做的细节，不是设计取舍。
 
 ## 0. owner 已决定与发布
-- 钩子（owner 2026-12-01）：委托模式下允许 agent 安装钩子，但不覆盖已有的；直管模式维持“只给示例、不加安装命令”。钩子是本机便利，不是门禁：`core.hooksPath` 不进仓库、不进 CI，新克隆要重设；CI 的 `check --require-base` 才是硬门禁。
+- 钩子（owner 2026-12-01；装法与直管一句已被 AD-26、AD-27、AD-28 取代：命令 `docaxioms hooks` 写进 git 自己的钩子目录，不设 `core.hooksPath`，见 modes-impl W18）：委托模式下允许 agent 安装钩子，但不覆盖已有的；直管模式维持“只给示例、不加安装命令”。钩子是本机便利，不是门禁：`core.hooksPath` 不进仓库、不进 CI，新克隆要重设；CI 的 `check --require-base` 才是硬门禁。
 - 同一次发版一起发布：profile 的 `autonomy` 键（`direct` / `delegated`，缺省 `direct`）、GUIDE 的相关句子、`By` 列、`Garden:` 行格式。core 新句只描述规则，不引决策号、不提工具（禁词测试）；写进现有二级节，不新增二级节（AD-18）。本仓库的 core/ 是源：改 GUIDE、GARDEN 时前进 package.json 的版本；本仓库 docaxioms.json 只钉公理、不动。项目侧由 `docaxioms update` 一次重算 `core.files` 与 `core.version`。本仓库与模板的决策表表头、分隔行同时补第 6 格。
 
 ## 1. 角色
@@ -52,7 +52,7 @@
 - 写明挡不住的：分两次提交先放宽、后改内容；本地无法证明作者（A6）；语义漂移只能被点名。承诺是“隐藏被挡住，漂移被点名”，不是“文档一定不过时”。
 
 ## 4. 时机
-- 钩子：`init` 不写；委托生效那一步由 agent 写受 git 跟踪的 `.githooks/pre-commit`、`pre-push` 并设 `core.hooksPath`；已指向别处、`.git/hooks` 下已有同名钩子、或 `.githooks/pre-commit`、`pre-push` 已存在时不动，验收单第 3 行写“钩子没装：这个项目有自己的钩子”。
+- 钩子（本条的写法已被 AD-28 取代，见第 0 节）：`init` 不写；委托生效那一步由 agent 写受 git 跟踪的 `.githooks/pre-commit`、`pre-push` 并设 `core.hooksPath`；已指向别处、`.git/hooks` 下已有同名钩子、或 `.githooks/pre-commit`、`pre-push` 已存在时不动，验收单第 3 行写“钩子没装：这个项目有自己的钩子”。
 - `check --require-base` 只看能不能核对，不看检查是 gate 还是 aid：需要基线的检查（含离开委托的 gate、底线 4、6 自己解析的基线，与 aid 的 codeToDocs）即使没有对象也解析一次，逐项回报 `degraded`（哪个 base、原因；按 base 去重、顺序稳定，`codeToDocs[].base` 自成一项）；任一非空即 FAIL，一项都没有就 PASS 并出 note；退化同时进 notes，该行打 note。
 - 开工核对与交付清单在 impact 落地前写降级路径（先用 codeToDocs 的 aid）。
 - garden：（按 principle-agreed 第 2 节第 4 条，阈值 aid 三种模式都有；下面“只在有效 delegated”一语已被取代）只在有效 delegated 且到阈值时出 aid——日志最新一条 `Garden:` 行（没有则从第一个提交起）之后触及代码路径的提交数 ≥ 10，或当次 codeToDocs 报出的映射数 ≥ 3；不建状态文件。由一个新开的只读会话做，报告里写明是 agent 自己跑的。
