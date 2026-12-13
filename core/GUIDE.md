@@ -88,7 +88,7 @@ When it stops describing the present: move what is still true to the document th
 - From the entry point, a reader finds what the software does now without opening research or history (A3).
 - Entry documents stay concise routing maps: put detail in dedicated documents and link to them (M4).
 
-The acceptance sheet is how the agent reports to the owner under balanced or delegated mode, and only: when the agent finishes a move to docaxioms, when an item is delivered, when a question that goes back to the owner comes up, and when an audit finds code that disagrees with a decision of the owner. Give it in the conversation and write it in the log's entry for the day. Apart from what line 5 copies, it takes at most ten lines, in plain words, without terms the owner does not know. Number its six lines (A0, A6):
+The acceptance sheet is how the agent reports to the owner under balanced or delegated mode, and only: when the agent has done its part of a move to docaxioms, when an item is delivered, when a question that goes back to the owner comes up, and when an audit finds code that disagrees with a decision of the owner. Give it in the conversation and write it in the log's entry for the day. It takes at most ten lines, not counting the entries under line 5, and apart from what line 5 copies it is in plain words, without terms the owner does not know. Number its six lines (A0, A6):
 
 1. What is done: the items delivered.
 2. Where the owner is to try it.

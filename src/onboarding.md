@@ -142,6 +142,6 @@ Git hooks can run it too, before each commit and push. `npx --no-install docaxio
 - It never overwrites and turns no other hook on or off. Hooks it made for this project as it writes them count as installed. It changes nothing, prints `hooks not installed: this repository has its own hooks or hooks setting` and says why, when another `pre-commit` or `pre-push` is there (one project of a repository holds these hooks), `core.hooksPath` is set to any value, an empty one too, the folder is a link or not a folder, or a link in it leads to nothing. Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet; under direct, in the log.
 - A hook is a reminder on this machine, not a gate: `--no-verify` skips it, a failed check or no docaxioms for npx to find stops the commit or push, and npx may run a global or cached copy instead of the project's. (A0, A6)
 
-Under balanced or delegated, once hooks are installed or refused, give this report as the acceptance sheet that "Accept a change" in `GUIDE.md` describes. (A0)
+Under balanced or delegated, once hooks are installed or refused, give the acceptance sheet that "Accept a change" in `GUIDE.md` describes in place of this list. (A0)
 
 To audit what descriptions say, run `npx --no-install docaxioms garden` for the list, and follow `GARDEN.md`. (A6)
