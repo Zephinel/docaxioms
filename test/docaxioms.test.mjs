@@ -723,7 +723,7 @@ test("the guide defines the acceptance sheet: six numbered lines, under balanced
   assert.match(lines[5], /default answer/);
 });
 
-test("each \"line N of the acceptance sheet\" in the package's files names a line the guide defines", () => {
+test("each \"line N of the acceptance sheet\" in the README and under bin, core, src and templates names a line the guide defines", () => {
   const { lines } = acceptanceSheet();
   const files = [fileURLToPath(new URL("../README.md", import.meta.url)), ...["bin", "core", "src", "templates"].flatMap((dir) => readdirSync(new URL(`../${dir}`, import.meta.url), { recursive: true, withFileTypes: true })
     .filter((one) => one.isFile()).map((one) => join(one.parentPath, one.name)))];
