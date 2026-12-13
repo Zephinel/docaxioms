@@ -1,0 +1,60 @@
+# Hands the package to npm when the maintainer runs it from main with the version in package.json and an npm tag.
+# npm knows this workflow by its GitHub identity (OIDC, npm's trusted publishing), so no npm token is kept anywhere.
+# It only stages: the version becomes public once the maintainer approves it at npm, with two-factor authentication.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to release, as in package.json
+        type: string
+        required: true
+      tag:
+        description: The npm tag, such as alpha or latest
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release
+
+jobs:
+  stage:
+    name: Stage ${{ inputs.version }} as ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: From main only
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run it from main, not $GITHUB_REF"
+          exit 1
+      - uses: actions/checkout@v4
+      # Nothing is installed: what runs beside the identity is Node.js and its npm. This Node's npm can stage.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: The version is package.json's
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          have=$(node -p 'require("./package.json").version')
+          if [ "$have" != "$VERSION" ]; then echo "::error::package.json has $have, not $VERSION"; exit 1; fi
+      - name: The check passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow check.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          if [ "$passed" -eq 0 ]; then echo "::error::check has not passed on $GITHUB_SHA"; exit 1; fi
+      - name: Stage
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          npm stage publish . --tag "$TAG"
+          echo "Staged. Approve it under **Staged Packages** on [npmjs.com](https://www.npmjs.com)." >> "$GITHUB_STEP_SUMMARY"
