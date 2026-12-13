@@ -1196,3 +1196,38 @@ test("an agent file in a folder that cannot be listed is not given a guessed nam
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// W20: a folder moved into history with plain file moves and `git add -A` leaves behind what .gitignore matches: the
+// base tracked it, the disk still holds it, and git no longer does. onboard names it; a move git records, or a file
+// deleted outright, is not this.
+inProject("a file the base tracked, now on disk where git ignores it, fails onboard", async ({ root, at, write, run, set }) => {
+  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+  init(root, null);
+  set((p) => { p.history.base = "base"; });
+  write(".gitignore", "*.log\n");
+  write("docs/reviews/run.log", "a run\n");
+  write("docs/reviews/kept.log", "kept\n");
+  write("docs/reviews/gone.log", "gone\n");
+  // The same text as a file git still tracks after the move: lost all the same.
+  write("docs/reviews/copy.log", "kept\n");
+  git("init", "-q");
+  git("add", "-A");
+  git("add", "-f", "docs/reviews/run.log", "docs/reviews/kept.log", "docs/reviews/gone.log", "docs/reviews/copy.log");
+  git("commit", "-qm", "base");
+  git("branch", "base");
+  const lost = async () => (await run()).failing.filter((one) => one.code === "untracked");
+  assert.deepEqual(await lost(), []);
+  // Moved by git: still tracked. Deleted: not on disk. Moved by the file system and added: ignored, so no longer tracked.
+  mkdirSync(at("docs/history/reviews"), { recursive: true });
+  git("mv", "docs/reviews/kept.log", "docs/history/reviews/kept.log");
+  git("rm", "-q", "docs/reviews/gone.log");
+  renameSync(at("docs/reviews/run.log"), at("docs/history/reviews/run.log"));
+  renameSync(at("docs/reviews/copy.log"), at("docs/history/reviews/copy.log"));
+  git("add", "-A");
+  const found = await lost();
+  assert.deepEqual(found.map((one) => one.file).sort(), ["docs/history/reviews/copy.log", "docs/history/reviews/run.log"]);
+  assert.match(found.find((one) => one.file.endsWith("run.log")).message, /holds what docs\/reviews\/run\.log held/);
+  // Added after all: nothing to report.
+  git("add", "-f", "docs/history/reviews/run.log", "docs/history/reviews/copy.log");
+  assert.deepEqual(await lost(), []);
+});
