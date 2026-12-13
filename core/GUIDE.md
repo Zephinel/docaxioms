@@ -88,16 +88,16 @@ When it stops describing the present: move what is still true to the document th
 - From the entry point, a reader finds what the software does now without opening research or history (A3).
 - Entry documents stay concise routing maps: put detail in dedicated documents and link to them (M4).
 
-The acceptance sheet is how the agent reports to the owner under balanced or delegated mode: when a move to docaxioms is reported, when an item is delivered, when a question that goes back to the owner comes up, and when an audit finds code that disagrees with a decision of the owner. Give it in the conversation and write it in the log's entry for the day. Apart from the lines under line 5, it takes at most ten lines, in plain words, without terms the owner does not know. Number its six lines (A0, A6):
+The acceptance sheet is how the agent reports to the owner under balanced or delegated mode, and only: when the agent finishes a move to docaxioms, when an item is delivered, when a question that goes back to the owner comes up, and when an audit finds code that disagrees with a decision of the owner. Give it in the conversation and write it in the log's entry for the day. Apart from what line 5 copies, it takes at most ten lines, in plain words, without terms the owner does not know. Number its six lines (A0, A6):
 
 1. What is done: the items delivered.
 2. Where the owner is to try it.
-3. What was not run to confirm it, hooks not installed among them, and why.
+3. What was not run to confirm it, and why; hooks not installed are named here too.
 4. What the agent decided that the owner will notice: at most three.
-5. Which checks were loosened or changed: the lines `docaxioms onboard` prints for line 5, or "none".
+5. Which checks were loosened or changed: a copy of what `docaxioms onboard` prints for line 5, its first line included.
 6. What the owner is to decide: at most three, each with a default answer, or "none".
 
-When two or three items wait under Not verified, end the sheet with one question about them. Under direct there is no sheet: the log says what was run and what was not, and the owner is shown the lines that wait for a confirmation.
+When two or three items wait under Not verified, end the sheet with one question about them. Under direct there is no sheet: the log says what was run and what was not, and the owner is shown what `docaxioms onboard` prints for line 5.
 
 When an item closes, look through the documents it touched for what is false, broken, said twice, or finished. Verify each finding against the code before you change anything (A0, A1).
 
