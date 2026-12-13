@@ -716,7 +716,7 @@ function acceptanceSheet() {
 test("the guide defines the acceptance sheet: six numbered lines, under balanced or delegated mode", () => {
   const { intro, lines } = acceptanceSheet();
   assert.equal(lines.length, 6);
-  assert.match(intro, /balanced or delegated/);
+  assert.match(intro, /^The acceptance sheet is how the agent reports to the owner under balanced or delegated mode, and only:/);
   // What other places send to a line by number: hooks not installed to line 3, onboard's output to line 5.
   assert.match(lines[2], /hooks/);
   assert.match(lines[4], /docaxioms onboard/);
@@ -725,8 +725,9 @@ test("the guide defines the acceptance sheet: six numbered lines, under balanced
 
 test("every line of the acceptance sheet that the package names by number is one the guide defines", () => {
   const { lines } = acceptanceSheet();
-  const files = ["README.md", "bin/docaxioms.mjs", "templates/AGENTS.md", ...["core", "src"].flatMap((dir) => readdirSync(new URL(`../${dir}`, import.meta.url)).map((name) => `${dir}/${name}`))];
-  const named = files.flatMap((file) => [...readFileSync(new URL(`../${file}`, import.meta.url), "utf8").matchAll(/line (\d+) of the acceptance sheet/g)].map(([, n]) => ({ file, n: Number(n) })));
+  const files = ["README.md", ...["bin", "core", "src", "templates"].flatMap((dir) => readdirSync(new URL(`../${dir}`, import.meta.url), { recursive: true, withFileTypes: true })
+    .filter((one) => one.isFile()).map((one) => join(one.parentPath, one.name)))];
+  const named = files.flatMap((file) => [...readFileSync(file.startsWith("/") ? file : new URL(`../${file}`, import.meta.url), "utf8").matchAll(/line (\d+) of the acceptance sheet/gi)].map(([, n]) => ({ file, n: Number(n) })));
   assert.ok(named.some(({ n }) => n === 3) && named.some(({ n }) => n === 5), JSON.stringify(named));
   assert.deepEqual(named.filter(({ n }) => n < 1 || n > lines.length), []);
 });
