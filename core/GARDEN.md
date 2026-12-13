@@ -15,7 +15,7 @@ Under direct mode the owner runs it, or has the agent run it. Under balanced or 
 
 - **Audit only K3 descriptions and the stage card.** Leave `AXIOMS.lock.md`, active owner decisions (K2), dated logs (K1), and the history folder (K1) untouched unless reporting a contradiction to the owner (A0, A5).
 - **Never guess behaviour from prose.** Verify every claim against source code, tests, or a dated run (A0, A1).
-- **Never silently change intent.** When code and an owner decision disagree, report the discrepancy as a defect to resolve with the owner; do not rewrite the decision to match the code. Under balanced or delegated mode, report it on line 6 of the acceptance sheet that "Accept a change" in [`GUIDE.md`](GUIDE.md#accept-a-change) describes (A0).
+- **Never silently change intent.** When code and an owner decision disagree, report the discrepancy as a defect to resolve with the owner; do not rewrite the decision to match the code. Under balanced or delegated mode, the working session reports it on line 6 of the acceptance sheet that "Accept a change" in [`GUIDE.md`](GUIDE.md#accept-a-change) describes (A0).
 
 ## Steps
 
