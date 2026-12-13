@@ -1215,7 +1215,8 @@ inProject("a file the base tracked, now on disk where git ignores it, fails onbo
   git("add", "-f", "docs/reviews/run.log", "docs/reviews/kept.log", "docs/reviews/gone.log", "docs/reviews/copy.log");
   git("commit", "-qm", "base");
   git("branch", "base");
-  const lost = async () => (await run()).failing.filter((one) => one.code === "untracked");
+  // A step that could not run is not "nothing found".
+  const lost = async () => (await run()).failing.filter((one) => one.code === "untracked" || one.code === "check-not-run");
   assert.deepEqual(await lost(), []);
   // Moved by git: still tracked. Deleted: not on disk. Moved by the file system and added: ignored, so no longer tracked.
   mkdirSync(at("docs/history/reviews"), { recursive: true });
@@ -1270,6 +1271,11 @@ test("a file the base tracked, now ignored on disk, fails onboard in a project i
     const found = (await onboard(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")))).failing
       .filter((one) => one.code === "untracked" || one.code === "check-not-run");
     assert.deepEqual(found.map((one) => `${one.code} ${one.file}`), ["untracked docs/history/reviews/run.log"]);
+    // With nothing of that name at the top of the repository, the same: the file is read from the project's folder.
+    rmSync(join(top, "docs"), { recursive: true });
+    const again = (await onboard(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")))).failing
+      .filter((one) => one.code === "untracked" || one.code === "check-not-run");
+    assert.deepEqual(again.map((one) => `${one.code} ${one.file}`), ["untracked docs/history/reviews/run.log"]);
   } finally {
     rmSync(top, { recursive: true, force: true });
   }
