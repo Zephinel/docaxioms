@@ -703,6 +703,34 @@ test("the template entry asks the owner first under balanced or delegated mode, 
   assert.match(second, /Under balanced, also ask before an architectural choice, and leave every looser setting to the owner\./);
 });
 
+// W19: the acceptance sheet. Other files send lines to it by number; the guide is where its lines are defined.
+function acceptanceSheet() {
+  const guide = parseMarkdown(readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8")).tree.children;
+  const at = guide.findIndex((node) => node.type === "paragraph" && /^The acceptance sheet\b/.test(toString(node)));
+  assert.notEqual(at, -1, "the guide has a paragraph that starts with \"The acceptance sheet\"");
+  const list = guide[at + 1];
+  assert.ok(list?.type === "list" && list.ordered && list.start === 1, "a numbered list follows it");
+  return { intro: toString(guide[at]), lines: list.children.map((item) => toString(item)) };
+}
+
+test("the guide defines the acceptance sheet: six numbered lines, under balanced or delegated mode", () => {
+  const { intro, lines } = acceptanceSheet();
+  assert.equal(lines.length, 6);
+  assert.match(intro, /balanced or delegated/);
+  // What other places send to a line by number: hooks not installed to line 3, onboard's output to line 5.
+  assert.match(lines[2], /hooks/);
+  assert.match(lines[4], /docaxioms onboard/);
+  assert.match(lines[5], /default answer/);
+});
+
+test("every line of the acceptance sheet that the package names by number is one the guide defines", () => {
+  const { lines } = acceptanceSheet();
+  const files = ["README.md", "bin/docaxioms.mjs", "templates/AGENTS.md", ...["core", "src"].flatMap((dir) => readdirSync(new URL(`../${dir}`, import.meta.url)).map((name) => `${dir}/${name}`))];
+  const named = files.flatMap((file) => [...readFileSync(new URL(`../${file}`, import.meta.url), "utf8").matchAll(/line (\d+) of the acceptance sheet/g)].map(([, n]) => ({ file, n: Number(n) })));
+  assert.ok(named.some(({ n }) => n === 3) && named.some(({ n }) => n === 5), JSON.stringify(named));
+  assert.deepEqual(named.filter(({ n }) => n < 1 || n > lines.length), []);
+});
+
 // Defects 6, 28 and 34: a decision number inside a longer name, agent files the budget missed, and a drive read as an address.
 inProject("a decision number inside a longer name cites nothing, and a landing must name its decision itself", async ({ root, at, profile }) => {
   init(root, "c1");

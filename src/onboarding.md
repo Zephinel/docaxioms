@@ -133,6 +133,8 @@ A pass shows that structure and settings are as expected. It does not show that 
 - What you did not move, and what you were not sure of.
 - What to check by sample: the rules in `AGENTS.md` against the retired file, and the facts you wrote as current.
 
+Under balanced or delegated, give it as the acceptance sheet that "Accept a change" in `GUIDE.md` describes; the lines of step 7 that wait are its line 5. (A0)
+
 Then make the check run by itself: in the project's verify command and in CI; under balanced or delegated, CI runs `docaxioms check --require-base`, as "Accept a change" in `GUIDE.md` says. "Run the check" in the README of the docaxioms package says what each holds.
 
 Git hooks can run it too, before each commit and push. `npx --no-install docaxioms hooks` writes `pre-commit` and `pre-push` into git's own hooks folder of the repository, which git does not track, and changes no git setting. Work trees of the repository that use that folder share the hooks; one whose `core.hooksPath` names another folder runs none of them. Each hook runs the check of the project folder the command was run for, and skips a work tree where that folder or its `docaxioms.json` is missing, or the folder leads out of the work tree. There is nothing to commit; in each new clone, run the command again.
