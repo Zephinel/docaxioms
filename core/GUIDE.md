@@ -61,7 +61,7 @@ Keeping documents current without loosening a check needs nobody's decision, and
 | A step is finished | The log | One short entry under the date: what was run, and what was not; the id of each decision made in it. | A1, A2 |
 | Something is to be done | The plan | One item, which links to its research. | M1 |
 | Research starts for an open item | 1. The research folder<br>2. The plan | A note with `Status: open (<item>)` under its title, and in its open item a link to that note itself. A link to the folder does not count. | M4 |
-| An item is delivered to the owner | 1. The stage card<br>2. The plan | Under Not verified: what was verified, what was not run, and what the owner is to try. In the plan, end the item with `(delivered <date>)`; keep the item and its research. Under direct, an item the owner runs and accepts at once, or one the agent verified itself, goes straight to the next row. Upkeep of documents is not delivered. | A1, A6 |
+| An item is delivered to the owner | 1. The stage card<br>2. The plan | Under Not verified: what was verified, what was not run, and what the owner is to try. In the plan, end the item with `(delivered <date>)`; keep the item and its research. Under direct, an item the owner runs and accepts at once, or one the agent verified itself, goes straight to the next row. Under balanced or delegated, give the [acceptance sheet](#accept-a-change). Upkeep of documents is not delivered. | A0, A1, A6 |
 | An item is accepted or dropped | 1. The plan<br>2. Its research<br>3. The stage card<br>4. The log | Delete the item. Move what is still true to the document that owns it. Move the research to history. Clear its lines under Not verified. In the log: accepted by the owner, verified by the agent under direct, or dropped and why. Silence, or a new request, is not acceptance: when two or three items wait, ask once. | M3, A5, A6 |
 | The owner says a delivered item is wrong | By its cause | A bug: no decision; fix it, check the description and add a test, or first make the description say what it does and add an item to fix it. Intent the item missed: a new row of the owner, a conflicting row of the agent superseded. A requirement overturned: a new row of the owner, the old one superseded, the description rewritten. | A0, A1, A5 |
 | What is active or next | The stage card | Rewrite it, short. Leave out commit ids, counts and ranges: another document owns them. | A3, A4 |
@@ -87,6 +87,17 @@ When it stops describing the present: move what is still true to the document th
 - An anchor is a heading's, or the name of an `<a id>` or `<a name>`; other tags give none. One in a heading or in a paragraph with text names that heading's section or that block. One on its own names the next block with something to see, past other anchors and comments and inside the same list item or quote; when that block is a heading, its section. Within a document, a name, read without case, names one place (A2, A4).
 - From the entry point, a reader finds what the software does now without opening research or history (A3).
 - Entry documents stay concise routing maps: put detail in dedicated documents and link to them (M4).
+
+The acceptance sheet is how the agent reports to the owner under balanced or delegated mode: when a move to docaxioms is reported, when an item is delivered, when a question that goes back to the owner comes up, and when an audit finds code that disagrees with a decision of the owner. Give it in the conversation and write it in the log's entry for the day. Apart from the lines under line 5, it takes at most ten lines, in plain words, without terms the owner does not know. Number its six lines (A0, A6):
+
+1. What is done: the items delivered.
+2. Where the owner is to try it.
+3. What was not run to confirm it, hooks not installed among them, and why.
+4. What the agent decided that the owner will notice: at most three.
+5. Which checks were loosened or changed: the lines `docaxioms onboard` prints for line 5, or "none".
+6. What the owner is to decide: at most three, each with a default answer, or "none".
+
+When two or three items wait under Not verified, end the sheet with one question about them. Under direct there is no sheet: the log says what was run and what was not, and the owner is shown the lines that wait for a confirmation.
 
 When an item closes, look through the documents it touched for what is false, broken, said twice, or finished. Verify each finding against the code before you change anything (A0, A1).
 
