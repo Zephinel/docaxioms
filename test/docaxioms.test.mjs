@@ -703,6 +703,35 @@ test("the template entry asks the owner first under balanced or delegated mode, 
   assert.match(second, /Under balanced, also ask before an architectural choice, and leave every looser setting to the owner\./);
 });
 
+// W19: the acceptance sheet. Other files send lines to it by number; the guide is where its lines are defined.
+function acceptanceSheet() {
+  const guide = parseMarkdown(readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8")).tree.children;
+  const at = guide.findIndex((node) => node.type === "paragraph" && /^The acceptance sheet\b/.test(toString(node)));
+  assert.notEqual(at, -1, "the guide has a paragraph that starts with \"The acceptance sheet\"");
+  const list = guide[at + 1];
+  assert.ok(list?.type === "list" && list.ordered && list.start === 1, "a numbered list follows it");
+  return { intro: toString(guide[at]), lines: list.children.map((item) => toString(item)) };
+}
+
+test("the guide defines the acceptance sheet: six numbered lines, under balanced or delegated mode", () => {
+  const { intro, lines } = acceptanceSheet();
+  assert.equal(lines.length, 6);
+  assert.match(intro, /^The acceptance sheet is how the agent reports to the owner under balanced or delegated mode, and only:/);
+  // What other places send to a line by number: hooks not installed to line 3, onboard's output to line 5.
+  assert.match(lines[2], /hooks/);
+  assert.match(lines[4], /docaxioms onboard/);
+  assert.match(lines[5], /default answer/);
+});
+
+test("each \"line N of the acceptance sheet\" in the README and under bin, core, src and templates names a line the guide defines", () => {
+  const { lines } = acceptanceSheet();
+  const files = [fileURLToPath(new URL("../README.md", import.meta.url)), ...["bin", "core", "src", "templates"].flatMap((dir) => readdirSync(new URL(`../${dir}`, import.meta.url), { recursive: true, withFileTypes: true })
+    .filter((one) => one.isFile()).map((one) => join(one.parentPath, one.name)))];
+  const named = files.flatMap((file) => [...readFileSync(file, "utf8").matchAll(/line (\d+) of the acceptance sheet/gi)].map(([, n]) => ({ file, n: Number(n) })));
+  assert.ok(named.some(({ n }) => n === 3) && named.some(({ n }) => n === 5), JSON.stringify(named));
+  assert.deepEqual(named.filter(({ n }) => n < 1 || n > lines.length), []);
+});
+
 // Defects 6, 28 and 34: a decision number inside a longer name, agent files the budget missed, and a drive read as an address.
 inProject("a decision number inside a longer name cites nothing, and a landing must name its decision itself", async ({ root, at, profile }) => {
   init(root, "c1");
