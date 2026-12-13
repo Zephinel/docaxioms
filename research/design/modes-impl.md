@@ -206,6 +206,8 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
 
 **W20 对照。** 完整实现 balanced-agreed 第 6 节对照一条与 principle-agreed 第 5 节“direct 重跑”。
 
+- 实现（2026-12-13）：三份 Dex 新副本，docaxioms 0.1.0-alpha.2 从 npm 安装（AD-29 的工作流发布），接入 agent 都是 Pi，owner 答复由 Claude 原话转回。三组都交付，`onboard`、`check`、`npm test` 都通过，都没有自行放宽；balanced、delegated 都给了 6 行验收单，delegated 的底线 6 挡下一条放宽并写在单上。发现要修的两项：garden 到期提示的检查名与明细相反；搬进 history 时被 `.gitignore` 吞掉的受跟踪文件检查看不到（balanced 组丢了 123 个证据日志）。数据、五项观察与抽检见 [dex-w20-record.md](dex-w20-record.md)。
+
 ## 4. 合入顺序
 - 第 2 阶段：W1 → W2 → W3 → W4 → W5 → W6 → W7 → W8 → W9（串行：都改同一批文件）。
 - 第 3 阶段：W10 → W11 → W12 → W13 → W14 → W16 → W17 → W15 → W18 → W19 → W20。W17 的措辞先作为一条 owner 决定定下；W15 在 W17 之后（依赖日志格式）。
