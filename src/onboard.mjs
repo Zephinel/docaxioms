@@ -372,6 +372,45 @@ function budgetFailures(p) {
   return [...said.values()];
 }
 
+/**
+ * Files the base tracked at a path the index no longer has, whose text lies on disk under the same name where git
+ * ignores it: a folder moved into history by the file system and then added leaves out what .gitignore matches (A5: do
+ * not lose text). A file moved by git stays tracked, and one deleted outright is not on disk; neither is this.
+ * Without a base, nothing is compared, as the checks that compare with one say already.
+ */
+function untrackedFailures(p) {
+  if (!inGitRepo(p.root)) return [];
+  const { state, base } = p.baseline();
+  if (state === "none") return [];
+  // "<mode> <blob> <stage>\t<path>" from ls-files, "<mode> blob <blob>\t<path>" from ls-tree: the blob is field `at`.
+  const entry = (line, at) => {
+    const tab = line.indexOf("\t");
+    return { head: line.slice(0, tab), blob: line.slice(0, tab).split(" ")[at], path: line.slice(tab + 1) };
+  };
+  // What git tracks now, by path: a file moved by git is tracked at its new path, so it is not among the ignored ones.
+  const paths = new Set(git(p.root, ["ls-files", "-z", "--stage"]).out.split("\0").filter(Boolean).map((line) => entry(line, 1).path));
+  // The same text may have been at more than one path.
+  const gone = new Map();
+  for (const line of git(p.root, ["ls-tree", "-r", "-z", base, "--", "."]).out.split("\0")) {
+    const { head, blob, path } = entry(line, 2);
+    if (!/^100(?:644|755) blob /.test(`${head} `)) continue;
+    if (!paths.has(path)) gone.set(blob, [...(gone.get(blob) ?? []), path]);
+  }
+  if (!gone.size) return [];
+  // Only a file named as one that is gone is hashed. A name with a line break cannot be passed to git one per line.
+  const names = new Set([...gone.values()].flat().map((path) => basename(path)));
+  const ignored = git(p.root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"]).out.split("\0")
+    .filter((file) => file && !/[\r\n]/.test(file) && names.has(basename(file)));
+  if (!ignored.length) return [];
+  // hash-object reads the paths it is given on its input from the repository's top, not from the project's folder.
+  const prefix = git(p.root, ["rev-parse", "--show-prefix"]).out.replace(/\r?\n$/, "");
+  const hashes = git(p.root, ["hash-object", "--stdin-paths"], [0], `${ignored.map((file) => prefix + file).join("\n")}\n`).out.split("\n");
+  return ignored.flatMap((file, at) => {
+    const was = gone.get(hashes[at])?.find((path) => basename(path) === basename(file));
+    return was ? [failure("untracked", `${file}: holds what ${was} held, which the base tracked, but git ignores it here, so it is no longer tracked; add it with git add -f, so that its text is not lost`, file)] : [];
+  });
+}
+
 const suggestion = (code, message, file, line) => ({ code, message, ...(file !== undefined && { file }), ...(line !== undefined && { line }) });
 const quoted = (values) => values.map((one) => JSON.stringify(one)).join(", ");
 const files = (count) => `${count} ${count === 1 ? "file" : "files"}`;
@@ -611,6 +650,7 @@ export async function onboard(root, given) {
     run("archives", records, () => archiveFailures(p, replaced), { needsInit: true }),
     run("coverage", [...records, ["entries"], ["reachable"], ["card", "file"], ["research"]], () => coverageFailures(p, replaced), { needsInit: true }),
     run("budgets", [...docs, ["budgets"]], () => budgetFailures(p)),
+    run("files the base tracked", [["history", "base"]], () => untrackedFailures(p)),
   ].flatMap((one) => one ?? []);
   // Suggestions, and what the profile turns on beyond the template: read only, never a failure. One that cannot be
   // worked out says so in a note, and nothing is suggested for it.
