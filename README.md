@@ -84,7 +84,7 @@ npm ci
 npm run check
 ```
 
-While docaxioms is in development, `npm run check` runs the tests, which hold this repository's links, paths, commands and axiom pin, then reports the rest of its own check; it must pass in CI to merge. Agents start from [`AGENTS.md`](AGENTS.md). A change to `core/AXIOMS.lock.md` follows that file's own "Changing this file" and updates its pin in `docaxioms.json` in the same commit.
+`npm run check` runs the tests (links, paths, commands, axiom pin), then its own check; CI must pass to merge. Releases: the `release` workflow, by npm's trusted publishing; the maintainer approves each at npm (AD-29). Agents start from [`AGENTS.md`](AGENTS.md). A change to `core/AXIOMS.lock.md` follows its "Changing this file" and updates its pin in `docaxioms.json` in the same commit.
 
 | Part | What it is |
 |---|---|
