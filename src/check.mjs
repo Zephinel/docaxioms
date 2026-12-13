@@ -1367,7 +1367,7 @@ const CHECKS = [
   },
 
   {
-    name: "gardening is not due: fewer than 10 commits touched code since the log's latest Garden: line, and no check reported findings for 3 or more codeToDocs mappings",
+    name: "whether gardening is due: 10 or more commits touched code since the log's latest Garden: line, or one check reported findings for 3 or more codeToDocs mappings",
     axioms: "A0, A1, A6",
     level: "aid",
     run: gardenDue,
