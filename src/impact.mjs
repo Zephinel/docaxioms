@@ -3,7 +3,7 @@ import { visit } from "unist-util-visit";
 import { readBaseline } from "./baseline.mjs";
 import { changedFiles, mappingOutcome, project } from "./check.mjs";
 import { decisionRows, pairs } from "./decisions.mjs";
-import { commitOf, git, inGitRepo } from "./git.mjs";
+import { commitOf, inGitRepo, uncommitted } from "./git.mjs";
 import { passages } from "./passages.mjs";
 import { location, ownerOf, pinGraph } from "./pin-graph.mjs";
 import { inspectPins, parsePinComment, resolvePinPath } from "./pins.mjs";
@@ -117,13 +117,16 @@ function maintenance(p, files, base) {
 }
 
 export function impact(root, profile, { base: override } = {}) {
+  return impactWithChanges(root, profile, uncommitted(root), override);
+}
+
+export function impactWithChanges(root, profile, changes, override) {
   const p = project(root, profile);
   const defaults = p.baseline();
   const base = override === undefined ? defaults : readBaseline(root, p.profile, p.baseCommit(override));
   if (override !== undefined && !base.base) throw new Error(base.degraded);
-  const repo = inGitRepo(root);
-  const head = repo ? commitOf(root, "HEAD") ?? null : null;
-  const dirty = repo ? Boolean(git(root, ["--no-optional-locks", "status", "--porcelain", "--", "."]).out) : null;
+  const head = changes.checked || inGitRepo(root) ? commitOf(root, "HEAD") ?? null : null;
+  const dirty = changes.items.length > 0 || (changes.checked ? false : null);
   const mappingBases = (p.profile.codeToDocs ?? []).map((mapping, index) => ({
     index, ...p.baseCommit(override ?? mapping.base ?? p.baseRef()),
   }));

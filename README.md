@@ -8,7 +8,7 @@
 
 ## Use it in a project
 
-Needs Node 22 or later; the project's own code may be in any language.
+Needs Node 22+ for projects in any language.
 
 ```bash
 npm install --save-dev docaxioms   # or: npm install --save-dev github:Zephinel/docaxioms
@@ -16,7 +16,7 @@ npx --no-install docaxioms init . -d   # -d: defaults: direct, documents in docs
 npx --no-install docaxioms check
 ```
 
-`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and starter documents, among them `CLAUDE.md` importing `AGENTS.md`. Your own entry, card, index or plan becomes `.project.md`, read first; records stay. The documents go in `docs/` unless `--docs <folder>` names another. A new profile caps every `AGENTS.md` and `CLAUDE.md`, and wants reachable the documents of any `docs/` or folder named like yours, save the rest of a root `docs/`. `check` prints one line per check, for example after a broken link:
+`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and starter documents, among them `CLAUDE.md` importing `AGENTS.md`. Your own entry, card, index or plan becomes `.project.md`, read first; records stay. Documents default to `docs/` (`--docs <folder>` to change it). A new profile caps every `AGENTS.md` and `CLAUDE.md`, and wants reachable the documents of any `docs/` or folder named like yours, save the rest of a root `docs/`. `check` prints one line per check, for example after a broken link:
 
 ```text
 ok   core files are the pinned version (A4, A6)
@@ -25,12 +25,13 @@ FAIL links and anchors resolve (A2, A4): 1
 ...
 ```
 
-Each check names, in brackets, the axioms it follows from: a few statements that do not go stale ([`core/AXIOMS.lock.md`](core/AXIOMS.lock.md)). A check is a precise gate or an advisory review aid. No check holds that prose is right; [`GARDEN.md`](core/GARDEN.md) is the read-only audit for that.
+Each check cites its axioms in brackets. These do not go stale ([`core/AXIOMS.lock.md`](core/AXIOMS.lock.md)). Checks are precise gates or advisory review aids. No check holds that prose is right; [`GARDEN.md`](core/GARDEN.md) is the read-only audit for that.
 
 | Command | What it does |
 |---|---|
 | `check` | Runs every check; exits 1 on a failing gate. `--strict-aids` also fails on review aids; `--require-base` on a missing base; `--report` only on errors |
 | `pin` | Lists stale pins. `--relocate` fixes moves. `--write` refreshes named pins, `--all` fills missing hashes |
+| `start` | Shows uncommitted changes, the stage card, paused items and what to review. Read-only |
 | `impact` | Lists what to review in dependency order |
 | `garden` | Lists current descriptions, the stage card, their pins and mapped code, for the audit |
 | `init <dir>` | Sets up a project; never overwrites its files. At a terminal it asks the mode, then the docs folder; `--mode`, `--docs` answer, `-d` skips. `--core` names its folder |
@@ -38,7 +39,7 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | `onboard` | Read-only. Exits 1 for unfinished or failed mechanical steps. `--guide` prints [how to move](src/onboarding.md) |
 | `hooks` | Adds git hooks; [when](src/onboarding.md) |
 
-All but `init` and `update` take `--root <dir>`; `check`, `impact` and `garden` also take `--json`. With `--json`, each `check` finding has a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each `core/` file; a local edit or another CLI version fails the check. A CLI run from a git checkout of docaxioms pins and compares its commit too. `update` makes a core checked out with CRLF LF again.
+All but `init` and `update` take `--root <dir>`; `check`, `start`, `impact` and `garden` also take `--json`. With `--json`, each `check` finding has a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each `core/` file; a local edit or another CLI version fails the check. A CLI run from a git checkout of docaxioms pins and compares its commit too. `update` makes a core checked out with CRLF LF again.
 
 ### Profile checks
 
@@ -54,7 +55,7 @@ Every key is in [the profile](core/GUIDE.md#the-profile).
 
 ### Run the check
 
-`docaxioms check` exits 1 when a gate fails, so any tool can call it; nothing calls it for you. From the strongest hold to the weakest:
+`docaxioms check` exits 1 when a gate fails, so any tool can call it; nothing calls it for you. Strongest first:
 
 - **A required CI check.** Require it for merging; it holds for the revision CI tested. Fetch enough history for the comparison base (`history.base`, `codeToDocs`); without it those checks only print a note, and `--require-base` fails. On the base branch itself the base is HEAD, so they compare nothing committed: they hold on pull requests.
 - **The project's verify command.** Call it from the task people and agents already run (`npm run check`, `make check`, …), so agents following `AGENTS.md` run it.

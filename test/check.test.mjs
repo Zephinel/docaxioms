@@ -1099,3 +1099,15 @@ test("a pin is written in place in a document that starts with a byte order mark
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("without the heading that ends the open items, research linked from the plan still counts as unlinked", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "until-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "ideas"));
+  writeFileSync(join(root, "plan.md"), "# Plan\n\n- wind: [notes](ideas/wind.md)\n");
+  writeFileSync(join(root, "ideas/wind.md"), "# Wind\n\nStatus: open (wind)\n");
+  const codes = async (openUntil) => (await check(root, { research: { dir: "ideas", items: "plan.md", openUntil } }))
+    .find((one) => one.name.startsWith("open research")).findings.map((one) => one.code);
+  assert.deepEqual(await codes("## Done"), ["items-heading-missing", "research-unlinked"]);
+  assert.deepEqual(await codes(undefined), []);
+});

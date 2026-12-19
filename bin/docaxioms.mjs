@@ -2,6 +2,7 @@
 // Unified CLI for docaxioms:
 //   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
 //   docaxioms pin    [--root <dir>] [--relocate] [--write --file <doc>... | --pin <doc:line>... | --all]
+//   docaxioms start  [--root <dir>] [--json]
 //   docaxioms impact [--root <dir>] [--base <ref>] [--json]
 //   docaxioms garden [--root <dir>] [--json]
 //   docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
@@ -20,11 +21,13 @@ import { checkCommand, init, onboardingGuide, packageVersion, source, update } f
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
 import { MODES, profileProblems } from "../src/profile.mjs";
+import { formatStart, start } from "../src/start.mjs";
 
 const USAGE = `usage:
   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
   docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)...]
     --all fills only missing hashes; --file and --pin also refresh the pins they name
+  docaxioms start  [--root <dir>] [--json]
   docaxioms impact [--root <dir>] [--base <ref>] [--json]
   docaxioms garden [--root <dir>] [--json]
   docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
@@ -314,13 +317,25 @@ try {
       console.log("\"Run the check\" in the docaxioms README says what each holds.");
       console.log(`To move the project's own documents to docaxioms, read and follow: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
     } else {
-      update(root, commit, { acceptAxioms: values["accept-axioms"] });
+      const note = update(root, commit, { acceptAxioms: values["accept-axioms"] });
       console.log(`${loadProfile(root).core.dir}/ is pinned to ${label}; run: ${run}`);
+      if (note) console.log(note);
     }
     process.exit(0);
   }
 
-  if (command === "impact") {
+  if (command === "start") {
+    const { values } = parseArgs({
+      args: rest,
+      options: {
+        root: { type: "string", default: "." },
+        json: { type: "boolean", default: false },
+      },
+    });
+    const root = resolve(values.root);
+    const report = start(root, loadProfile(root));
+    console.log(values.json ? JSON.stringify(report, null, 2) : formatStart(report));
+  } else if (command === "impact") {
     const { values } = parseArgs({
       args: rest,
       options: {
