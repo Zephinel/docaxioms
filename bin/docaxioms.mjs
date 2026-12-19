@@ -2,6 +2,7 @@
 // Unified CLI for docaxioms:
 //   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
 //   docaxioms pin    [--root <dir>] [--relocate] [--write --file <doc>... | --pin <doc:line>... | --all]
+//   docaxioms impact [--root <dir>] [--base <ref>] [--json]
 //   docaxioms garden [--root <dir>] [--json]
 //   docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
 //   docaxioms update <project> [--accept-axioms]
@@ -13,6 +14,7 @@ import { parseArgs } from "node:util";
 import { initAnswers } from "../src/ask.mjs";
 import { check, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
+import { formatImpact, impact } from "../src/impact.mjs";
 import { HOOKS, installHooks } from "../src/hooks.mjs";
 import { checkCommand, init, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
@@ -21,7 +23,9 @@ import { MODES, profileProblems } from "../src/profile.mjs";
 
 const USAGE = `usage:
   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
-  docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)]
+  docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)...]
+    --all fills only missing hashes; --file and --pin also refresh the pins they name
+  docaxioms impact [--root <dir>] [--base <ref>] [--json]
   docaxioms garden [--root <dir>] [--json]
   docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
   docaxioms update <project> [--accept-axioms]
@@ -116,6 +120,9 @@ try {
       if (change.status === "no-match") {
         errors += 1;
         console.log(`ERR   ${change.detail}`);
+      } else if (change.status === "waits") {
+        errors += 1;
+        console.log(`waits ${change.file}:${change.line} ${change.target}: first settle ${change.waits.join(", ")}`);
       } else if (!["added", "updated", "moved"].includes(change.status)) {
         errors += 1;
         console.log(`ERR   ${change.file}:${change.line} ${change.target}: ${change.detail ?? change.status}`);
@@ -146,7 +153,7 @@ try {
       console.log("run `docaxioms pin --relocate` to update shifted line numbers without altering hashes");
     }
     if (changes.some((c) => (c.status === "added" || c.status === "updated") && !c.written)) {
-      console.log("review changed passages against their targets, then run `docaxioms pin --write --file <doc>`");
+      console.log("review changed passages against their targets, then run `docaxioms pin --write --pin <doc>:<line>`");
     }
     process.exit(errors ? 1 : 0);
   }
@@ -313,7 +320,19 @@ try {
     process.exit(0);
   }
 
-  throw new Error(USAGE);
+  if (command === "impact") {
+    const { values } = parseArgs({
+      args: rest,
+      options: {
+        root: { type: "string", default: "." },
+        base: { type: "string" },
+        json: { type: "boolean", default: false },
+      },
+    });
+    const root = resolve(values.root);
+    const report = impact(root, loadProfile(root, { strict: true }), { base: values.base });
+    console.log(values.json ? JSON.stringify(report, null, 2) : formatImpact(report));
+  } else throw new Error(USAGE);
 } catch (error) {
   console.error(error.message);
   // Ctrl-C at a question exits as an interrupted command does.

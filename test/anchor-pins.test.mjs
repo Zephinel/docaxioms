@@ -168,7 +168,7 @@ for (const scope of [["--file", "y.md"], ["--pin", "y.md:2"], ["--all"]]) test(`
   assert.match(out, /x.md#a.*@v1:7692c3ad3540/);
   assert.match(out, /2 \| one/);
   const expected = original.replace("#a ", "#a@v1:7692c3ad3540 ");
-  assert.equal(readFileSync(join(root, "y.md"), "utf8"), scope[0] === "--pin" ? expected : expected.replace("00000000", "7692c3ad3540"));
+  assert.equal(readFileSync(join(root, "y.md"), "utf8"), scope[0] !== "--file" ? expected : expected.replace("00000000", "7692c3ad3540"));
 });
 
 test("only current documents can supply passages, even when a code pin can read the file", (t) => {
