@@ -1,6 +1,6 @@
 # 依赖图第 0 步：锚点摘要的规则
 
-Status: open（定稿，Claude、codex、Pi 一致；待 owner 确认）
+Status: done（定稿，Claude、codex、Pi 一致；owner 2026-12-19 同意，AD-30；第 1 步照此实现）
 
 总次序第 4 阶段的第一步（[迭代方案](../迭代方案.md) 第二节、第六节；目标设计见 [graph-agreed.md](graph-agreed.md)）。本步只定规则，不加命令和检查；第 1 步照它实现。讨论记录：[codex 第 1 轮](codex-graph-step0-1.md)、[Pi 第 1 轮](pi-graph-step0-1.md)；[codex 第 2 轮](codex-graph-step0-2.md)、[Pi 第 2 轮](pi-graph-step0-2.md)；[codex 第 3 轮](codex-graph-step0-3.md)、[Pi 第 3 轮](pi-graph-step0-3.md)。Pi 第 3 轮的一条 P1（GUIDE 里标题改名一句）改好后，Pi 复核同意。
 
@@ -78,7 +78,7 @@ Status: open（定稿，Claude、codex、Pi 一致；待 owner 确认）
 
 “上游还在等待的 pin 先不刷新，环内除外”这一句随第 2 步的实现再加进 GUIDE：第 1 步还没有这个机制。
 
-## 8. 决策行（owner 确认后写）
+## 8. 决策行（已写，2026-12-19）
 
 `AD-30`，问：锚点 pin 的摘要覆盖什么，版本写在哪。定：第 2–4 节的摘要，注明 Planned, not yet built。落点是迭代方案“已定备忘”里带锚点、提到 AD-30 的一条，By 写 owner。同一批把迭代方案第六节“摘要只算正文”一条改成指向这里，graph-agreed 那一句注明被 AD-30 修订，不留两份规则（A4）。
 
@@ -89,7 +89,7 @@ Status: open（定稿，Claude、codex、Pi 一致；待 owner 确认）
 - HTML 标签里的 `href`、`src` 原样算正文；docaxioms 的改链也不碰它们。
 - 引用里空一行与两段引用之间空一行，摘要相同。
 
-## 10. 请 owner 定的
+## 10. owner 已定的（2026-12-19，AD-30）
 
 1. 摘要规则（第 2 节），含对定稿的两处修正：连续空行合并、链接目标不算。
 2. 版本写在 pin 里（第 3 节）。
