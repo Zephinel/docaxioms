@@ -128,6 +128,15 @@ test("two blocks pinning each other in one section make one cycle", async (t) =>
   assert.match(cycles.problems[0], /x.md:2.*x.md:4/);
 });
 
+test("a block and a subsection of its section that pin each other make one cycle", async (t) => {
+  const root = fixture(t, {
+    "x.md": `# A\n<a id="one">one</a>\n\n${pin("x.md#child")}\n\n## Child\ntwo\n\n${pin("x.md#one")}`,
+  });
+  const cycles = (await check(root, {})).find((one) => one.name.includes("cycle"));
+  assert.equal(cycles.findings.length, 1);
+  assert.match(cycles.problems[0], /x.md:4.*x.md:9/);
+});
+
 test("check and pin suggest relocation only for a hashed missing anchor before trying it", async (t) => {
   const root = fixture(t, { "x.md": "# New\none", "y.md": pin("x.md#old@v1:7692c3ad") + "\n" + pin("x.md#gone") });
   const gate = (await check(root, {})).find((one) => one.name.startsWith("pins are"));
