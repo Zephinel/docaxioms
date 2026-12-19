@@ -76,5 +76,7 @@ export function passages(source, parsePin) {
     const matches = [...places].filter((offset) => at(offset).full?.startsWith(hash));
     return matches.length === 1 ? matches[0] : undefined;
   }
-  return { md, at, unique };
+  // The digest of whole lines, from one line boundary to another.
+  const between = (start, end) => digest(starts[start], starts[end] - 1, start + 1);
+  return { md, at, unique, between };
 }

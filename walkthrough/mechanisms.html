@@ -139,7 +139,7 @@ docaxioms.json: commands[0] must set exactly one of jsonFile, makefile or list</
 </table>
 <div class="callout">为什么“只是移动了”也算失败：如果允许自动跟着走，很短的窗口（比如一行 <code>return None</code>）可能在别处恰好出现，就会悄悄钉到不相干的代码上。所以移动也要停下来，由人确认后 <code>--relocate</code>（A6、A7）。</div>
 <h3><code>pin --write</code> 的范围</h3>
-<p><code>syncPins()</code> <span class="src">:248</span>：<code>--write</code> 必须指定 <code>--file</code>、<code>--pin 文档:行</code> 或 <code>--all</code>。指定范围后，只打开范围内的文档；范围里有一项一个 pin 都没匹配到，就报错并且什么都不写；匹配到但都已是最新，正常退出。写入后打印被钉住的代码行（目前只有带行范围的 pin 会打印，整文件的不打印，这是迭代方案里的缺陷 14）。</p>
+<p><code>syncPins()</code> <span class="src">:248</span>：<code>--write</code> 必须指定 <code>--file</code>、<code>--pin 文档:行</code> 或 <code>--all</code>，后者只补缺失的哈希，另行点名的 pin 也会刷新。点名时也读取上游，等待上游的 pin 暂不刷新；范围里有一项一个 pin 都没匹配到，就报错并且什么都不写；匹配到但都已是最新，正常退出。写入后打印被钉住的代码行。</p>
 
 <h2 id="history">6. 历史比较</h2>
 <p>第 15 项检查 <span class="src">check.mjs:644</span>：</p>
