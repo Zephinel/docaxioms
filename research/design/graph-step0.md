@@ -1,8 +1,8 @@
 # 依赖图第 0 步：锚点摘要的规则
 
-Status: open（第 2 稿，待 codex、Pi 复核和 owner 确认）
+Status: open（第 3 稿，待 codex、Pi 复核和 owner 确认）
 
-总次序第 4 阶段的第一步（[迭代方案](../迭代方案.md) 第二节、第六节；目标设计见 [graph-agreed.md](graph-agreed.md)）。本步只定规则，不加命令和检查；第 1 步照它实现。讨论记录：[codex 第 1 轮](codex-graph-step0-1.md)、[Pi 第 1 轮](pi-graph-step0-1.md)。
+总次序第 4 阶段的第一步（[迭代方案](../迭代方案.md) 第二节、第六节；目标设计见 [graph-agreed.md](graph-agreed.md)）。本步只定规则，不加命令和检查；第 1 步照它实现。讨论记录：[codex 第 1 轮](codex-graph-step0-1.md)、[Pi 第 1 轮](pi-graph-step0-1.md)；[codex 第 2 轮](codex-graph-step0-2.md)、[Pi 第 2 轮](pi-graph-step0-2.md)。
 
 ## 1. 要解决什么
 
@@ -18,7 +18,7 @@ Status: open（第 2 稿，待 codex、Pi 复核和 owner 确认）
 **计算**用上游全文的一份副本：去掉开头的 BOM，CRLF 读作 LF（AD-17），再解析、切段。不先归一就切，CRLF 文件的节末会剩一个单独的 `\r`。这份副本只用来算摘要；写回文件仍用原文和原文的偏移。
 
 1. **去掉**：段落自己的标题（子标题是正文，保留）；除 `id`、`name` 外没有别的属性的 `<a>` 的起止标签，中间的文字保留；写法正确的 pin 注释（代码里的示例不是注释，保留；普通注释保留）；链接定义行。
-2. **链接和图片**照 `withoutLinkTargets` 读：文字、标题、“这是一个链接”算，目标不算。行内写法和引用式写法因此一致。
+2. **链接和图片**照 `withoutLinkTargets` 读：文字、标题、“这是一个链接”算，目标不算。行内写法和引用式写法因此一致。例外：自动链接 `<https://…>` 的地址就是读者看到的文字，保留原文。
 3. **空白**，代码块之外：因第 1 条而只剩空白或引用符 `>` 的行整行去掉；行末因第 1 条剩下的空格去掉；连续的空行（含只有 `>` 的行）算一个空行；首尾的空行去掉。代码块一字不动。
 4. 各行用 LF 连接，末尾不加换行，对 UTF-8 字节算 SHA-256，写前 12 位；比较时接受 8–64 位前缀，与代码 pin 一样。
 
@@ -57,16 +57,16 @@ Status: open（第 2 稿，待 codex、Pi 复核和 owner 确认）
 
 摘要的范围定了，下面几条才跟着成立，所以在这里一起定：
 
-1. **段落的状态看它摘要覆盖的全部范围。** 标题段范围内（含子节）任何一条 pin 失配或在等待上游，这一段就算没处理完，钉它的下游不能截断。`<a id>` 块自己往往不含 pin（注释写在块外），所以看它所在标题直属文字里的 pin，宁可多等。首个标题之前归文件根；它没有锚点，不能被钉。
-2. **环里的成员互不等待。** 子节钉父节、两段互钉都会成环；环按定稿报 aid、整组一起复核，`--write` 点名时可以刷新，否则谁也刷新不了。
+1. **段落的状态看它摘要覆盖的全部范围。** 标题段范围内（含子节）任何一条 pin 失配或在等待上游，这一段就算没处理完，钉它的下游不能截断。`<a id>` 块除了块内的 pin，还看它所在标题直属文字里的 pin，因为注释往往写在块外；宁可多等。首个标题之前归文件根；它没有锚点，不能被钉。
+2. **环里的成员互不等待**，环外没处理完的上游照样要等。 子节钉父节、两段互钉都会成环；环按定稿报 aid、整组一起复核，`--write` 点名时可以刷新，否则谁也刷新不了。
 3. **先看全图，再限写入范围。** `--file`、`--pin` 只限制写哪些 pin，判断“在等待上游”要读全部上游。
-4. **改名后的 relocate**：旧锚点不存在、同一文件里只有一段摘要相同、且这段的名字在基线里不存在，才改指。两节正文相同、删掉其中一节时，留下的那节不是它改名而来。没有基线就只报告。
+4. **改名后的 relocate**：旧锚点不存在；基线的同一文件里，只有旧锚点那一段是这个摘要；现在的同一文件里，也只有一段是这个摘要，而且它的名字在基线里不存在。三条都满足才改指，否则只报告；没有基线也只报告。段按位置数，同一段的几个名字算一段。这样，两节正文相同、删掉一节又给另一节改名时，不会指错。
 
 ## 6. 第 1 步的验收样本
 
 摘要不变：CRLF；BOM；改本节标题；同一段的两个名字；pin 独占一行（后面空一行、不空行、夹在两行软换行之间、在引用里、在列表项里）；pin 在行末及其刷新；下一个标题前加 `<a id>`；`<a id>` 包住文字；一个空行变三个；行内链接、段外的引用定义改目标；节末加一条定义。
 
-摘要改变：改字；改链接文字；链接变成普通文字；并段；代码块里的空行、行尾空格、pin 示例；改子标题；改子节正文；改普通注释。
+摘要改变：改字；改链接文字；改自动链接的地址；链接变成普通文字；并段；代码块里的空行、行尾空格、pin 示例；改子标题；改子节正文；改普通注释。
 
 另加：固定输入对应固定摘要，覆盖上面每一类，防解析库升级悄悄改变结果；第 3 节表里每种写法；第 5 节每条一个正例一个反例；现有代码 pin 的摘要一条不变。
 
@@ -74,7 +74,7 @@ Status: open（第 2 稿，待 codex、Pi 复核和 owner 确认）
 
 第 0 步不改 GUIDE：CLI 还不认这个写法，先写就是一句不成立的描述（A2）。放在 “Code pins, review aids, and gardening” 的 Code pins 之后，二级标题不改（AD-18）：
 
-> - **Anchor pins**: where a passage restates or depends on what another passage says, pin that other passage by its anchor. Write `<!-- pin: docs/x.md#anchor -->` on a line of its own, read both passages, and let `docaxioms pin --write --file <doc>` fill in the hash: `<!-- pin: docs/x.md#anchor@v1:hash -->`. A heading's anchor covers its section with the subsections; an `<a id>` or `<a name>` covers what it names. The hash is of the text written there. The section's own heading, tags that only name a place, pins, and where links lead are left out, so upkeep of the pinned passage does not disturb those who pin it. A pin that cannot be read or has no hash, or whose target is missing, named twice or empty, fails the gate. A hash that no longer matches is a review aid: the pinned passage changed, which does not say that yours is wrong. Read the two, correct yours if needed, then refresh the pin by name with `--file` or `--pin`. `#L10` is always a line. Where a link is enough, link and do not pin (A2, A6, A7, M3).
+> - **Anchor pins**: where a passage restates or depends on what another passage says, pin that other passage, in a current document, by its anchor. Write `<!-- pin: docs/x.md#anchor -->` on a line of its own, read both passages, and let `docaxioms pin --write --file <doc>` fill in the hash: `<!-- pin: docs/x.md#anchor@v1:hash -->`. A heading's anchor covers its section with the subsections; an `<a id>` or `<a name>` covers what it names. The hash is of the text written there. The section's own heading, tags that only name a place, pins, and where links lead are left out, so changing only those leaves the hash as it is; an address shown as text counts. After a heading is renamed, the pin still needs the new anchor. A pin that cannot be read or has no hash, whose document or anchor is missing, whose anchor names two places, or whose passage is empty, fails the gate. A hash that no longer matches is a review aid: the pinned passage changed, which does not say that yours is wrong. Read the two, correct yours if needed, then refresh the pin by name with `--file` or `--pin`; a pin whose upstream still waits is refreshed after it. `#L10` is always a line. Where a link is enough, link and do not pin (A2, A6, A7, M3).
 
 ## 8. 决策行（owner 确认后写）
 
@@ -84,7 +84,6 @@ Status: open（第 2 稿，待 codex、Pi 复核和 owner 确认）
 
 - 在原本紧挨着、没有空行的两块之间插 pin 又多留一个空行，摘要会变；不加空行就不变。
 - pin 写在一行中间会留下多余空格，摘要会变；独占一行或写在行末。
-- `<https://…>` 这种自动链接的地址按目标算，改了看不出来；裸写的地址是正文。
 - HTML 标签里的 `href`、`src` 原样算正文；docaxioms 的改链也不碰它们。
 - 引用里空一行与两段引用之间空一行，摘要相同。
 
