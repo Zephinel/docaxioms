@@ -76,12 +76,7 @@ export function passages(source, parsePin) {
     const matches = [...places].filter((offset) => at(offset).full?.startsWith(hash));
     return matches.length === 1 ? matches[0] : undefined;
   }
-  // Direct prose stops at the next heading of any depth. The file root
-  // starts on the first line and has no heading of its own.
-  function direct(section, next) {
-    const start = section?.node.position.end.line ?? 0;
-    const end = Math.min(section?.end ?? md.lines.length, next?.start ?? md.lines.length);
-    return { from: starts[start], to: starts[end], full: digest(starts[start], starts[end] - 1, start + 1) };
-  }
-  return { md, at, unique, direct };
+  // The digest of whole lines, from one line boundary to another.
+  const between = (start, end) => digest(starts[start], starts[end] - 1, start + 1);
+  return { md, at, unique, between };
 }

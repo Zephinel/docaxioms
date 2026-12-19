@@ -156,7 +156,7 @@ function inspectAnchor(p, path, pin, documents, relocate) {
   if (!full) return { status: "empty", path, detail: `${target} has an empty passage` };
   if (!movedTo && pin.hash && full.startsWith(pin.hash)) return { status: "ok", path, actual: full.slice(0, SHORT_HASH_LENGTH) };
   const preview = previewSlice(source, first, last);
-  if (movedTo) return { status: "moved", movedTo, preview };
+  if (movedTo) return { status: "moved", path, movedTo, preview };
   const status = pin.hash ? "changed" : "unpinned";
   return { status, actual: full.slice(0, SHORT_HASH_LENGTH), path, preview };
 }
@@ -249,8 +249,7 @@ function inspectPin(p, file, pin, relocate, documents) {
         file,
         pin,
         status: "ambiguous-move",
-        actual: result.short,
-        matches: moved,
+        detail: `${pin.rawPath} @${pin.hash} now matches more than one place (${moved.map(([s, e]) => (s === e ? `L${s}` : `L${s}-L${e}`)).join(", ")}); set the line range by hand`,
       };
     }
   }
@@ -295,10 +294,6 @@ function pinMessage(record, waits) {
     const oldRange = pin.startLine === pin.endLine ? `L${pin.startLine}` : `L${pin.startLine}-L${pin.endLine}`;
     const newRange = newStart === newEnd ? `L${newStart}` : `L${newStart}-L${newEnd}`;
     return `${pin.rawPath}#${oldRange} moved to #${newRange} unchanged (hash @${pin.hash}); run docaxioms pin --relocate to update the line numbers`;
-  }
-  if (status === "ambiguous-move") {
-    const locs = record.matches.map(([s, e]) => (s === e ? `L${s}` : `L${s}-L${e}`)).join(", ");
-    return `${pin.rawPath} @${pin.hash} now matches more than one place (${locs}); set the line range by hand`;
   }
   if (status === "changed") return `${pin.rawPath} changed (pinned @${pin.hash}, now @${record.actual}); review the passage, then run docaxioms pin --write --pin ${location(record)}`;
   return record.detail;
@@ -369,13 +364,6 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
     if (status === "moved") return relocate || refresh;
     return (status === "unpinned" && write && all) || (refresh && ["changed", "unpinned"].includes(status));
   }));
-  // Relocation preserves the hash. Follow its new target even if that
-  // passage is itself waiting, so its downstream pins still wait too.
-  for (const one of records) {
-    if (one.pin.anchor && one.status === "moved") {
-      one.path = resolvePinPath(one.file, one.pin.rawPath).path;
-    }
-  }
   const graph = write && pinGraph(p, records, planned, scoped ? upstreamPins(p, documents) : undefined);
 
   for (const record of records) {
@@ -388,7 +376,7 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
         line: pin.line,
         target: pin.rawPath ?? pin.raw.trim(),
         status,
-        detail: record.detail ?? (status === "ambiguous-move" ? "multiple matching windows found" : status),
+        detail: record.detail,
       });
       continue;
     }

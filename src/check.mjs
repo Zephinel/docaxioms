@@ -168,7 +168,7 @@ export function changedFiles(root, { base, degraded }) {
   if (!base) return { files: null, degraded };
   const files = new Set();
   // Paths from the project's root, also when it is a folder inside a larger repository, as `ls-files` gives them.
-  for (const file of git(root, ["diff", "--name-only", "--relative", "-z", base]).out.split("\0")) if (file) files.add(file);
+  for (const file of git(root, ["diff", "--name-only", "--no-renames", "--relative", "-z", base]).out.split("\0")) if (file) files.add(file);
   for (const file of git(root, ["ls-files", "-z", "--others", "--exclude-standard"]).out.split("\0")) if (file) files.add(file);
   return { files, degraded };
 }

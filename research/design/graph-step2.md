@@ -1,6 +1,6 @@
 # 依赖图第 2 步：影响报告、等待上游、收紧 `pin --write --all`
 
-Status: 定稿（owner 2026-12-19 同意第 8 节四条，AD-31；Claude、codex、Pi 三轮，第 3 轮两方都同意，无遗留 P1）。讨论记录：第 1 轮 [codex](codex-graph-step2-1.md)、[Pi](pi-graph-step2-1.md)；第 2 轮 [codex](codex-graph-step2-2.md)、[Pi](pi-graph-step2-2.md)；第 3 轮 [codex](codex-graph-step2-3.md)、[Pi](pi-graph-step2-3.md)；处理见第 10 节
+Status: 定稿（owner 2026-12-19 同意第 8 节四条，AD-31；Claude、codex、Pi 三轮，第 3 轮两方都同意，无遗留 P1）。讨论记录：第 1 轮 [codex](codex-graph-step2-1.md)、[Pi](pi-graph-step2-1.md)；第 2 轮 [codex](codex-graph-step2-2.md)、[Pi](pi-graph-step2-2.md)；第 3 轮 [codex](codex-graph-step2-3.md)、[Pi](pi-graph-step2-3.md)；处理见第 10 节。已实现，见[记录](graph-step2-record.md)
 
 前提：[第 0 步的规则](graph-step0.md)（AD-30，第 5 节是本步的约束）、[第 1 步的记录](graph-step1-record.md)、[迭代方案](../迭代方案.md)第六节第 2、5 条。本文只写这三处没定的部分和怎样落地。
 
@@ -111,6 +111,7 @@ Status: 定稿（owner 2026-12-19 同意第 8 节四条，AD-31；Claude、codex
 - 不做钩子接入（第 5、7 步用 `impact`）、起草规程（第 6 步）、生成物和它的边（第 3 步）。
 - 不给决策落点记“已核对”，不加 profile 键，不存状态，不从正文推断依赖。
 - **用代码 pin（整份文件或行号）钉另一份文档时**，那份文档里的 pin 注释也算进摘要，这是 AD-30 保留的旧规则。所以两份一起刷新后，下游可能立刻又失配；gate 会报，按依赖次序再刷，直到不报。互相整份钉住或钉住自己，则永远刷不平。现有行为，本步不改；钉文档用锚点 pin。
+- **提示里的命令不带 `--root`**：`check --root <dir>` 给出的路径从项目根算起，命令要在项目根下运行，或自己补上 `--root`。一直如此；在别处照抄，没有 profile 就报错退出。
 
 ## 10. 评审意见的处理
 
