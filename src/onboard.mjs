@@ -1,13 +1,13 @@
 // onboard: whether a project's move to docaxioms passes mechanical acceptance. It writes nothing and keeps no
 // state: everything is read from the repository each time.
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { actualPath, agentName, check, isSourceFile, logFiles, makeMatcher, measures, project, reachableFrom, why } from "./check.mjs";
+import { actualPath, agentName, check, isSourceFile, logFiles, makeMatcher, measures, there, project, reachableFrom, realPath, why } from "./check.mjs";
 import { modeTakesEffect } from "./authority.mjs";
 import { decisionRows } from "./decisions.mjs";
 import { toLf } from "./eol.mjs";
 import { governanceReport } from "./governance.mjs";
-import { git, inGitRepo } from "./git.mjs";
+import { git, gitPartly, inGitRepo } from "./git.mjs";
 import { coreFiles, inFolders, replaceable } from "./manage.mjs";
 import { isAddress } from "./markdown.mjs";
 import { invalidSettings, isPath } from "./profile.mjs";
@@ -21,13 +21,6 @@ const named = (file, name) => basename(file).toLowerCase() === name.toLowerCase(
 const isAgentFile = (file) => Boolean(agentName(file));
 
 const failure = (code, message, file) => ({ code, message, ...(file !== undefined && { file }) });
-
-const there = (path) => {
-  try { return lstatSync(path); } catch { return undefined; }
-};
-const realPath = (path) => {
-  try { return realpathSync.native(path); } catch { return undefined; }
-};
 
 /** Where `path` really is in the project (check.mjs, `actualPath`). */
 const actual = (p, path) => actualPath(p.root, path);
@@ -124,15 +117,21 @@ function transitions(p) {
     .map((file) => identity(p, file)));
   return Object.entries(p.profile.init?.replaced ?? {}).map(([from, to]) => {
     const archive = history ? `${history}/onboarding/${to}` : undefined;
-    const state = there(p.at(to)) && !p.inHistory(to) ? "here"
-      : archive && there(p.at(archive)) ? (!there(p.at(archive)).isSymbolicLink() && held.has(identity(p, archive)) ? "retired" : "unread")
-        : "gone";
-    return { from, to, archive, state };
+    const here = there(p.at(to)) && !p.inHistory(to);
+    let outside;
+    try { outside = archive && !p.inside(archive); }
+    catch (error) { if (!here) throw error; }
+    const state = here ? "here"
+      : outside ? "unread"
+      : !archive || !there(p.at(archive)) ? "gone"
+      : !there(p.at(archive)).isSymbolicLink() && held.has(identity(p, archive)) ? "retired" : "unread";
+    return { from, to, archive, state, ...(outside && { outside }) };
   });
 }
 
 function transitionFailures(replaced) {
-  return replaced.flatMap(({ from, to, archive, state }) => {
+  return replaced.flatMap(({ from, to, archive, state, outside }) => {
+    if (outside) return [failure("transition-unread", `${archive}: the archive leads outside the project; correct history.dir or the link first`, archive)];
     if (state === "retired") return [];
     const where = archive ?? "the onboarding folder of history (docaxioms.json sets no history)";
     if (state === "here") return [failure("transition-left", `${to}: still to be retired: move what it holds into the documents that own it, then move it to ${where}`, to)];
@@ -376,9 +375,9 @@ function budgetFailures(p) {
  * Files the base tracked at a path the index no longer has, whose text lies on disk under the same name where git
  * ignores it: a folder moved into history by the file system and then added leaves out what .gitignore matches (A5: do
  * not lose text). A file moved by git stays tracked, and one deleted outright is not on disk; neither is this.
- * Without a base, nothing is compared, as the checks that compare with one say already.
+ * A folder git could not open goes to `unsure`. Without a base, nothing is compared, as the checks that compare with one say already.
  */
-function untrackedFailures(p) {
+function untrackedFailures(p, unsure) {
   if (!inGitRepo(p.root)) return [];
   const { state, base } = p.baseline();
   if (state === "none") return [];
@@ -399,7 +398,9 @@ function untrackedFailures(p) {
   if (!gone.size) return [];
   // Only a file named as one that is gone is hashed. A name with a line break cannot be passed to git one per line.
   const names = new Set([...gone.values()].flat().map((path) => basename(path)));
-  const ignored = git(p.root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"]).out.split("\0")
+  const { out, missed } = gitPartly(p.root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"]);
+  if (missed) unsure.push(`files the base tracked: not all ignored files were looked at: ${missed}`);
+  const ignored = out.split("\0")
     .filter((file) => file && !/[\r\n]/.test(file) && names.has(basename(file)));
   if (!ignored.length) return [];
   // hash-object reads the paths it is given on its input from the repository's top, not from the project's folder.
@@ -602,6 +603,8 @@ export async function onboard(root, given) {
   // A step that does not run leaves what it would have found unknown, never "nothing": it returns null, and a step that
   // needs its result does not run either, since it would report what it cannot know.
   const stopped = [];
+  const missed = results[0]?.missed ?? p.missed;
+  const unsure = missed ? [`not everything was read, so no step covers it: ${missed}`] : [];
   const step = (name, run) => {
     try {
       return run();
@@ -650,11 +653,10 @@ export async function onboard(root, given) {
     run("archives", records, () => archiveFailures(p, replaced), { needsInit: true }),
     run("coverage", [...records, ["entries"], ["reachable"], ["card", "file"], ["research"]], () => coverageFailures(p, replaced), { needsInit: true }),
     run("budgets", [...docs, ["budgets"]], () => budgetFailures(p)),
-    run("files the base tracked", [["history", "base"]], () => untrackedFailures(p)),
+    run("files the base tracked", [["history", "base"]], () => untrackedFailures(p, unsure)),
   ].flatMap((one) => one ?? []);
   // Suggestions, and what the profile turns on beyond the template: read only, never a failure. One that cannot be
   // worked out says so in a note, and nothing is suggested for it.
-  const unsure = [];
   // Which template: the one init.docs names, or, when it is not written, the one decisions.file and core.dir point to.
   // As baseline() decides it, from the valid profile: a null or invalid init.docs is not there.
   const template = p.profile.init?.docs === undefined ? [["init", "docs"], ["decisions", "file"], ["core", "dir"]] : [["init", "docs"]];

@@ -1,12 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import { visit } from "unist-util-visit";
 import { readBaseline } from "./baseline.mjs";
-import { changedFiles, mappingOutcome, project } from "./check.mjs";
+import { mappingOutcome, project } from "./check.mjs";
 import { decisionRows, pairs } from "./decisions.mjs";
 import { commitOf, inGitRepo, uncommitted } from "./git.mjs";
 import { passages } from "./passages.mjs";
 import { location, ownerOf, pinGraph } from "./pin-graph.mjs";
 import { inspectPins, parsePinComment, resolvePinPath } from "./pins.mjs";
+import { refuseInvalid } from "./profile.mjs";
 
 const summary = ({ ref, base, degraded, notes, decisionNotes }) => ({ ref, base, degraded, notes, decisionNotes });
 const skipped = (reason) => ({ compared: false, reason, items: [] });
@@ -41,7 +42,9 @@ function decisions(p, base) {
   if (base.decisionNotes.length) return skipped(base.decisionNotes.join(" "));
   if (!base.profile?.decisions) return skipped("no decisions in the baseline profile");
   const settings = p.profile.decisions;
-  if (!settings || !p.isFile(settings.file)) return skipped("no current decisions file");
+  try {
+    if (!settings || !p.isFile(settings.file)) return skipped("no current decisions file");
+  } catch (error) { return skipped(error.message); }
   const rows = decisionRows(p);
   const paired = pairs(base.decisionRows(), rows);
   const items = [];
@@ -121,6 +124,8 @@ export function impact(root, profile, { base: override } = {}) {
 }
 
 export function impactWithChanges(root, profile, changes, override) {
+  // A setting left out because it is not valid would look like nothing found (A6).
+  refuseInvalid(profile);
   const p = project(root, profile);
   const defaults = p.baseline();
   const base = override === undefined ? defaults : readBaseline(root, p.profile, p.baseCommit(override));
@@ -130,17 +135,19 @@ export function impactWithChanges(root, profile, changes, override) {
   const mappingBases = (p.profile.codeToDocs ?? []).map((mapping, index) => ({
     index, ...p.baseCommit(override ?? mapping.base ?? p.baseRef()),
   }));
-  const { files } = changedFiles(root, base);
   const records = inspectPins(p, undefined, undefined, true);
-  const { findings, notes } = mappingOutcome(p, override);
+  const { files, missed } = p.changedSince(base);
+  // With a folder left unread, what a column found stands, and what it did not find is not known.
+  const whole = (column) => (missed && column.compared ? { ...column, compared: false, reason: missed } : column);
+  const { findings, notes, reason, baseOnly } = mappingOutcome(p, override);
   return {
-    header: { workingTree: true, head, dirty, defaultBase: summary(defaults), comparison: summary(base), mappingBases },
+    header: { workingTree: true, head, dirty, dirtyReason: changes.checked ? null : changes.reason, missed, defaultBase: summary(defaults), comparison: summary(base), mappingBases },
     renames: { compared: Boolean(defaults.base), reason: defaults.degraded },
     pins: pinReport(p, records),
     decisions: decisions(p, base),
-    mappings: { compared: mappingBases.every((one) => one.base), findings, notes },
-    unregistered: unregistered(p, records, files, base),
-    maintenance: maintenance(p, files, base),
+    mappings: { compared: reason === null, ...(reason && { reason, baseOnly }), findings, notes },
+    unregistered: whole(unregistered(p, records, files, base)),
+    maintenance: whole(maintenance(p, files, base)),
   };
 }
 
@@ -157,8 +164,9 @@ function grouped(pins, cycles) {
 }
 
 export function formatImpact({ header, renames, pins, decisions, mappings, unregistered, maintenance }) {
-  const { head, dirty, defaultBase, comparison, mappingBases } = header;
-  const lines = [`Working tree, HEAD ${head ?? "unknown"}, uncommitted changes: ${dirty === null ? "unknown" : dirty ? "yes" : "no"}`];
+  const { head, dirty, dirtyReason, defaultBase, comparison, mappingBases } = header;
+  const lines = [`Working tree, HEAD ${head ?? "unknown"}, uncommitted changes: ${dirty === null ? "unknown" : dirty ? "yes" : "no"}${dirtyReason ? ` (${dirtyReason})` : ""}`];
+  if (header.missed) lines.push(`Not everything was read: ${header.missed}`);
   const showBase = (name, one) => {
     lines.push(`${name} (${one.ref}): ${one.base ?? "not compared"}`);
     lines.push(...[one.degraded, ...(one.notes ?? []), ...(one.decisionNotes ?? [])].filter(Boolean));
@@ -167,8 +175,10 @@ export function formatImpact({ header, renames, pins, decisions, mappings, unreg
   if (comparison.ref !== defaultBase.ref) showBase("Comparison", comparison);
   for (const one of mappingBases) if (one.ref !== defaultBase.ref) showBase(`codeToDocs[${one.index}]`, one);
 
-  const column = (title, items) => lines.push("", title, ...(items.length ? items : ["none"]));
-  const list = (result, render) => result.compared ? result.items.map(render) : [`not compared: ${result.reason}`];
+  // With a reason, what is listed is not all there may be, and nothing listed is not "none".
+  const column = (title, items, reason = null) => lines.push("", title, ...items,
+    ...(reason ? [`not compared${items.length ? " in full" : ""}: ${reason}`] : items.length ? [] : ["none"]));
+  const list = (title, { compared, reason, items }, render) => column(title, items.map(render), compared ? null : reason);
   const first = [];
   if (!renames.compared) first.push(`Heading renames not compared: ${renames.reason}`);
   for (const action of ["relocate", "manual"]) {
@@ -180,14 +190,14 @@ export function formatImpact({ header, renames, pins, decisions, mappings, unreg
       first.push(`  ${where(one)} ${one.detail ?? (to ? `${one.target} -> #${to}` : `${one.target} ${one.status}`)}`);
     }
   }
-  column("1. Settle first", first);
-  column("2. Decision changes", list(decisions, (one) => `${one.id} ${one.change} ${one.landing ?? "-"}`));
+  column("1. Settle first", first, header.missed);
+  list("2. Decision changes", decisions, (one) => `${one.id} ${one.change} ${one.landing ?? "-"}`);
   const review = [];
   for (const { members } of grouped(pins.filter((one) => one.review), true)) {
     review.push(members[0].cycle ? "Review cycle together" : passageOf(members[0]));
     for (const one of members) review.push(`  ${where(one)} ${one.target} (${one.status === "ok" ? "review with group" : one.status})`);
   }
-  column("3. Review now", review);
+  column("3. Review now", review, header.missed);
   const waiting = [];
   const roots = new Set(pins.flatMap((one) => one.waits));
   for (const one of pins) {
@@ -197,10 +207,13 @@ export function formatImpact({ header, renames, pins, decisions, mappings, unreg
     waiting.push(`${groups.length} waiting for ${names.join(", ")}`,
       groups.map(({ members }) => passageOf(members[0]) + (members.some((one) => one.status === "changed") ? " (changed)" : "")).join(", "));
   }
-  column("4. Waiting upstream", waiting);
-  column("5. Mapped code changed", [...mappings.findings.map((one) => one.message), ...mappings.notes]);
-  column("6. Changed code without a registered dependency", [unregistered.compared ? String(unregistered.items.length) : `not compared: ${unregistered.reason}`]);
-  column("7. Pins or links changed without a change in prose", list(maintenance, (one) =>
-    `${where(one)} ${one.anchor === null ? "file root" : "#" + one.anchor}: ${one.change === "hash" ? "hash only" : "target changed"}`));
+  column("4. Waiting upstream", waiting, header.missed);
+  const reason = mappings.baseOnly ? null : mappings.reason;
+  const mapped = [...mappings.findings.map((one) => one.message), ...mappings.notes.filter((one) => one !== reason)];
+  column("5. Mapped code changed", mapped, reason);
+  column("6. Changed code without a registered dependency", unregistered.compared || unregistered.items.length ? [String(unregistered.items.length)] : [],
+    unregistered.compared ? null : unregistered.reason);
+  list("7. Pins or links changed without a change in prose", maintenance, (one) =>
+    `${where(one)} ${one.anchor === null ? "file root" : "#" + one.anchor}: ${one.change === "hash" ? "hash only" : "target changed"}`);
   return lines.join("\n");
 }

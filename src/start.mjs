@@ -5,7 +5,7 @@ import { lineCount, openItems, projectFiles } from "./check.mjs";
 import { toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo, uncommitted } from "./git.mjs";
 import { impactWithChanges } from "./impact.mjs";
-import { profileProblems, usableProfile } from "./profile.mjs";
+import { invalidSettings, usableProfile } from "./profile.mjs";
 
 const notLookedAt = "Only the current working tree in this project folder was checked. Stashes, other work trees and branches were not inspected. docaxioms check was not run.";
 
@@ -38,12 +38,12 @@ function readPlan(files, research) {
   return items;
 }
 
-function background(root, profile, header) {
+function background(root, profile, header, unread) {
   if (!inGitRepo(root)) return { reason: "not in a git work tree" };
   const branch = git(root, ["symbolic-ref", "--short", "-q", "HEAD"], [0, 1]).out.trim() || "detached";
   const head = header ? header.head : commitOf(root, "HEAD") ?? null;
   const title = head ? git(root, ["show", "-s", "--no-show-signature", "--format=%s", head]).out.trimEnd() : null;
-  const { ref, base, degraded } = header?.comparison ?? findBase(root, profile.history?.base);
+  const { ref, base, degraded } = header?.comparison ?? (unread ? { degraded: unread } : findBase(root, profile.history?.base));
   const commits = base ? Number(git(root, ["rev-list", "--count", `${base}..${head}`]).out) : null;
   return { branch, head, title, ref, base, commits, reason: base ? null : degraded };
 }
@@ -53,25 +53,28 @@ function part(empty, read) {
   catch (error) { return { ...empty, reason: error.message }; }
 }
 
-export function start(root, profile) {
+/** The brief. `unread` says why there is no profile to read, as when docaxioms.json is in conflict: the rest still stands. */
+export function start(root, profile, unread = null) {
   const files = projectFiles(root);
-  const settings = usableProfile(profile);
-  if (!settings) throw new Error("docaxioms.json: the profile must be a JSON object");
-  const { card, research } = settings;
+  const settings = unread === null ? usableProfile(profile) : undefined;
+  const why = unread ?? (settings ? null : "docaxioms.json: the profile must be a JSON object");
+  const { card, research } = settings ?? {};
+  // A setting that is not valid is unknown, not left out (A6): the part that reads it does not go by a default.
+  const bad = why === null ? invalidSettings(profile).map((path) => path.join(".")) : [];
+  const unknown = (...names) => {
+    const found = bad.filter((one) => names.some((name) => one === name || one.startsWith(name + ".") || name.startsWith(one + ".")));
+    return why ?? (found.length ? `docaxioms.json has an invalid setting (${found.join(", ")})` : null);
+  };
+  const of = (reason, read) => () => reason ? { reason } : read();
   const changes = part({ checked: false, items: [] }, () => uncommitted(root));
-  // The impact command refuses a profile with a mistake in it: a setting left out would look like nothing found.
-  const impact = part({}, () => {
-    const problems = profileProblems(profile);
-    if (problems.length) throw new Error(problems.join("; "));
-    return impactWithChanges(root, profile, changes);
-  });
+  const impact = part({}, of(why, () => impactWithChanges(root, profile, changes)));
   return {
     changes,
-    background: part({}, () => background(root, settings, impact.header)),
+    background: part({}, () => background(root, settings, impact.header, unknown("history.base"))),
     card: part({ file: card?.file ?? null, reason: null, text: "", truncated: false },
-      () => card ? readCard(files, card) : { reason: "card.file is not set, or not valid" }),
+      of(unknown("card"), () => card ? readCard(files, card) : { reason: "card.file is not set" })),
     plan: part({ file: research?.items ?? null, reason: null, paused: [], delivered: [] },
-      () => research ? readPlan(files, research) : { reason: "research.items is not set, or not valid" }),
+      of(unknown("research"), () => research ? readPlan(files, research) : { reason: "research.items is not set" })),
     impact,
     notLookedAt,
   };
@@ -80,29 +83,33 @@ export function start(root, profile) {
 function impactLines({ header, renames, pins, decisions, mappings, unregistered, maintenance, reason }) {
   if (reason) return [`Impact unavailable: ${reason}`, "See docaxioms impact."];
   const lines = ["Impact"];
-  const locations = (name, items) => {
-    const places = items.slice(0, 5).map(({ file, line }) => `${file}:${line}`);
-    lines.push([`${name}: ${items.length}`, ...places].join(" "));
-  };
-  locations("Settle first", pins.filter((one) => one.action));
-  locations("Review now", pins.filter((one) => one.review));
   const skipped = new Map();
   const skip = (name, why) => {
     if (!skipped.has(why)) skipped.set(why, new Set());
     skipped.get(why).add(name);
   };
   const count = (name, n) => { if (n) lines.push(`${name}: ${n}`); };
+  // What was not read may hold more of these: then a zero is not known.
+  const locations = (name, items) => {
+    const places = items.slice(0, 5).map(({ file, line }) => `${file}:${line}`);
+    if (items.length || !header.missed) lines.push([`${name}: ${items.length}`, ...places].join(" "));
+    if (header.missed) skip(name, header.missed);
+  };
+  locations("Settle first", pins.filter((one) => one.action));
+  locations("Review now", pins.filter((one) => one.review));
   if (!renames.compared) skip("Heading renames", renames.reason);
   for (const [name, column] of [["Decision changes", decisions], ["Changed code without a registered dependency", unregistered],
     ["Pins or links changed without a change in prose", maintenance]]) {
-    if (column.compared) count(name, column.items.length);
-    else skip(name, column.reason);
+    count(name, column.items.length);
+    if (!column.compared) skip(name, column.reason);
   }
   count("Waiting upstream", pins.filter((one) => one.waits.length).length);
   count("Mapped code changed", mappings.findings.length);
+  if (header.missed) skip("Waiting upstream", header.missed);
+  if (mappings.reason && !mappings.baseOnly) skip("Mapped code changed", mappings.reason);
   for (const one of header.mappingBases) if (!one.base) skip(`codeToDocs[${one.index}]`, one.degraded);
   const { degraded, notes, decisionNotes } = header.comparison;
-  for (const [why, names] of skipped) lines.push(`${[...names].join(", ")} not compared: ${why}`);
+  for (const [why, names] of skipped) lines.push(`${[...names].join(", ")} not compared${why === header.missed ? " in full" : ""}: ${why}`);
   for (const note of new Set([degraded, ...notes, ...decisionNotes, ...mappings.notes])) {
     if (note && !skipped.has(note)) lines.push(note);
   }
