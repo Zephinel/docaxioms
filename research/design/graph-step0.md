@@ -1,90 +1,95 @@
 # 依赖图第 0 步：锚点摘要的规则
 
-Status: open（草案，待 codex、Pi 讨论和 owner 确认）
+Status: open（第 2 稿，待 codex、Pi 复核和 owner 确认）
 
-总次序第 4 阶段的第一步（[迭代方案](../迭代方案.md) 第二节、第六节；目标设计见 [graph-agreed.md](graph-agreed.md)）。本步只定规则，不加命令和检查；第 1 步照它实现。
+总次序第 4 阶段的第一步（[迭代方案](../迭代方案.md) 第二节、第六节；目标设计见 [graph-agreed.md](graph-agreed.md)）。本步只定规则，不加命令和检查；第 1 步照它实现。讨论记录：[codex 第 1 轮](codex-graph-step0-1.md)、[Pi 第 1 轮](pi-graph-step0-1.md)。
 
 ## 1. 要解决什么
 
-下游段落用 `<!-- pin: docs/x.md#锚点@摘要 -->` 钉住上游段落。摘要要满足两条：
+下游段落用 `<!-- pin: docs/x.md#锚点@v1:摘要 -->` 钉住上游段落。摘要要满足两条：
 
-- 上游的内容变了，摘要就变（A2）；
-- 只做维护动作（刷新上游自己的 pin、改标题、加锚点、换行符不同），摘要不变。否则刷新中游会唤醒整串下游，提前截断永远不发生（A7）。
+- 上游写的内容变了，摘要就变（A2）；
+- 只做维护动作（增删或刷新上游自己的 pin、改本节标题、加锚点、链接随文件搬家改目标、换行符不同），摘要不变。否则刷新中游会唤醒整串下游，提前截断永远不发生（A7）。
 
-## 2. 对已定规则的一处修正
+## 2. 摘要规则（v1）
 
-定稿写“去掉标题行、`<a id>` 标签和段内 pin 注释，去掉后只剩空白的行整行去掉”。按它写了原型实测，不满足第二条：
+**段落**照 AD-11 现有的切法：标题指它的整节，含更低级的子节，到同一容器里同级或更高级的标题、或容器结束为止；`<a id>`、`<a name>` 指它命名的那一块，或那个标题的节。同一位置的几个名字是同一段，摘要相同。
 
-| 改动 | 只删被清空的行 | 删所有空白行（本案） |
-|---|---|---|
-| 加一条独占一行的 pin，后面空一行 | 变 | 不变 |
-| 下一个标题前加 `<a id>`，后面空一行 | 变 | 不变 |
-| LF 换成 CRLF | 变 | 不变 |
-| 在行末加 pin | 变（剩一个空格） | 变；再去行尾空白后不变 |
-| 正文、子标题、子节正文、围栏里的 pin 示例、普通注释改动 | 变 | 变 |
-| 两段并成一段（只删中间的空行） | 变 | 不变（代价） |
+**计算**用上游全文的一份副本：去掉开头的 BOM，CRLF 读作 LF（AD-17），再解析、切段。不先归一就切，CRLF 文件的节末会剩一个单独的 `\r`。这份副本只用来算摘要；写回文件仍用原文和原文的偏移。
 
-CRLF 一行的原因：现在的 `passage` 按 `\n` 切行再拼回，CRLF 文件的节末尾会留下单独一个 `\r`。所以必须先换行归一，再切段。
+1. **去掉**：段落自己的标题（子标题是正文，保留）；除 `id`、`name` 外没有别的属性的 `<a>` 的起止标签，中间的文字保留；写法正确的 pin 注释（代码里的示例不是注释，保留；普通注释保留）；链接定义行。
+2. **链接和图片**照 `withoutLinkTargets` 读：文字、标题、“这是一个链接”算，目标不算。行内写法和引用式写法因此一致。
+3. **空白**，代码块之外：因第 1 条而只剩空白或引用符 `>` 的行整行去掉；行末因第 1 条剩下的空格去掉；连续的空行（含只有 `>` 的行）算一个空行；首尾的空行去掉。代码块一字不动。
+4. 各行用 LF 连接，末尾不加换行，对 UTF-8 字节算 SHA-256，写前 12 位；比较时接受 8–64 位前缀，与代码 pin 一样。
 
-## 3. 规则（v1）
+结果为空的段落不能钉。
 
-输入是锚点指的段落，按 AD-11 现有的切法：标题指它的整节，含更低级的子节，到同级或更高级标题为止；`<a id>`、`<a name>` 指它命名的那一块，或那个标题的节。
+**为什么这样处理空白。** 定稿的“只删被清空的行”会让“加一条独占一行的 pin，后面空一行”改变摘要；第 1 稿的“删所有空行”又会漏掉并段和代码块里的空行。合并连续空行同时避开两者。
 
-1. 全文先把 CRLF 读作 LF（AD-17），再解析、切段。
-2. 从段落里去掉：
-   - 锚点所指的那个标题本身（Setext 标题连同下划线）。子标题是正文，保留。
-   - 除 `id`、`name` 外没有别的属性的 `<a>` 的起止标签；标签之间的文字保留。带 `href` 等属性的原样保留。
-   - 写法正确的 pin 注释。代码里的 pin 示例不是注释，保留；别的注释保留。
-3. 每行去掉行尾空白，再去掉所有空行，用 LF 连接，末尾不加换行。
-4. 对 UTF-8 字节算 SHA-256，写前 12 位，与代码 pin 一样；比较时接受 8–64 位前缀。
+**为什么目标不算。** 搬家、退役、标题改名都会成批改写链接目标，算进去就唤醒所有下游；下游依赖的是上游写的话，那些话没变。把链接改指另一份规范确实可能有意义，所以 `impact` 把“链接改指、正文没改”和已定的“pin 增删或改指、正文没改”列在同一栏，给人看，不传播。
 
-链接目标算正文：`policy-v1.md` 改成 `policy-v2.md`，指的是另一份规范（迭代方案第五节）。代价：上游里的链接因文件搬家而改，下游会被提醒一次；这一项是 aid。
+**原型实测**（不入库）：26 个构造用例（第 6 节的摘要部分）全部符合；在本仓库全部受跟踪文档的 3052 个锚点上，每块之前插一条独占一行的 pin 并沿用原有的空行，或把全文换成 CRLF，摘要无一改变；每个段落末尾加 pin，只有一处解析被正文里的特殊写法打断而改变（影响 2 个锚点）。本仓库历史里 1083 次段落改动，只改链接目标的是 0 次，所以目标算不算是按上面的理由定的，不是数据定的。
 
-结果为空的段落不能钉：没有内容可依赖，按锚点不存在一样报错。
+## 3. 写法与版本
 
-## 4. 写法与版本
+| 写法 | 状态 |
+|---|---|
+| `docs/x.md#cache` | 新锚点 pin，还没有摘要：`unpinned`，gate；`pin --write` 填 |
+| `docs/x.md#cache@v1:4f2a9c01b7de` | 按 v1 校验 |
+| `docs/x.md#cache@4f2a9c01b7de`、`@v1:`、不认识的版本 | 语法错，gate |
+| `#L10`、`#L10-L30`、`#L10-30` | 始终是行号，现有代码 pin，写法和含义都不变 |
 
-`<!-- pin: docs/x.md#cache@v1:4f2a9c01b7de -->`
+- **版本写在 pin 里，不写在 profile 里**：写在 profile 里，规则一升级全仓同时失配，分不清哪条的上游真的变了。
+- 填写和点名刷新都写当前最新版本，因为刷新就是重新核对；`--relocate` 保留原版本和摘要。v1 的含义以后不变；停止支持 v1 是破坏性变更，另立决定。
+- 现在的 CLI 遇到 `路径#锚点` 一律报语法错，旧 CLI 不会误读新写法。
+- 名字恰好像行号的 `<a id>` 不能钉；锚点里的 `@` 写成 `%40`。
+- 目标必须是现行文档（不含 history 和 core）；锚点是否重名按 AD-11 判。
+- 钉 `.md` 的行号或整份文件照旧可用：沿用代码 pin 的规则，失配是 gate，不参与截断。
 
-- **版本写在 pin 里，不写在 profile 里**（推荐）。规则升级时，旧 pin 仍能按旧规则验证，逐条刷新；写在 profile 里，一改版本全仓的 pin 同时失配，分不清哪条的上游真的变了。
-- 代码 pin 不带版本，写法和含义都不变。锚点 pin 必须带版本；没有版本的、版本不认识的，按语法错报。现在的 CLI 遇到 `路径#锚点` 已经报语法错，所以旧 CLI 不会误读新写法。
-- 将来出 v2 时，v1 的含义不变；停止支持 v1 是破坏性变更，另立决定。
-- `#L10`、`#L10-L30` 始终是行号。名字恰好是这个样子的 `<a id>` 不能钉，改个名字。锚点里的 `@` 写成 `%40`。
-- 钉 `.md` 的行号或整份文件照旧可用，仍是原始字节、仍是 gate，也不参与截断。要依赖文档里的一段，用锚点。
-
-## 5. 级别
+## 4. 级别
 
 | 情况 | 级别 | 理由 |
 |---|---|---|
-| 语法错、目标不存在、锚点不存在或重名、段落为空、没有摘要 | gate | 判的就是性质本身（M2） |
+| 语法错、目标不存在或不是现行文档、锚点不存在或重名、段落为空、没有摘要 | gate | 判的就是性质本身（M2） |
 | 摘要不等 | aid，先计数 | 判的是“上游变了”，不是“下游过时”（A7） |
 
-代码 pin 失配仍是 gate。
+## 5. 第 1、2 步照做的约束
 
-## 6. 写进 GUIDE 的条文（第 1 步合入时）
+摘要的范围定了，下面几条才跟着成立，所以在这里一起定：
 
-放在 “Code pins, review aids, and gardening” 的 Code pins 一条之后；二级标题不改（AD-18）：
+1. **段落的状态看它摘要覆盖的全部范围。** 标题段范围内（含子节）任何一条 pin 失配或在等待上游，这一段就算没处理完，钉它的下游不能截断。`<a id>` 块自己往往不含 pin（注释写在块外），所以看它所在标题直属文字里的 pin，宁可多等。首个标题之前归文件根；它没有锚点，不能被钉。
+2. **环里的成员互不等待。** 子节钉父节、两段互钉都会成环；环按定稿报 aid、整组一起复核，`--write` 点名时可以刷新，否则谁也刷新不了。
+3. **先看全图，再限写入范围。** `--file`、`--pin` 只限制写哪些 pin，判断“在等待上游”要读全部上游。
+4. **改名后的 relocate**：旧锚点不存在、同一文件里只有一段摘要相同、且这段的名字在基线里不存在，才改指。两节正文相同、删掉其中一节时，留下的那节不是它改名而来。没有基线就只报告。
 
-> - **Anchor pins**: where a passage depends on what another passage says, pin that passage by its anchor: `<!-- pin: docs/x.md#anchor@v1:hash -->`. The hash covers what the passage says: its section with the subsections, or the block an `<a id>` names, without its own heading, bare `<a id>` and `<a name>` tags, pins and blank lines. So renaming the heading or refreshing a pin inside it changes nothing for those who pin it; a changed link target does. A pin that cannot be read, or that names no passage, more than one, or an empty one, fails the gate. A hash that no longer matches is a review aid: what the passage depends on changed, which does not say the passage is wrong. Read both, correct the passage if needed, then refresh the pin. Link instead of pinning when the passage only points to the other (A2, A6, A7, M3).
+## 6. 第 1 步的验收样本
 
-**GUIDE 不在第 0 步改**：CLI 还不认这个写法，先写进 GUIDE 就是一句不成立的描述（A2）。第 0 步合入的是决策行和本方案，条文随第 1 步的代码一起合入。
+摘要不变：CRLF；BOM；改本节标题；同一段的两个名字；pin 独占一行（后面空一行、不空行、夹在两行软换行之间、在引用里、在列表项里）；pin 在行末及其刷新；下一个标题前加 `<a id>`；`<a id>` 包住文字；一个空行变三个；行内链接、段外的引用定义改目标；节末加一条定义。
 
-## 7. 决策行（owner 确认后写）
+摘要改变：改字；改链接文字；链接变成普通文字；并段；代码块里的空行、行尾空格、pin 示例；改子标题；改子节正文；改普通注释。
 
-> AD-30 | What the digest of an anchor pin covers, and where its version is written | 第 3、4、5 节的摘要；Planned, not yet built | active | 迭代方案的“已定备忘” | owner
+另加：固定输入对应固定摘要，覆盖上面每一类，防解析库升级悄悄改变结果；第 3 节表里每种写法；第 5 节每条一个正例一个反例；现有代码 pin 的摘要一条不变。
 
-## 8. 第 1 步的验收样本
+## 7. 写进 GUIDE 的条文（随第 1 步的代码合入）
 
-第 2 节表里每一行各一条测试，另加：固定输入对应固定摘要（防解析库升级悄悄改变结果）；引用和列表项里的段落；Setext 标题；BOM 开头的文件；同一块的两个名字摘要相同；带 `href` 的 `<a id>`；`#L10` 仍按行号读；现有代码 pin 的摘要一条不变。
+第 0 步不改 GUIDE：CLI 还不认这个写法，先写就是一句不成立的描述（A2）。放在 “Code pins, review aids, and gardening” 的 Code pins 之后，二级标题不改（AD-18）：
+
+> - **Anchor pins**: where a passage restates or depends on what another passage says, pin that other passage by its anchor. Write `<!-- pin: docs/x.md#anchor -->` on a line of its own, read both passages, and let `docaxioms pin --write --file <doc>` fill in the hash: `<!-- pin: docs/x.md#anchor@v1:hash -->`. A heading's anchor covers its section with the subsections; an `<a id>` or `<a name>` covers what it names. The hash is of the text written there. The section's own heading, tags that only name a place, pins, and where links lead are left out, so upkeep of the pinned passage does not disturb those who pin it. A pin that cannot be read or has no hash, or whose target is missing, named twice or empty, fails the gate. A hash that no longer matches is a review aid: the pinned passage changed, which does not say that yours is wrong. Read the two, correct yours if needed, then refresh the pin by name with `--file` or `--pin`. `#L10` is always a line. Where a link is enough, link and do not pin (A2, A6, A7, M3).
+
+## 8. 决策行（owner 确认后写）
+
+`AD-30`，问：锚点 pin 的摘要覆盖什么，版本写在哪。定：第 2–4 节的摘要，注明 Planned, not yet built。落点是迭代方案“已定备忘”里带锚点、提到 AD-30 的一条，By 写 owner。同一批把迭代方案第六节“摘要只算正文”一条改成指向这里，graph-agreed 那一句注明被 AD-30 修订，不留两份规则（A4）。
 
 ## 9. 已知边界
 
-- 只改空行或行尾空白（并段、硬换行）看不出来，代码块里的也一样。
-- pin 写在一行的中间会留下多余空格，摘要会变；写在行末或独占一行。
-- 引用块里独占一行的 pin 去掉后剩一个 `>`，摘要会变。
+- 在原本紧挨着、没有空行的两块之间插 pin 又多留一个空行，摘要会变；不加空行就不变。
+- pin 写在一行中间会留下多余空格，摘要会变；独占一行或写在行末。
+- `<https://…>` 这种自动链接的地址按目标算，改了看不出来；裸写的地址是正文。
+- HTML 标签里的 `href`、`src` 原样算正文；docaxioms 的改链也不碰它们。
+- 引用里空一行与两段引用之间空一行，摘要相同。
 
 ## 10. 请 owner 定的
 
-1. 摘要规则（第 3 节），含对定稿的修正：删所有空行。
-2. 版本写在 pin 里（第 4 节）。
-3. GUIDE 条文的措辞，随第 1 步合入（第 6 节）。
+1. 摘要规则（第 2 节），含对定稿的两处修正：连续空行合并、链接目标不算。
+2. 版本写在 pin 里（第 3 节）。
+3. GUIDE 条文随第 1 步合入（第 7 节）。
