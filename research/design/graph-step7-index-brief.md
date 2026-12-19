@@ -10,7 +10,7 @@ Both claims of round 4 were reproduced. Git rewrites the submodule's own index (
 
 ```diff
 --- src/git.mjs	2026-12-19 11:10:01
-+++ /private/tmp/claude-501/s/064490922675/scratchpad/cand7/src/git.mjs	2026-12-19 11:24:08
++++ cand7/src/git.mjs	2026-12-19 11:24:08
 @@ -17,6 +17,8 @@
  function options() {
    const env = { ...process.env, LC_ALL: "C" };

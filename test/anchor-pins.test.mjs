@@ -10,6 +10,7 @@ const pin = (target) => `<!-- pin: ${target} -->`;
 function inspect(text, target) {
   const docs = { "x.md": text, "y.md": pin(target) };
   return inspectPins({
+    documentStatus: (file) => ({ status: Object.hasOwn(docs, file) ? "current" : "not-current" }),
     currentDocs: Object.keys(docs), markdown: (file) => parseMarkdown(docs[file]),
     inside: () => true, has: () => true, isFile: () => true, read: (file) => docs[file],
   }, (file) => file === "y.md")[0];

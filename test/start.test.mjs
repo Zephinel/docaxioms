@@ -172,7 +172,9 @@ test("missing parts say why, and the card keeps its own limits", (t) => {
   put("now.md", "x".repeat(4001));
   assert.equal(start({ card }).card.text.length, 4000);
   const invalid = start({ card: { file: 5 }, research: { items: 5 } });
-  for (const one of [start({}), invalid]) assert.match(one.card.reason + one.plan.reason, /card.file is not set, or not valid.*research.items is not set, or not valid/);
+  assert.match(start({}).card.reason + start({}).plan.reason, /card.file is not set.*research.items is not set/);
+  assert.match(invalid.card.reason, /invalid setting \(card/);
+  assert.match(invalid.plan.reason, /invalid setting \(research/);
 });
 
 test("impact and status failures leave readable documents", (t) => {
