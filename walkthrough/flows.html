@@ -262,7 +262,7 @@ wrote docs/architecture.md:7 src/cache.py#L1-L2 (@b0753e25db87)
 
 <span class="cmd">$ docaxioms check</span>
 <span class="dim">[exit 0]</span></code></pre>
-<p>注释变成 <code>&lt;!-- pin: src/cache.py#L1-L2@b0753e25db87 --&gt;</code>。<code>--write</code> 必须指定范围（<code>--file</code>、<code>--pin</code> 或 <code>--all</code>），并打印被钉住的代码，让人最后再看一眼（A7）。</p>
+<p>注释变成 <code>&lt;!-- pin: src/cache.py#L1-L2@b0753e25db87 --&gt;</code>。<code>--write</code> 必须指定范围（<code>--file</code>、<code>--pin</code> 或 <code>--all</code>，后者只补缺失的哈希，另行点名的 pin 也会刷新），并打印被钉住的代码，让人最后再看一眼（A7）。</p>
 
 <h3 id="c4">C4 代码移动：上面多了两行</h3>
 <pre><code><span class="cmd">$ docaxioms check</span>
