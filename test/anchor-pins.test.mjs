@@ -38,6 +38,7 @@ const samples = [
   ["8bfd0d0d6b92", "<!-- pin: x.md#a@bad -->"],
   ["9edfc17652b9", "~~~\none\ntwo\n~~~"],
   ["497d73540cdd", "~~~\none\n\ntwo\n~~~"],
+  ["cac186bfb826", "~~~\none\n\n\ntwo\n~~~"],
   ["a856f17392f9", "~~~\none \ntwo\n~~~"],
   ["b9fea0a6a25f", "~~~\n<!-- pin: x.md#a -->\n~~~"],
   ["8156fad665d3", "~~~\n<!-- pin: x.md#a@v1:12345678 -->\n~~~"],
@@ -82,6 +83,7 @@ for (const [why, before, now, moves] of [
   ["wrong old passage", "# Old\ntwo\n# Other\none", "# New\none"],
   ["twice before", "# Old\none\n# Other\none", "# New\none"],
   ["twice now", "# Old\none", "# New\none\n# Other\none"],
+  ["ambiguous new name", "# Old\none", '# New\none\n# Other\n<a id="new">two</a>'],
   ["name reused", "# Old\none\n# New\ntwo", "# New\none"],
   ["changed", "# Old\none", "# New\ntwo"],
 ]) test(`relocate: ${why}`, (t) => {
@@ -108,6 +110,33 @@ test("gate, review, garden and wiring count the right pins", async (t) => {
   assert.equal(aid.level, "aid");
   assert.deepEqual(aid.findings.map((one) => one.line), [1]);
   assert.equal(gardenManifest(root, profile).descriptions.find((one) => one.file === "y.md").pins, 6);
+});
+
+test("a paragraph pinning a block in its own section makes no cycle", async (t) => {
+  const root = fixture(t, { "x.md": `# A\n<a id="one">one</a>\n\ntwo ${pin("x.md#one")}` });
+  const cycles = (await check(root, {})).find((one) => one.name.includes("cycle"));
+  assert.equal(cycles.checked, 1);
+  assert.equal(cycles.findings.length, 0);
+});
+
+test("two blocks pinning each other in one section make one cycle", async (t) => {
+  const root = fixture(t, {
+    "x.md": `# A\n<a id="one">one</a> ${pin("x.md#two")}\n\n<a id="two">two</a> ${pin("x.md#one")}`,
+  });
+  const cycles = (await check(root, {})).find((one) => one.name.includes("cycle"));
+  assert.equal(cycles.findings.length, 1);
+  assert.match(cycles.problems[0], /x.md:2.*x.md:4/);
+});
+
+test("check and pin suggest relocation only for a hashed missing anchor before trying it", async (t) => {
+  const root = fixture(t, { "x.md": "# New\none", "y.md": pin("x.md#old@v1:7692c3ad") + "\n" + pin("x.md#gone") });
+  const gate = (await check(root, {})).find((one) => one.name.startsWith("pins are"));
+  const p = project(root, {});
+  for (const messages of [gate.problems, syncPins(p).map((change) => change.detail)]) {
+    assert.match(messages[0], /docaxioms pin --relocate.*renamed heading.*base.*same passage/);
+    assert.doesNotMatch(messages[1], /--relocate/);
+  }
+  assert.doesNotMatch(syncPins(p, { relocate: true })[0].detail, /--relocate/);
 });
 
 test("one aid per cycle including a child pinning its parent and a block with a sibling pin", async (t) => {
