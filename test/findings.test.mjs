@@ -106,7 +106,9 @@ test("each check of its own says how many objects it looked at", async () => {
     "cited sections exist": 1,
     "documents named in code exist": 1,
     "paths named in current documents exist": 1,
-    "code pins match the current source": 2,
+    "pins are valid and code pins match the current source": 2,
+    "anchor pins match their passages": 0,
+    "anchor pins form no cycles": 0,
     "commands named in current documents exist": 1,
     "open research is linked from an open item, and every history file has its banner": 2,
     "every current document is reachable from an entry point": 5,
@@ -123,7 +125,7 @@ test("each check of its own says how many objects it looked at", async () => {
     "a log keeps its head and its earlier records, adding new ones after or before them": 0,
     "a current document of the base is still read, or retired into history": 7,
     "the core version of the base is kept and does not go down, and under balanced or delegated mode it is set": 0,
-    "code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping": 2,
+    "code and descriptions are wired: code extensions are set, and each description has a pin or a codeToDocs mapping": 2,
     "a difference from the template that is new since the base is recorded by a decision": 0,
     "a size budget of the base is not raised or removed, and exempts nothing more": 0,
     "under balanced or delegated mode, no exemption is set or rewritten, and garden.exempt lists nothing more": 0,
@@ -145,7 +147,7 @@ test("each check of its own says how many objects it looked at", async () => {
 
 test("a check with nothing to look at says it looked at nothing", async () => {
   const results = await run({ "README.md": "# p\n" }, { entries: ["README.md"] });
-  const idle = results.find((result) => result.name === "code pins match the current source");
+  const idle = results.find((result) => result.name === "pins are valid and code pins match the current source");
   assert.equal(idle.checked, 0);
   assert.equal(results.find((result) => result.name === "the stage card stays within its size limits").checked, 0);
 });

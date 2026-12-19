@@ -90,7 +90,7 @@ try {
     });
     if (values.write && !values.file.length && !values.pin.length && !values.all) {
       throw new Error(
-        "pin --write requires an explicit scope (--file <doc>, --pin <doc:line>, or --all) so changed pins are only refreshed after review (A7); use --relocate for unchanged line shifts",
+        "pin --write requires an explicit scope (--file <doc>, --pin <doc:line>, or --all) so changed pins are only refreshed after review (A7); use --relocate for unchanged shifts or renames",
       );
     }
     const root = resolve(values.root);
@@ -103,7 +103,7 @@ try {
       all: values.all,
     });
     if (!changes.length) {
-      console.log("all code pins are up to date");
+      console.log("all pins are up to date");
       process.exit(0);
     }
     const printPreview = (preview) => {
@@ -116,9 +116,16 @@ try {
       if (change.status === "no-match") {
         errors += 1;
         console.log(`ERR   ${change.detail}`);
-      } else if (["malformed", "outside-root", "missing", "invalid-range", "ambiguous-move"].includes(change.status)) {
+      } else if (!["added", "updated", "moved"].includes(change.status)) {
         errors += 1;
         console.log(`ERR   ${change.file}:${change.line} ${change.target}: ${change.detail ?? change.status}`);
+      } else if (change.anchor) {
+        const moved = change.status === "moved";
+        const verb = moved ? "moved" : change.written ? "wrote" : "stale";
+        const before = change.before ? `@v1:${change.before} -> ` : "";
+        const diff = moved ? ` -> #${change.toAnchor} (@v1:${change.after} unchanged)` : ` (${before}@v1:${change.after})`;
+        console.log(`${verb} ${change.file}:${change.line} ${change.target}#${change.anchor}${diff}`);
+        if (change.written) printPreview(change.preview);
       } else if (change.status === "moved") {
         const verb = change.written ? "moved" : "shift";
         const from = change.fromRange[0] === change.fromRange[1] ? `L${change.fromRange[0]}` : `L${change.fromRange[0]}-L${change.fromRange[1]}`;
@@ -139,7 +146,7 @@ try {
       console.log("run `docaxioms pin --relocate` to update shifted line numbers without altering hashes");
     }
     if (changes.some((c) => (c.status === "added" || c.status === "updated") && !c.written)) {
-      console.log("review changed passages against code, then run `docaxioms pin --write --file <doc>`");
+      console.log("review changed passages against their targets, then run `docaxioms pin --write --file <doc>`");
     }
     process.exit(errors ? 1 : 0);
   }
