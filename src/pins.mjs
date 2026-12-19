@@ -132,7 +132,7 @@ function renamed(p, path, pin, current) {
   const now = current.unique(pin.hash);
   if (now === undefined) return;
   for (const { name, at } of current.md.anchors) {
-    if (at !== now || !name || LINE_RANGE.test(name) || before.md.place(name) !== undefined) continue;
+    if (at !== now || !name || LINE_RANGE.test(name)) continue;
     const encoded = name.replace(/[%@#\s]/g, encodeURIComponent);
     if (!current.md.ambiguous(encoded) && current.md.place(encoded) === now && before.md.place(encoded) === undefined) return encoded;
   }
@@ -147,7 +147,10 @@ function inspectAnchor(p, path, pin, documents, relocate) {
   if (doc.md.ambiguous(pin.anchor)) return { status: "ambiguous", detail: `${target} names more than one place` };
   const place = doc.md.place(pin.anchor);
   const movedTo = place === undefined && relocate && pin.hash ? renamed(p, path, pin, doc) : undefined;
-  if (place === undefined && !movedTo) return { status: "missing-anchor", detail: `${target} names no passage` };
+  if (place === undefined && !movedTo) {
+    const hint = pin.hash && !relocate ? ". docaxioms pin --relocate follows a renamed heading when the base shows it is the same passage" : "";
+    return { status: "missing-anchor", detail: `${target} names no passage${hint}` };
+  }
   const { first, last, full } = doc.at(place ?? doc.md.place(movedTo));
   if (!full) return { status: "empty", path, detail: `${target} has an empty passage` };
   if (!movedTo && pin.hash && full.startsWith(pin.hash)) return { status: "ok", path, actual: full.slice(0, SHORT_HASH_LENGTH) };

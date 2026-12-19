@@ -1,5 +1,5 @@
 // A pin depends on the pins covered by its target. A block also depends on pins
-// in the direct prose of its enclosing section, including the file's opening prose.
+// in the direct prose of its enclosing section, unless they point within that prose.
 function covered(md, anchor, pins) {
   const at = md.place(anchor);
   const section = md.sections.find((one) => one.node.position.start.offset === at);
@@ -7,9 +7,14 @@ function covered(md, anchor, pins) {
   if (section) return pins.filter(({ pin }) => contains(section, pin.line));
 
   const owner = (line) => md.sections.findLast((one) => contains(one, line));
-  const enclosing = owner(md.text.slice(0, at).split("\n").length);
+  const ownerAt = (offset) => owner(md.text.slice(0, offset).split("\n").length);
+  const enclosing = ownerAt(at);
   const end = at + md.passage(anchor).length;
-  return pins.filter(({ pin }) => (at <= pin.start && pin.start < end) || owner(pin.line) === enclosing);
+  return pins.filter(({ file, pin, path }) => {
+    if (at <= pin.start && pin.start < end) return true;
+    if (owner(pin.line) !== enclosing) return false;
+    return path !== file || ownerAt(md.place(pin.anchor)) !== enclosing;
+  });
 }
 
 // Tarjan's strongly connected components. A single pin counts only if it reaches itself.
