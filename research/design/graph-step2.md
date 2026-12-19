@@ -1,6 +1,6 @@
 # 依赖图第 2 步：影响报告、等待上游、收紧 `pin --write --all`
 
-Status: 待 owner 确认（2026-12-19；Claude、codex、Pi 三轮，第 3 轮两方都同意，无遗留 P1；确认前不实现）。讨论记录：第 1 轮 [codex](codex-graph-step2-1.md)、[Pi](pi-graph-step2-1.md)；第 2 轮 [codex](codex-graph-step2-2.md)、[Pi](pi-graph-step2-2.md)；第 3 轮 [codex](codex-graph-step2-3.md)、[Pi](pi-graph-step2-3.md)；处理见第 10 节
+Status: 定稿（owner 2026-12-19 同意第 8 节四条，AD-31；Claude、codex、Pi 三轮，第 3 轮两方都同意，无遗留 P1）。讨论记录：第 1 轮 [codex](codex-graph-step2-1.md)、[Pi](pi-graph-step2-1.md)；第 2 轮 [codex](codex-graph-step2-2.md)、[Pi](pi-graph-step2-2.md)；第 3 轮 [codex](codex-graph-step2-3.md)、[Pi](pi-graph-step2-3.md)；处理见第 10 节
 
 前提：[第 0 步的规则](graph-step0.md)（AD-30，第 5 节是本步的约束）、[第 1 步的记录](graph-step1-record.md)、[迭代方案](../迭代方案.md)第六节第 2、5 条。本文只写这三处没定的部分和怎样落地。
 
@@ -94,7 +94,7 @@ Status: 待 owner 确认（2026-12-19；Claude、codex、Pi 三轮，第 3 轮�
 - 新行为的测试先在旧代码上失败；守住旧行为的测试前后都通过。改坏等待、环、次序、`--all`，测试要能发现。
 - 在 Dex 的临时副本上造一条三段链（代码 → 架构页 → 设计页），真的改代码，报出一次、处理一次、截断一次；不动现有副本。
 
-## 8. 要 owner 定的
+## 8. owner 已定的（2026-12-19，AD-31，四条都同意）
 
 1. **收紧 `pin --write --all`**（第 3 节）。方向已写在迭代方案第六节第 5 条，这里请你确认它对现有用法的影响。
    - 现在：填写新 pin，刷新全仓失配的 pin，并改好能唯一定位的移动行号。
