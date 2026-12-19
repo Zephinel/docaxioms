@@ -1,0 +1,160 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { check } from "../src/index.mjs";
+
+const history = { dir: "old", banner: "Old", erratum: "Correction", base: "main" };
+const decisions = { file: "d.md", id: "D-" };
+const pin = (target) => `<!-- pin: ${target} -->`;
+const decision = "| D-1 | why | yes | active | [here](a.md) |\n";
+function fixture(t, profile, files) {
+  const root = mkdtempSync(join(tmpdir(), "impact-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (file, text) => {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), text);
+  };
+  const configure = (settings) => put("docaxioms.json", JSON.stringify(settings));
+  const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  const commit = () => {
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  };
+  configure(profile);
+  for (const [file, text] of Object.entries(files)) put(file, text);
+  commit();
+  const run = (...args) => spawnSync(process.execPath, ["bin/docaxioms.mjs", "impact", "--root", root, ...args], { encoding: "utf8" });
+  const output = (...args) => {
+    const result = run(...args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const report = (...args) => JSON.parse(output("--json", ...args));
+  return { root, put, configure, git, commit, run, output, report };
+}
+
+test("all seven columns distinguish a clean comparison from changes, with stable output and no writes", async (t) => {
+  const profile = {
+    history, decisions, codeExtensions: [".js"], core: { dir: "law" }, ignore: ["ignored"],
+    codeToDocs: [{ code: "mapped.js", docs: "guide.md" }],
+  };
+  const { root, put, report, output, git } = fixture(t, profile, {
+    "d.md": decision, "mapped.js": "1", "guide.md": "guide", "gone.js": "1", "used.js": "one",
+    "a.md": "# A\none\n" + pin("used.js#L1@7692c3ad"), "b.md": pin("a.md#a@v1:7692c3ad"),
+  });
+  const clean = report();
+  assert.equal(clean.header.head, git("rev-parse", "HEAD").trim());
+  assert.equal(clean.header.dirty, false);
+  assert.equal(clean.header.defaultBase.base, clean.header.head);
+  assert.equal(clean.header.workingTree, true);
+  assert.equal(clean.header.defaultBase.degraded, null);
+  assert.deepEqual(clean.header.defaultBase.notes, []);
+  assert.ok(clean.pins.every((one) => !one.action && !one.review && !one.waits.length));
+  for (const key of ["decisions", "maintenance", "unregistered"]) assert.deepEqual(clean[key], { compared: true, items: [] });
+  assert.deepEqual(clean.mappings, { compared: true, findings: [], notes: [] });
+
+  rmSync(join(root, "gone.js"));
+  for (const file of ["new.js", "law/l.js", "old/o.js", "ignored/i.js", "mapped.js", "used.js"]) put(file, "two");
+  put("d.md", decision.replace("yes", "no") + decision.replace("D-1", "D-2"));
+  put("a.md", "# A\none\n" + pin("used.js#L1@00000000"));
+  put("broken.md", pin("lost"));
+  const tree = () => [git("status", "--porcelain"), git("diff"), readFileSync(join(root, "broken.md"), "utf8")];
+  const before = tree();
+  const json = output("--json");
+  const text = output();
+  assert.equal(output(), text);
+  assert.equal(output("--json"), json);
+  assert.deepEqual(tree(), before);
+  const result = JSON.parse(json);
+  assert.equal(result.header.dirty, true);
+  assert.equal(result.pins.find((one) => one.file === "broken.md").action, "manual");
+  assert.deepEqual(result.pins[0], {
+    file: "a.md", line: 3, target: "used.js#L1", status: "changed", passage: { anchor: "a", first: 1, last: 3 },
+    level: 0, cycle: null, waits: [], action: null, review: true,
+  });
+  assert.deepEqual(result.pins.at(-1).waits, ["a.md:3"]);
+  assert.deepEqual(result.pins.at(-1).passage, { anchor: null, first: 1, last: 1 });
+  assert.deepEqual(result.decisions.items.map(({ id, change, targets }) => [id, change, targets]), [
+    ["D-1", "changed", ["a.md"]], ["D-2", "added", ["a.md"]],
+  ]);
+  const aid = (await check(root, profile)).find((one) => one.name.startsWith("code changed"));
+  assert.deepEqual(result.mappings.findings, aid.findings);
+  assert.equal(aid.findings.length, 1);
+  assert.deepEqual(result.unregistered.items, ["gone.js", "new.js"]);
+  assert.doesNotMatch(text, /gone\.js|new\.js/);
+  assert.match(text, /6\. [^\n]+\n2\n/);
+  assert.deepEqual(result.maintenance.items, [{ file: "a.md", anchor: "a", line: 1, change: "hash" }]);
+});
+
+test("direct prose compares the root, references defined elsewhere, repeated targets and hashes, ignoring shifts and renamed sections", (t) => {
+  const page = [
+    pin("a"), "# Links", "[one][r] [two][s]", "## Nested", "unchanged", pin("a"), pin("a"),
+    "# Shift", pin("a#L1@7692c3ad"), "# Changed", "old", pin("a"), "# Old", pin("a"), "# Definitions", "[r]: x", "[s]: y",
+  ].join("\n");
+  const { put, report } = fixture(t, { history }, { "a.md": page, a: "one" });
+  put("a", "two\none");
+  assert.equal(report().pins.find((one) => one.status === "moved").action, "relocate");
+  put("a.md", page.replace(pin("a"), pin("b")).replace("[r]: x", "[r]: y").replace("[s]: y", "[s]: x")
+    .replace(pin("a") + "\n" + pin("a"), pin("a")).replace("#L1", "#L2").replace("old\n" + pin("a"), "new\n" + pin("b"))
+    .replace("# Old\n" + pin("a"), "# New\n" + pin("b")));
+  assert.deepEqual(report().maintenance.items.map(({ anchor, change }) => [anchor, change]),
+    [[null, "target"], ["links", "target"], ["nested", "target"]]);
+});
+
+test("mapping bases are independent and --base overrides all but rename detection", (t) => {
+  const mapping = { code: "a.js", docs: "guide.md", base: "main" };
+  const { configure, put, report, run, output, git, commit } = fixture(t,
+    { decisions, codeToDocs: [mapping] }, { "a.js": "1", "d.md": decision, "x.md": "# Other\none" });
+  git("switch", "-qc", "work");
+  put("x.md", "# Old\none");
+  commit();
+  put("x.md", "# New\none");
+  put("y.md", pin("x.md#old@v1:7692c3ad"));
+  put("a.js", "2");
+  put("d.md", decision.replace("active", "withdrawn"));
+  const missing = report();
+  assert.equal(missing.renames.compared, false);
+  assert.equal(missing.header.defaultBase.ref, "origin/main");
+  assert.ok(missing.header.mappingBases[0].base);
+  assert.equal(missing.mappings.findings[0].code, "mapped-doc-missing");
+  for (const key of ["decisions", "maintenance", "unregistered"]) assert.equal(missing[key].compared, false);
+  assert.match(output(), /Heading renames not compared/);
+  configure({ history, decisions, codeToDocs: [{ ...mapping, base: "missing" }] });
+  const normal = report();
+  assert.ok(normal.renames.compared && normal.decisions.compared);
+  assert.equal(normal.mappings.compared, false);
+  assert.match(normal.mappings.notes[0], /missing/);
+  assert.equal(normal.unregistered.compared, false);
+  assert.equal(normal.decisions.items[0].change, "changed");
+  const override = report("--base", "HEAD");
+  assert.equal(override.header.comparison.base, override.header.head);
+  assert.notEqual(override.header.defaultBase.base, override.header.head);
+  assert.equal(override.header.mappingBases[0].base, override.header.head);
+  assert.equal(override.mappings.findings.length, 1);
+  assert.equal(override.pins[0].action, "manual");
+  assert.doesNotMatch(output("--base", "HEAD"), /--relocate/);
+  assert.equal(run("--base", "missing").status, 1);
+  configure({ history: { ...history, base: "HEAD" } });
+  assert.equal(report().pins[0].action, "relocate");
+  assert.match(output(), /pin --relocate/);
+});
+
+for (const settings of [{ history }, { history, decisions }]) test(`missing baseline decisions: ${JSON.stringify(settings)}`, (t) => {
+  const { put, configure, report } = fixture(t, settings, {});
+  configure({ history, decisions });
+  put("d.md", decision);
+  const result = report();
+  assert.equal(result.header.defaultBase.decisionNotes.length, settings.decisions ? 1 : 0);
+  assert.equal(result.decisions.compared, false);
+  assert.deepEqual(result.decisions.items, []);
+  assert.match(result.decisions.reason, /decision/);
+});
+
+test("a piped JSON report includes the last pin even beyond one output buffer", (t) => {
+  const { report } = fixture(t, { history }, { "a.md": (pin("missing") + "\n").repeat(1000) });
+  assert.equal(report().pins.at(-1).line, 1000);
+});

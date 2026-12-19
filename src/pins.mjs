@@ -14,6 +14,7 @@
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { location, pinGraph } from "./pin-graph.mjs";
 import { passages } from "./passages.mjs";
 
 // Match `pin:` (any attempt with a colon) or `pin <path-like>` (missing colon before a path/file token),
@@ -162,119 +163,133 @@ function inspectAnchor(p, path, pin, documents, relocate) {
 
 /** Inspect every pin comment across current documents and classify its exact state. */
 export function inspectPins(p, wanted = () => true, wantedDoc = () => true, relocate = false) {
-  const documents = new Map();
+  return inspect(p, p.currentDocs.filter(wantedDoc), wanted, relocate, new Map());
+}
+
+function inspect(p, files, wanted, relocate, documents) {
   const records = [];
-  for (const file of p.currentDocs.filter(wantedDoc)) {
+  for (const file of files) {
     const md = p.markdown(file);
     for (const comment of md.htmlComments) {
       const pin = parsePinComment(comment);
       if (!pin || !wanted(file, pin.line)) continue;
-      if (pin.malformed) {
-        records.push({ file, pin, status: "malformed", detail: `pin comment \`${comment.raw.trim().split(/\r?\n/)[0]}\` is not in the form <!-- pin: path#Lstart-Lend@hash --> or <!-- pin: path#anchor@v1:hash -->` });
-        continue;
-      }
-      const resolved = resolvePinPath(file, pin.rawPath);
-      if (!resolved.error && !p.inside(resolved.path)) resolved.error = `pin path "${pin.rawPath}" leads outside the repository (through a symbolic link)`;
-      if (resolved.error) {
-        records.push({ file, pin, status: "outside-root", detail: resolved.error });
-        continue;
-      }
-      if (!p.has(resolved.path)) {
-        records.push({ file, pin, status: "missing", detail: `pin target "${pin.rawPath}" does not exist` });
-        continue;
-      }
-      if (!p.isFile(resolved.path)) {
-        records.push({ file, pin, status: "missing", detail: `pin target "${pin.rawPath}" is a folder, not a file` });
-        continue;
-      }
-      if (pin.anchor) {
-        records.push({ file, pin, ...inspectAnchor(p, resolved.path, pin, documents, relocate) });
-        continue;
-      }
-      const content = p.read(resolved.path);
-      const result = hashSourceSlice(content, pin.startLine, pin.endLine);
-
-      // Even if a line range drifted past EOF due to deletions above, check whether the exact content moved up.
-      if (result.error) {
-        if (pin.hash && pin.startLine !== undefined && pin.endLine >= pin.startLine) {
-          const moved = findRelocatedWindows(content, pin.endLine - pin.startLine + 1, pin.hash);
-          if (moved.length === 1) {
-            records.push({
-              file,
-              pin,
-              status: "moved",
-              movedTo: moved[0],
-              hash: pin.hash,
-              preview: previewSlice(content, moved[0][0], moved[0][1]),
-            });
-            continue;
-          }
-        }
-        records.push({ file, pin, status: "invalid-range", detail: `${pin.rawPath} ${result.error}` });
-        continue;
-      }
-
-      if (!pin.hash) {
-        records.push({
-          file,
-          pin,
-          status: "unpinned",
-          actual: result.short,
-          preview: previewSlice(content, pin.startLine, pin.endLine),
-        });
-        continue;
-      }
-
-      if (result.full.startsWith(pin.hash)) {
-        records.push({ file, pin, status: "ok", actual: result.short });
-        continue;
-      }
-
-      if (pin.startLine !== undefined) {
-        const moved = findRelocatedWindows(content, pin.endLine - pin.startLine + 1, pin.hash);
-        if (moved.length === 1) {
-          records.push({
-            file,
-            pin,
-            status: "moved",
-            movedTo: moved[0],
-            hash: pin.hash,
-            preview: previewSlice(content, moved[0][0], moved[0][1]),
-          });
-          continue;
-        }
-        if (moved.length > 1) {
-          records.push({
-            file,
-            pin,
-            status: "ambiguous-move",
-            actual: result.short,
-            matches: moved,
-          });
-          continue;
-        }
-      }
-
-      records.push({
-        file,
-        pin,
-        status: "changed",
-        actual: result.short,
-        preview: previewSlice(content, pin.startLine, pin.endLine),
-      });
+      records.push(inspectPin(p, file, pin, relocate, documents));
     }
   }
   return records;
 }
 
+function inspectPin(p, file, pin, relocate, documents) {
+  if (pin.malformed) {
+    return { file, pin, status: "malformed", detail: `pin comment \`${pin.raw.trim().split(/\r?\n/)[0]}\` is not in the form <!-- pin: path#Lstart-Lend@hash --> or <!-- pin: path#anchor@v1:hash -->` };
+  }
+  const resolved = resolvePinPath(file, pin.rawPath);
+  if (!resolved.error && !p.inside(resolved.path)) resolved.error = `pin path "${pin.rawPath}" leads outside the repository (through a symbolic link)`;
+  if (resolved.error) {
+    return { file, pin, status: "outside-root", detail: resolved.error };
+  }
+  if (!p.has(resolved.path)) {
+    return { file, pin, status: "missing", detail: `pin target "${pin.rawPath}" does not exist` };
+  }
+  if (!p.isFile(resolved.path)) {
+    return { file, pin, status: "missing", detail: `pin target "${pin.rawPath}" is a folder, not a file` };
+  }
+  if (pin.anchor) {
+    return { file, pin, ...inspectAnchor(p, resolved.path, pin, documents, relocate) };
+  }
+  const content = p.read(resolved.path);
+  const result = hashSourceSlice(content, pin.startLine, pin.endLine);
+
+  // Even if a line range drifted past EOF due to deletions above, check whether the exact content moved up.
+  if (result.error) {
+    if (pin.hash && pin.startLine !== undefined && pin.endLine >= pin.startLine) {
+      const moved = findRelocatedWindows(content, pin.endLine - pin.startLine + 1, pin.hash);
+      if (moved.length === 1) {
+        return {
+          file,
+          pin,
+          status: "moved",
+          movedTo: moved[0],
+          hash: pin.hash,
+          preview: previewSlice(content, moved[0][0], moved[0][1]),
+        };
+      }
+    }
+    return { file, pin, status: "invalid-range", detail: `${pin.rawPath} ${result.error}` };
+  }
+
+  if (!pin.hash) {
+    return {
+      file,
+      pin,
+      status: "unpinned",
+      actual: result.short,
+      preview: previewSlice(content, pin.startLine, pin.endLine),
+    };
+  }
+
+  if (result.full.startsWith(pin.hash)) {
+    return { file, pin, status: "ok", actual: result.short };
+  }
+
+  if (pin.startLine !== undefined) {
+    const moved = findRelocatedWindows(content, pin.endLine - pin.startLine + 1, pin.hash);
+    if (moved.length === 1) {
+      return {
+        file,
+        pin,
+        status: "moved",
+        movedTo: moved[0],
+        hash: pin.hash,
+        preview: previewSlice(content, moved[0][0], moved[0][1]),
+      };
+    }
+    if (moved.length > 1) {
+      return {
+        file,
+        pin,
+        status: "ambiguous-move",
+        actual: result.short,
+        matches: moved,
+      };
+    }
+  }
+
+  return {
+    file,
+    pin,
+    status: "changed",
+    actual: result.short,
+    preview: previewSlice(content, pin.startLine, pin.endLine),
+  };
+}
+
+// Read only targets reached from the named pins. The same-section exception
+// for a block can be decided locally, before opening any other target.
+function upstreamPins(p, documents) {
+  return (file, md, selected) => {
+    const here = new Map(selected.map((one) => [one.pin.start, one]));
+    return md.htmlComments.map(parsePinComment).filter(Boolean).map((pin) => {
+      if (here.has(pin.start)) return here.get(pin.start);
+      const local = pin.anchor && resolvePinPath(file, pin.rawPath).path === file
+        && md.place(pin.anchor) !== undefined && !md.ambiguous(pin.anchor);
+      return {
+        file, pin, ...(local && { path: file }),
+        inspect: () => inspectPin(p, file, pin, false, documents),
+      };
+    });
+  };
+}
+
 /** What is wrong with the pin of one record from `inspectPins`, without its location. */
-function pinMessage(record) {
+function pinMessage(record, waits) {
   const { file, pin, status } = record;
   if (pin.anchor && (status === "unpinned" || status === "changed")) {
     const problem = pin.hash ? `changed (pinned @v1:${pin.hash}, now @v1:${record.actual})` : `has no hash yet (it would be @v1:${record.actual})`;
-    return `${pin.rawPath}#${pin.anchor} ${problem}; review both passages, then run docaxioms pin --write --file ${file}`;
+    const hint = waits.length ? `first settle ${waits.join(", ")}` : `review both passages, then run docaxioms pin --write --pin ${location(record)}`;
+    return `${pin.rawPath}#${pin.anchor} ${problem}; ${hint}`;
   }
-  if (status === "unpinned") return `${pin.rawPath} has no hash yet (it would be @${record.actual}); review the passage, then run docaxioms pin --write --file ${file}`;
+  if (status === "unpinned") return `${pin.rawPath} has no hash yet (it would be @${record.actual}); review the passage, then run docaxioms pin --write --pin ${location(record)}`;
   if (status === "moved") {
     const [newStart, newEnd] = record.movedTo;
     const oldRange = pin.startLine === pin.endLine ? `L${pin.startLine}` : `L${pin.startLine}-L${pin.endLine}`;
@@ -285,28 +300,28 @@ function pinMessage(record) {
     const locs = record.matches.map(([s, e]) => (s === e ? `L${s}` : `L${s}-L${e}`)).join(", ");
     return `${pin.rawPath} @${pin.hash} now matches more than one place (${locs}); set the line range by hand`;
   }
-  if (status === "changed") return `${pin.rawPath} changed (pinned @${pin.hash}, now @${record.actual}); review the passage, then run docaxioms pin --write --file ${file}`;
+  if (status === "changed") return `${pin.rawPath} changed (pinned @${pin.hash}, now @${record.actual}); review the passage, then run docaxioms pin --write --pin ${location(record)}`;
   return record.detail;
 }
 
 /** Every pin of the current documents, and a finding for each one that does not match. */
-export function pinFindings(all, aid = false) {
+export function pinFindings({ records: all, component }, aid = false) {
   const records = all.filter(({ pin, status }) => !aid || (pin.anchor && ["changed", "ok"].includes(status)));
   const findings = records
     .filter((record) => record.status !== "ok" && (aid || !record.pin.anchor || record.status !== "changed"))
-    .map((record) => ({ code: `pin-${record.status}`, message: `${record.file}:${record.pin.line}: ${pinMessage(record)}`, file: record.file, line: record.pin.line }));
+    .map((record) => ({ code: `pin-${record.status}`, message: `${record.file}:${record.pin.line}: ${pinMessage(record, component.get(record).waits)}`, file: record.file, line: record.pin.line }));
   return { findings, checked: records.length };
 }
 
 /** Hard gate (A2, A6): require valid pins and matching code hashes. */
 export function verifyPins(p) {
-  return pinFindings(inspectPins(p)).findings.map((one) => one.message);
+  return pinFindings(pinGraph(p, inspectPins(p))).findings.map((one) => one.message);
 }
 
 /**
  * Inspect or update pin comments in current documents.
  * - `relocate: true`: safely updates ONLY `moved` pins (line shifts or passage renames, hash preserved).
- * - `write: true`: updates `unpinned`/`changed` hashes ONLY for pins scoped by `files` / `pins` (or `all: true`),
+ * - `write: true`: updates `unpinned`/`changed` hashes ONLY for pins scoped by `files` / `pins` (`all` also fills new pins),
  *   and also relocates shifted code pins in scope without altering their hashes.
  */
 export function syncPins(p, { write = false, relocate = false, files = [], pins = [], all = false } = {}) {
@@ -324,12 +339,13 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
     return `${fromRoot(spec.slice(0, idx))}:${spec.slice(idx + 1)}`;
   }));
   const hasScope = fileSet.size > 0 || pinSet.size > 0;
-  const inScope = (file, line) => all || (!hasScope && !write) || fileSet.has(file) || pinSet.has(`${file}:${line}`);
+  const named = (file, line) => fileSet.has(file) || pinSet.has(`${file}:${line}`);
 
-  // With a scope, open and report only the documents in it, so that a problem in another document cannot fail
-  // this command.
+  const scoped = hasScope && !all;
   const pinDocs = new Set([...pinSet].map((spec) => spec.slice(0, spec.lastIndexOf(":"))));
-  const records = inspectPins(p, (file, line) => !hasScope || inScope(file, line), (file) => !hasScope || all || fileSet.has(file) || pinDocs.has(file), relocate);
+  const documents = new Map();
+  const selected = p.currentDocs.filter((file) => !scoped || fileSet.has(file) || pinDocs.has(file));
+  const records = inspect(p, selected, (file, line) => !scoped || named(file, line), relocate, documents);
   const changes = [];
   const editsByFile = new Map();
 
@@ -348,6 +364,20 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
   // If any part of the scope matches no pin, the command is wrong: write nothing until it is fixed.
   if (changes.length) return changes;
 
+  const planned = new Set(records.filter(({ file, pin, status }) => {
+    const refresh = write && named(file, pin.line);
+    if (status === "moved") return relocate || refresh;
+    return (status === "unpinned" && write && all) || (refresh && ["changed", "unpinned"].includes(status));
+  }));
+  // Relocation preserves the hash. Follow its new target even if that
+  // passage is itself waiting, so its downstream pins still wait too.
+  for (const one of records) {
+    if (one.pin.anchor && one.status === "moved") {
+      one.path = resolvePinPath(one.file, one.pin.rawPath).path;
+    }
+  }
+  const graph = write && pinGraph(p, records, planned, scoped ? upstreamPins(p, documents) : undefined);
+
   for (const record of records) {
     const { file, pin, status } = record;
     if (status === "ok") continue;
@@ -363,17 +393,22 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
       continue;
     }
 
+    const shouldWrite = planned.has(record);
     if (pin.anchor) {
       const moved = status === "moved";
-      const written = moved ? relocate : write && inScope(file, pin.line);
+      const waits = graph && graph.component.get(record).waits;
+      if (!moved && shouldWrite && waits.length) {
+        changes.push({ file, line: pin.line, target: `${pin.rawPath}#${pin.anchor}`, status: "waits", written: false, waits });
+        continue;
+      }
       const anchor = moved ? record.movedTo : pin.anchor;
       const hash = moved ? pin.rawHash : record.actual;
       changes.push({
-        file, line: pin.line, target: pin.rawPath, preview: record.preview, written,
+        file, line: pin.line, target: pin.rawPath, preview: record.preview, written: shouldWrite,
         status: moved ? "moved" : pin.hash ? "updated" : "added",
         anchor: pin.anchor, toAnchor: anchor, before: pin.hash, after: hash,
       });
-      if (written) {
+      if (shouldWrite) {
         const replacement = `<!-- pin: ${pin.rawPath}#${anchor}@v1:${hash} -->`;
         if (!editsByFile.has(file)) editsByFile.set(file, []);
         editsByFile.get(file).push({ start: pin.start, end: pin.end, replacement });
@@ -383,7 +418,6 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
 
     if (status === "moved") {
       const [newStart, newEnd] = record.movedTo;
-      const shouldWrite = (relocate && (!hasScope || inScope(file, pin.line))) || (write && inScope(file, pin.line));
       changes.push({
         file,
         line: pin.line,
@@ -404,7 +438,6 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
     }
 
     // status === "unpinned" || status === "changed"
-    const shouldWrite = write && inScope(file, pin.line);
     changes.push({
       file,
       line: pin.line,

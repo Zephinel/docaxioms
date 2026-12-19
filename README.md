@@ -30,18 +30,19 @@ Each check names, in brackets, the axioms it follows from: a few statements that
 | Command | What it does |
 |---|---|
 | `check` | Runs every check; exits 1 on a failing gate. `--strict-aids` also fails on review aids; `--require-base` on a missing base; `--report` only on errors |
-| `pin` | Lists pins that no longer match; `--relocate` and `--write` update them |
+| `pin` | Lists stale pins. `--relocate` fixes moves. `--write` refreshes named pins, `--all` fills missing hashes |
+| `impact` | Lists what to review in dependency order |
 | `garden` | Lists current descriptions, the stage card, their pins and mapped code, for the audit |
 | `init <dir>` | Sets up a project; never overwrites its files. At a terminal it asks the mode, then the docs folder; `--mode`, `--docs` answer, `-d` skips. `--core` names its folder |
-| `update <dir>` | Brings the pinned specification up to date; refuses changed axioms without `--accept-axioms`, which needs the owner's explicit word |
-| `onboard` | Exits 1 while a mechanical step of the move is left or could not run, not for what it lists for the owner or suggests. `--guide` prints [how to move](src/onboarding.md). Writes nothing |
+| `update <dir>` | Updates the pinned core. Changed axioms require `--accept-axioms`, which needs the owner's explicit word |
+| `onboard` | Read-only. Exits 1 for unfinished or failed mechanical steps. `--guide` prints [how to move](src/onboarding.md) |
 | `hooks` | Adds git hooks; [when](src/onboarding.md) |
 
-All but `init` and `update` take `--root <dir>`; `check` and `garden` also take `--json`. With `--json`, each `check` finding has a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each `core/` file; a local edit or another CLI version fails the check. A CLI run from a git checkout of docaxioms pins and compares its commit too. `update` makes a core checked out with CRLF LF again.
+All but `init` and `update` take `--root <dir>`; `check`, `impact` and `garden` also take `--json`. With `--json`, each `check` finding has a `code`, a `message` and, where it has one place, a `file` and `line`; `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each `core/` file; a local edit or another CLI version fails the check. A CLI run from a git checkout of docaxioms pins and compares its commit too. `update` makes a core checked out with CRLF LF again.
 
 ### Profile checks
 
-- **Code pins (`gate`):** a comment such as `<!-- pin: path/to/file#L10-L30@<hash> -->` anchors a passage to the code it describes. Any mismatch fails, a shift or an unclosed comment too: `pin --relocate` fixes a shift, `pin --write --file <doc>` re-pins after review ([the guide](core/GUIDE.md#code-pins-review-aids-and-gardening)).
+- **Code pins (`gate`):** a comment such as `<!-- pin: path/to/file#L10-L30@<hash> -->` anchors a passage to the code it describes. Any mismatch fails, a shift or an unclosed comment too: `pin --relocate` fixes a shift, `pin --write --pin <doc>:<line>` re-pins after review ([the guide](core/GUIDE.md#code-pins-review-aids-and-gardening)).
 - **Code-to-docs mapping (`aid`):** `codeToDocs` globs flag documents left untouched when mapped source files change in git.
 - **Budgets (`gate`):** `budgets` (and `card`) cap entry documents such as `AGENTS.md` and the stage card `CURRENT.md`.
 - **Commands (`gate`):** `commands` checks backticked commands in current descriptions against a JSON file's keys (such as `package.json` scripts), a `Makefile`, or a list.

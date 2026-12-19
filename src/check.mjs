@@ -21,7 +21,7 @@ import {
 } from "./floors.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { clash, isAddress, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
-import { pinCycles } from "./pin-cycles.mjs";
+import { pinGraph } from "./pin-graph.mjs";
 import { inspectPins, parsePinComment, pinFindings } from "./pins.mjs";
 import { invalidSettings, profileProblems, usableProfile } from "./profile.mjs";
 import { canonical, differences, notCompared, recorded, baseline as templateOf } from "./relaxations.mjs";
@@ -164,7 +164,7 @@ export function makeMatcher(patterns) {
 }
 
 /** Changed files relative to the base `found` gives (including untracked files in working tree); none without a base (A6). */
-function changedFiles(root, { base, degraded }) {
+export function changedFiles(root, { base, degraded }) {
   if (!base) return { files: null, degraded };
   const files = new Set();
   // Paths from the project's root, also when it is a folder inside a larger repository, as `ls-files` gives them.
@@ -476,12 +476,12 @@ export function mappedChanges(p) {
   return outcome;
 }
 
-function mappingOutcome(p) {
+export function mappingOutcome(p, override) {
   const mappings = p.profile.codeToDocs ?? [];
   const diffCache = new Map();
   const notedDegraded = new Set();
   const getChanged = (baseRef) => {
-    const key = baseRef ?? p.baseRef();
+    const key = override ?? baseRef ?? p.baseRef();
     if (!diffCache.has(key)) diffCache.set(key, changedFiles(p.root, p.baseCommit(key)));
     return diffCache.get(key);
   };
@@ -558,7 +558,7 @@ export function reachableFrom(p) {
 // The gate and both aids read the same pins and hashes.
 const pinsOnce = new WeakMap();
 function pinsOf(p) {
-  if (!pinsOnce.has(p)) pinsOnce.set(p, inspectPins(p));
+  if (!pinsOnce.has(p)) pinsOnce.set(p, pinGraph(p, inspectPins(p)));
   return pinsOnce.get(p);
 }
 
@@ -830,7 +830,7 @@ const CHECKS = [
     name: "anchor pins form no cycles",
     axioms: "A2, A7",
     level: "aid",
-    run: (p) => pinCycles(p, pinsOf(p)),
+    run: (p) => pinsOf(p).cycles,
   },
 
   // K3 descriptions only: plans (K4) and research may name commands that do not exist yet (M1, A7).

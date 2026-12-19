@@ -87,7 +87,7 @@
 <table>
 <tr><th>命令</th><th>做什么</th><th>代码</th></tr>
 <tr><td><code>check</code></td><td>跑全部检查。<code>--report</code>：发现不影响退出码；<code>--strict-aids</code>：aid 的发现也算失败；<code>--json</code>：输出机器可读结果</td><td><span class="src">bin/docaxioms.mjs:42</span> → <span class="src">src/check.mjs:777 check()</span></td></tr>
-<tr><td><code>pin</code></td><td>不带参数：列出过期的 pin。<code>--relocate</code>：代码没变、只是行号移动时改行号。<code>--write</code>：复核过后刷新哈希，必须指定范围（<code>--file</code>、<code>--pin</code> 或 <code>--all</code>）</td><td><span class="src">bin/docaxioms.mjs:71</span> → <span class="src">src/pins.mjs:248 syncPins()</span></td></tr>
+<tr><td><code>pin</code></td><td>不带参数：列出过期的 pin。<code>--relocate</code>：代码没变、只是行号移动时改行号。<code>--write</code>：复核过后刷新哈希，必须指定范围（<code>--file</code>、<code>--pin</code> 或 <code>--all</code>，后者只补缺失的哈希，另行点名的 pin 也会刷新）</td><td><span class="src">bin/docaxioms.mjs:71</span> → <span class="src">src/pins.mjs:248 syncPins()</span></td></tr>
 <tr><td><code>garden</code></td><td>列出现行描述文档、阶段卡、每份的 pin 数和映射的代码，交给人或 agent 按 GARDEN.md 审计</td><td><span class="src">src/garden.mjs:8</span></td></tr>
 <tr><td><code>init</code></td><td>接入：复制模板中项目没有的文件，复制 core，写 profile</td><td><span class="src">src/manage.mjs:85</span></td></tr>
 <tr><td><code>update</code></td><td>升级 core 副本；项目改过副本、或公理变了而没有 <code>--accept-axioms</code> 时拒绝</td><td><span class="src">src/manage.mjs:106</span></td></tr>
