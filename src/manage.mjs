@@ -6,7 +6,7 @@ import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, o
 import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeString } from "micromark-util-decode-string";
-import { resolveTarget } from "./check.mjs";
+import { projectFiles, resolveTarget } from "./check.mjs";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { isAddress, rewriteDestinations } from "./markdown.mjs";
@@ -461,4 +461,15 @@ export function update(project, commit, { acceptAxioms = false } = {}) {
     stop("the axioms changed: only on the owner's word (A0). With it, use --accept-axioms and add a decision that quotes it");
   }
   putCore(project, profile, commit);
+  const entries = profile.entries;
+  if (!Array.isArray(entries) || !entries.length) return;
+  const files = projectFiles(project);
+  const mentionsStart = (file) => {
+    try { return files.isFile(file) && /\bdocaxioms start\b/.test(files.read(file)); }
+    catch { return false; }
+  };
+  if (!entries.some(mentionsStart)) {
+    return `No entry names docaxioms start, which shows uncommitted changes, the stage card and what to review when a session starts. Add this line near the top of ${entries[0]}:\n`
+      + "At the start of a session, run `npx --no-install docaxioms start`, unless you were already given its report: it shows uncommitted changes, the stage card and what to review.";
+  }
 }

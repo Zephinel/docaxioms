@@ -6,3 +6,4 @@ export { init, packageVersion, source, update } from "./manage.mjs";
 export { onboard } from "./onboard.mjs";
 export { extractLinkTargets, parseMarkdown } from "./markdown.mjs";
 export { findRelocatedWindows, formatPinComment, hashSourceSlice, inspectPins, parsePinComment, syncPins, verifyPins } from "./pins.mjs";
+export { start } from "./start.mjs";

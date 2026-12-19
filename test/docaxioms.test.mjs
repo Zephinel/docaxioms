@@ -525,6 +525,22 @@ test("the CLI asks for nothing with -d, takes --docs, and says what it chose whe
     run("init", join(base, "two"), "--docs", "notes");
     assert.ok(existsSync(join(base, "two/notes/plan.md")));
     assert.match(run("init", join(base, "three")), /documents folder: docs\//);
+    // Only an entry that already names start saves the reminder. Neither entry is changed.
+    const at = (file) => join(base, "one", file);
+    const read = (file) => readFileSync(at(file), "utf8");
+    const entry = read("AGENTS.md");
+    const line = entry.split("\n")[2].split(". Read ")[0] + ".";
+    writeFileSync(at("docaxioms.json"), JSON.stringify({ ...JSON.parse(read("docaxioms.json")), entries: ["first.md", "AGENTS.md"] }));
+    writeFileSync(at("first.md"), "first");
+    writeFileSync(at("AGENTS.md"), "old");
+    const updated = run("update", join(base, "one"));
+    assert.match(updated, /No entry names docaxioms start, .*near the top of first.md:\nAt the start of a session/);
+    assert.ok(updated.includes(line));
+    assert.equal(read("AGENTS.md"), "old");
+    writeFileSync(at("AGENTS.md"), entry);
+    assert.doesNotMatch(run("update", join(base, "one")), /No entry names/);
+    assert.equal(read("AGENTS.md"), entry);
+    assert.equal(read("first.md"), "first");
     assert.throws(() => run("update", join(base, "one"), "--docs", "x"), /only for init/);
     mkdirSync(join(base, "four"));
     assert.throws(() => run("init", join(base, "four"), "-d", "--docs", "notes"), /not both/);

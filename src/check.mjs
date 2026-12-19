@@ -179,10 +179,19 @@ export function lineCount(text) {
   return trimmed ? trimmed.split("\n").length : 0;
 }
 
-export function project(root, given) {
-  // The checks read only the valid part of the profile; the profile check reports the rest from `given` (profile.mjs).
-  const profile = usableProfile(given);
-  if (!profile) throw new Error("docaxioms.json: the profile must be a JSON object");
+// Open items end at the heading whose whole line is `openUntil`, outside any list item or quote.
+export function openItems(items, research) {
+  if (!research.openUntil) return { lastOpenLine: Infinity, reason: null };
+  const until = items.sections.find((one) => one.top && one.line.trim() === research.openUntil.trim());
+  // If the heading that ends the open items is missing, treat no item as open, so that unlinked research still fails.
+  return until ? { lastOpenLine: until.start, reason: null } : {
+    lastOpenLine: 0,
+    reason: `${research.items} has no heading "${research.openUntil}" (research.openUntil in docaxioms.json)`,
+  };
+}
+
+// Reading the card, plan or entries does not need a working git index.
+export function projectFiles(root) {
   const at = (file) => join(root, file);
   // A path can look inside the repository and still lead out of it through a symbolic link. So take the nearest part
   // of the path that exists and check where it really is, without looking at anything outside the repository.
@@ -223,6 +232,14 @@ export function project(root, given) {
     if (!mdCache.has(file)) mdCache.set(file, parseMarkdown(read(file)));
     return mdCache.get(file);
   };
+  return { at, inside, read, bytes, has, isFile, isFolder, markdown };
+}
+
+export function project(root, given) {
+  // The checks read only the valid part of the profile; the profile check reports the rest from `given` (profile.mjs).
+  const profile = usableProfile(given);
+  if (!profile) throw new Error("docaxioms.json: the profile must be a JSON object");
+  const { at, inside, read, bytes, has, isFile, isFolder, markdown } = projectFiles(root);
   const ignored = new Set([".git", "node_modules", ...(profile.ignore ?? [])]);
   const ignoredPath = ignoredBy(profile);
   const walked = [];
@@ -877,11 +894,8 @@ const CHECKS = [
         findings.push(found("file-unreadable", fileFault(p, research.items, "research.items"), research.items));
       } else if (research) {
         const items = p.markdown(research.items);
-        // Open items end at the heading whose whole line is `openUntil`, outside any list item or quote.
-        const until = research.openUntil && items.sections.find((one) => one.top && one.line.trim() === research.openUntil.trim());
-        if (research.openUntil && !until) findings.push(found("items-heading-missing", `${research.items} has no heading "${research.openUntil}" (research.openUntil in docaxioms.json)`, research.items));
-        // If the heading that ends the open items is missing, treat no item as open, so that unlinked research still fails.
-        const lastOpenLine = until ? until.start : research.openUntil ? 0 : Infinity;
+        const { lastOpenLine, reason } = openItems(items, research);
+        if (reason) findings.push(found("items-heading-missing", reason, research.items));
         // What an open item links to, as the link resolves; an image is not a link to research, and neither is a
         // folder. A link by reference counts where it is written, wherever its definition is.
         const linked = new Set(p.links(research.items)

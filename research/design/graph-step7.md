@@ -1,6 +1,6 @@
 # 依赖图第 7 步：开工核对
 
-Status: 三方一致（Claude、codex、Pi 三轮，2026-12-19，无遗留 P1），待 owner 定第 8 节四条。第 1 轮：[简报](graph-step7-brief1.md)、[codex](codex-graph-step7-1.md)、[Pi](pi-graph-step7-1.md)；第 2 轮：[简报](graph-step7-brief2.md)、[codex](codex-graph-step7-2.md)、[Pi](pi-graph-step7-2.md)；第 3 轮：[简报](graph-step7-brief3.md)、[codex](codex-graph-step7-3.md)、[Pi](pi-graph-step7-3.md)；处理见第 9 节
+Status: 三方一致（Claude、codex、Pi 三轮，2026-12-19，无遗留 P1）；owner 2026-12-19 同意第 8 节四条（AD-32）。已实现，见[记录](graph-step7-record.md)。第 1 轮：[简报](graph-step7-brief1.md)、[codex](codex-graph-step7-1.md)、[Pi](pi-graph-step7-1.md)；第 2 轮：[简报](graph-step7-brief2.md)、[codex](codex-graph-step7-2.md)、[Pi](pi-graph-step7-2.md)；第 3 轮：[简报](graph-step7-brief3.md)、[codex](codex-graph-step7-3.md)、[Pi](pi-graph-step7-3.md)；处理见第 9 节
 
 前提：[迭代方案](../迭代方案.md)第二节的表（第 7 步）、第五节“时机”、第八节“会话”；[graph-agreed](graph-agreed.md)（无状态的开工核对进简报）；[第 2 步](graph-step2.md)的 `impact`。
 
@@ -86,7 +86,7 @@ Status: 三方一致（Claude、codex、Pi 三轮，2026-12-19，无遗留 P1）
 - 暂存的、未暂存的、未跟踪的、删除的、改名的、冲突的；整个新目录逐个文件列；`status.showUntrackedFiles=no` 时 `start` 和 `impact` 都照样看到；第 21 个以后的冲突文件仍在文字里；项目在仓库子目录里时只看自己的目录；没有首次提交。
 - 标记：在 `openUntil` 之后、代码块里、句子中间不算；末尾有句号算；中文的标题和正文；`openUntil` 的标题找不到。
 - 阶段卡：原样、超限截断、缺失。没有计划、没有 Git、没有基线、`impact` 失败，各自只影响自己那一项；没有比较的栏不显示成零。
-- 前后工作树和索引不变；连跑两次逐字节相同；`--json` 的字段。
+- 前后工作树、索引和 `.git/` 里其他文件的内容不变，子模块的也一样；不启动 Git 的后台进程。不包括：文件时间、部分克隆自动取回的缺失对象、临时目录写不了时 `git diff` 更新真实索引里的时间信息；连跑两次逐字节相同；`--json` 的字段。
 - `update`：入口没有这条命令时有说明，有时没有；入口文件不变。
 - 在 Dex 的临时副本上：改一半代码就停，另起一次运行，第一项是先核对；写上暂停标记再跑，仍是第一项；提交后再跑。不动现有副本。
 - GUIDE 的新文字由测试守住命令名和标记的写法，与代码认的一致。
@@ -97,7 +97,7 @@ Status: 三方一致（Claude、codex、Pi 三轮，2026-12-19，无遗留 P1）
 - 不代写标记，不给标记设期限，不加 profile 键，不存状态，没有 `--fix`、`--resume`。
 - 不给具体产品写会话钩子配置，不在 `onboard` 和 `check` 里查入口有没有这条命令。
 
-### 要 owner 定的
+### owner 已定的（2026-12-19，AD-32，四条都同意）
 
 1. 暂停标记的写法（第 2 节）。
 2. 新命令 `docaxioms start` 和它打印的内容（第 3 节）。
