@@ -21,7 +21,8 @@ import {
 } from "./floors.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { clash, isAddress, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
-import { parsePinComment, pinFindings } from "./pins.mjs";
+import { pinCycles } from "./pin-cycles.mjs";
+import { inspectPins, parsePinComment, pinFindings } from "./pins.mjs";
 import { invalidSettings, profileProblems, usableProfile } from "./profile.mjs";
 import { canonical, differences, notCompared, recorded, baseline as templateOf } from "./relaxations.mjs";
 
@@ -554,6 +555,13 @@ export function reachableFrom(p) {
   return seen;
 }
 
+// The gate and both aids read the same pins and hashes.
+const pinsOnce = new WeakMap();
+function pinsOf(p) {
+  if (!pinsOnce.has(p)) pinsOnce.set(p, inspectPins(p));
+  return pinsOnce.get(p);
+}
+
 const CHECKS = [
   {
     name: "the profile has only known keys and valid values",
@@ -805,10 +813,24 @@ const CHECKS = [
   },
 
   {
-    name: "code pins match the current source",
+    name: "pins are valid and code pins match the current source",
     axioms: "A2, A6, A7",
     level: "gate",
-    run: (p) => pinFindings(p),
+    run: (p) => pinFindings(pinsOf(p)),
+  },
+
+  {
+    name: "anchor pins match their passages",
+    axioms: "A2, A7",
+    level: "aid",
+    run: (p) => pinFindings(pinsOf(p), true),
+  },
+
+  {
+    name: "anchor pins form no cycles",
+    axioms: "A2, A7",
+    level: "aid",
+    run: (p) => pinCycles(p, pinsOf(p)),
   },
 
   // K3 descriptions only: plans (K4) and research may name commands that do not exist yet (M1, A7).
@@ -1213,7 +1235,7 @@ const CHECKS = [
   },
 
   {
-    name: "code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping",
+    name: "code and descriptions are wired: code extensions are set, and each description has a pin or a codeToDocs mapping",
     axioms: "A2, M2",
     level: "aid",
     run: (p) => {
@@ -1245,7 +1267,7 @@ const CHECKS = [
           return pin && !pin.malformed;
         });
         if (pinned || mapped.has(file)) continue;
-        findings.push(found("doc-unwired", `${file}: has no code pin and is in no codeToDocs mapping, so no mechanical dependency on code is registered (this does not say it is out of date); pin the code it describes, map it in codeToDocs, or list it in garden.exempt when it describes no code`, file));
+        findings.push(found("doc-unwired", `${file}: has no pin and is in no codeToDocs mapping, so no mechanical dependency is registered (this does not say it is out of date); pin the code or passage it describes, map it in codeToDocs, or list it in garden.exempt when it describes no code`, file));
       }
       // The setting codeExtensions is one thing looked at, and each description another.
       return { findings, notes: [], checked: docs.length + 1 };

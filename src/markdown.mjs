@@ -484,3 +484,35 @@ export function extractLinkTargets(snippet, extraDefinitions = new Map()) {
   });
   return targets;
 }
+
+/** The tags that only name a place. Inline HTML often puts the closing tag in a separate node. */
+export function namingTags(md) {
+  const ranges = [];
+  let naming = false;
+  visit(md.tree, "html", (node) => {
+    const base = node.position.start.offset;
+    const source = withoutPrefixes(md.text.slice(base, node.position.end.offset), node.value);
+    if (/^<\/a\s*>$/i.test(source)) {
+      if (naming) ranges.push([base, node.position.end.offset]);
+      naming = false;
+    }
+    for (const element of htmlContent(source).elements) {
+      if (element.tagName !== "a") continue;
+      const { startTag, endTag } = element.sourceCodeLocation;
+      naming = element.attrs.length > 0 && element.attrs.every(({ name }) => name === "id" || name === "name");
+      if (!naming) continue;
+      ranges.push([base + startTag.startOffset, base + startTag.endOffset]);
+      if (endTag) {
+        ranges.push([base + endTag.startOffset, base + endTag.endOffset]);
+        naming = false;
+      }
+    }
+  });
+  return ranges;
+}
+
+/** For a passage digest the address of an autolink is text and a definition leaves no mark. */
+export function passageLinks(text) {
+  return linkTargetRanges(text).filter(([, , mark]) => mark !== MARK.autolink)
+    .map(([start, end, mark]) => [start, end, mark === MARK.definition ? "" : mark]);
+}

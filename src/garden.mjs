@@ -1,5 +1,5 @@
 // Read-only Doc-Gardening manifest generator (A0, A1, A2, A6).
-// Surfaces every K3 description document and the stage card, with line budgets, active code pins,
+// Surfaces every K3 description document and the stage card, with line budgets, active pins,
 // and codeToDocs mappings so a fresh reader or agent can run a structured fact-check audit.
 import { resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
