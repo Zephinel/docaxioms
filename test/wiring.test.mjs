@@ -10,7 +10,7 @@ import test from "node:test";
 import { check } from "../src/check.mjs";
 import { onboard } from "../src/onboard.mjs";
 
-const WIRED = "code and descriptions are wired: code extensions are set, and each description has a code pin or a codeToDocs mapping";
+const WIRED = "code and descriptions are wired: code extensions are set, and each description has a pin or a codeToDocs mapping";
 const NEW = "a difference from the template that is new since the base is recorded by a decision";
 
 const temp = (name) => mkdtempSync(join(tmpdir(), `docaxioms-${name}-`));
@@ -64,6 +64,8 @@ test("a description with neither a pin nor a codeToDocs mapping is named, withou
 test("a pin, or a codeToDocs mapping that names the document, wires a description", async () => {
   const pinned = await wiring({ ...DOCS, "docs/design.md": "# Design\n\n<!-- pin: src/a.mjs@0000000000 -->\nHow it works.\n" }, { entries: ["README.md"], codeExtensions: [".mjs"] });
   assert.deepEqual(pinned.codes, []);
+  const anchored = await wiring({ ...DOCS, "docs/design.md": "<!-- pin: README.md#p -->\n" }, { entries: ["README.md"], codeExtensions: [".mjs"] });
+  assert.deepEqual(anchored.codes, []);
   const mapped = await wiring(DOCS, { entries: ["README.md"], codeExtensions: [".mjs"], codeToDocs: [{ code: "src/**", docs: ["docs/design.md"] }] });
   assert.deepEqual(mapped.codes, []);
   // docs names documents, as the code-changed aid and the garden read it: [1] is part of the name, and * is no glob.

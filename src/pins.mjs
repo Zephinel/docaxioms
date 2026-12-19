@@ -1,5 +1,6 @@
-// Deterministic code content hash pins embedded in Markdown HTML comments.
+// Code and passage hash pins embedded in Markdown HTML comments.
 // Syntax:
+//   <!-- pin: path/to/doc.md#anchor@v1:a1b2c3d4e5f6 -->      (passage)
 //   <!-- pin: path/to/file.ext#L10-L30@a1b2c3d4e5f6 -->   (line range, 1-based inclusive)
 //   <!-- pin: path/to/file.ext#L10@a1b2c3d4e5f6 -->       (single line)
 //   <!-- pin: path/to/file.ext@a1b2c3d4e5f6 -->           (whole file)
@@ -7,17 +8,20 @@
 //
 // Paths without `./` or `../` resolve from the repository root; `./` and `../` resolve relative to the document
 // and may not escape the repository root.
-// Every mismatch (including shifted line ranges) fails the hard gate (A6) so short windows cannot silently match
+// Every code mismatch (including shifted line ranges) fails the hard gate (A6) so short windows cannot silently match
 // unrelated identical lines elsewhere. When a unique identical-hash window exists elsewhere in the file, the gate
 // reports the shift and `pin --relocate` updates only the line numbers without altering the hash.
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { passages } from "./passages.mjs";
 
 // Match `pin:` (any attempt with a colon) or `pin <path-like>` (missing colon before a path/file token),
 // while leaving ordinary prose comments like `<!-- pin the version here -->` untouched.
 const PIN_ATTEMPT = /^\s*pin(?:\s*:|\s+\S*[/.#@])/i;
 const PIN_PATTERN = /^\s*pin:\s*(\S+?)(?:#L(\d+)(?:-L?(\d+))?)?(?:@([0-9a-fA-F]{8,64}))?\s*$/;
+const ANCHOR_PATTERN = /^\s*pin:\s*([^#\s]+)#([^#@\s]+)(?:@v1:([0-9a-fA-F]{8,64}))?\s*$/;
+const LINE_RANGE = /^L\d+(?:-L?\d+)?$/;
 const SHORT_HASH_LENGTH = 12;
 const MAX_PREVIEW_LINES = 12;
 
@@ -29,6 +33,10 @@ export function parsePinComment(comment) {
   }
   const [, rawPath, startStr, endStr, hash] = match;
   if (rawPath.includes("#")) {
+    const passage = ANCHOR_PATTERN.exec(comment.body);
+    if (passage && !LINE_RANGE.test(passage[2])) {
+      return { ...comment, malformed: false, rawPath: passage[1], anchor: passage[2], hash: passage[3]?.toLowerCase(), rawHash: passage[3] };
+    }
     return { ...comment, malformed: true };
   }
   const startLine = startStr ? Number(startStr) : undefined;
@@ -113,8 +121,45 @@ export function formatPinComment(rawPath, startLine, endLine, shortHash) {
   return `<!-- pin: ${rawPath}${range}@${shortHash} -->`;
 }
 
+function renamed(p, path, pin, current) {
+  const base = p.baseline();
+  if (base.state === "none") return;
+  const source = base.read(path);
+  if (source === undefined) return;
+  const before = passages(source, parsePinComment);
+  const old = before.md.place(pin.anchor);
+  if (old === undefined || before.md.ambiguous(pin.anchor) || before.unique(pin.hash) !== old) return;
+  const now = current.unique(pin.hash);
+  if (now === undefined) return;
+  for (const { name, at } of current.md.anchors) {
+    if (at !== now || !name || LINE_RANGE.test(name) || before.md.place(name) !== undefined) continue;
+    const encoded = name.replace(/[%@#\s]/g, encodeURIComponent);
+    if (!current.md.ambiguous(encoded) && current.md.place(encoded) === now && before.md.place(encoded) === undefined) return encoded;
+  }
+}
+
+function inspectAnchor(p, path, pin, documents, relocate) {
+  const target = `${pin.rawPath}#${pin.anchor}`;
+  if (!p.currentDocs.includes(path)) return { status: "not-current", detail: `${path} is not a current document` };
+  const source = p.read(path);
+  if (!documents.has(path)) documents.set(path, passages(source, parsePinComment));
+  const doc = documents.get(path);
+  if (doc.md.ambiguous(pin.anchor)) return { status: "ambiguous", detail: `${target} names more than one place` };
+  const place = doc.md.place(pin.anchor);
+  const movedTo = place === undefined && relocate && pin.hash ? renamed(p, path, pin, doc) : undefined;
+  if (place === undefined && !movedTo) return { status: "missing-anchor", detail: `${target} names no passage` };
+  const { first, last, full } = doc.at(place ?? doc.md.place(movedTo));
+  if (!full) return { status: "empty", path, detail: `${target} has an empty passage` };
+  if (!movedTo && pin.hash && full.startsWith(pin.hash)) return { status: "ok", path, actual: full.slice(0, SHORT_HASH_LENGTH) };
+  const preview = previewSlice(source, first, last);
+  if (movedTo) return { status: "moved", movedTo, preview };
+  const status = pin.hash ? "changed" : "unpinned";
+  return { status, actual: full.slice(0, SHORT_HASH_LENGTH), path, preview };
+}
+
 /** Inspect every pin comment across current documents and classify its exact state. */
-export function inspectPins(p, wanted = () => true, wantedDoc = () => true) {
+export function inspectPins(p, wanted = () => true, wantedDoc = () => true, relocate = false) {
+  const documents = new Map();
   const records = [];
   for (const file of p.currentDocs.filter(wantedDoc)) {
     const md = p.markdown(file);
@@ -122,7 +167,7 @@ export function inspectPins(p, wanted = () => true, wantedDoc = () => true) {
       const pin = parsePinComment(comment);
       if (!pin || !wanted(file, pin.line)) continue;
       if (pin.malformed) {
-        records.push({ file, pin, status: "malformed", detail: `pin comment \`${comment.raw.trim().split(/\r?\n/)[0]}\` is not in the form <!-- pin: path#Lstart-Lend@hash -->` });
+        records.push({ file, pin, status: "malformed", detail: `pin comment \`${comment.raw.trim().split(/\r?\n/)[0]}\` is not in the form <!-- pin: path#Lstart-Lend@hash --> or <!-- pin: path#anchor@v1:hash -->` });
         continue;
       }
       const resolved = resolvePinPath(file, pin.rawPath);
@@ -137,6 +182,10 @@ export function inspectPins(p, wanted = () => true, wantedDoc = () => true) {
       }
       if (!p.isFile(resolved.path)) {
         records.push({ file, pin, status: "missing", detail: `pin target "${pin.rawPath}" is a folder, not a file` });
+        continue;
+      }
+      if (pin.anchor) {
+        records.push({ file, pin, ...inspectAnchor(p, resolved.path, pin, documents, relocate) });
         continue;
       }
       const content = p.read(resolved.path);
@@ -218,6 +267,10 @@ export function inspectPins(p, wanted = () => true, wantedDoc = () => true) {
 /** What is wrong with the pin of one record from `inspectPins`, without its location. */
 function pinMessage(record) {
   const { file, pin, status } = record;
+  if (pin.anchor && (status === "unpinned" || status === "changed")) {
+    const problem = pin.hash ? `changed (pinned @v1:${pin.hash}, now @v1:${record.actual})` : `has no hash yet (it would be @v1:${record.actual})`;
+    return `${pin.rawPath}#${pin.anchor} ${problem}; review both passages, then run docaxioms pin --write --file ${file}`;
+  }
   if (status === "unpinned") return `${pin.rawPath} has no hash yet (it would be @${record.actual}); review the passage, then run docaxioms pin --write --file ${file}`;
   if (status === "moved") {
     const [newStart, newEnd] = record.movedTo;
@@ -234,24 +287,24 @@ function pinMessage(record) {
 }
 
 /** Every pin of the current documents, and a finding for each one that does not match. */
-export function pinFindings(p) {
-  const records = inspectPins(p);
+export function pinFindings(all, aid = false) {
+  const records = all.filter(({ pin, status }) => !aid || (pin.anchor && ["changed", "ok"].includes(status)));
   const findings = records
-    .filter((record) => record.status !== "ok")
+    .filter((record) => record.status !== "ok" && (aid || !record.pin.anchor || record.status !== "changed"))
     .map((record) => ({ code: `pin-${record.status}`, message: `${record.file}:${record.pin.line}: ${pinMessage(record)}`, file: record.file, line: record.pin.line }));
   return { findings, checked: records.length };
 }
 
-/** Hard gate (A2, A6): fail on any pin that does not match at its pinned location (including shifted lines). */
+/** Hard gate (A2, A6): require valid pins and matching code hashes. */
 export function verifyPins(p) {
-  return pinFindings(p).findings.map((one) => one.message);
+  return pinFindings(inspectPins(p)).findings.map((one) => one.message);
 }
 
 /**
  * Inspect or update pin comments in current documents.
- * - `relocate: true`: safely updates ONLY `moved` pins (line range changes, hash preserved).
+ * - `relocate: true`: safely updates ONLY `moved` pins (line shifts or passage renames, hash preserved).
  * - `write: true`: updates `unpinned`/`changed` hashes ONLY for pins scoped by `files` / `pins` (or `all: true`),
- *   and also relocates `moved` pins in scope without altering their hashes.
+ *   and also relocates shifted code pins in scope without altering their hashes.
  */
 export function syncPins(p, { write = false, relocate = false, files = [], pins = [], all = false } = {}) {
   // --file and --pin take a path relative to the repository root, with or without a leading `/`, or a full path
@@ -273,22 +326,22 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
   // With a scope, open and report only the documents in it, so that a problem in another document cannot fail
   // this command.
   const pinDocs = new Set([...pinSet].map((spec) => spec.slice(0, spec.lastIndexOf(":"))));
-  const records = inspectPins(p, (file, line) => !hasScope || inScope(file, line), (file) => !hasScope || all || fileSet.has(file) || pinDocs.has(file));
+  const records = inspectPins(p, (file, line) => !hasScope || inScope(file, line), (file) => !hasScope || all || fileSet.has(file) || pinDocs.has(file), relocate);
   const changes = [];
   const editsByFile = new Map();
 
-  // A scope that matches no pin would refresh nothing: report that, instead of "all code pins are up to date".
+  // A scope that matches no pin would refresh nothing: report that, instead of "all pins are up to date".
   for (const file of fileSet) {
     if (!records.some((record) => record.file === file)) {
-      changes.push({ file, status: "no-match", detail: `no code pin found in "${file}" (named by --file)` });
+      changes.push({ file, status: "no-match", detail: `no pin found in "${file}" (named by --file)` });
     }
   }
   for (const spec of pinSet) {
     if (!records.some((record) => `${record.file}:${record.pin.line}` === spec)) {
-      changes.push({ file: spec, status: "no-match", detail: `no code pin found at "${spec}" (named by --pin; expected <document>:<line> of a pin comment)` });
+      changes.push({ file: spec, status: "no-match", detail: `no pin found at "${spec}" (named by --pin; expected <document>:<line> of a pin comment)` });
     }
   }
-  if (all && write && !records.length) changes.push({ file: "", status: "no-match", detail: "no code pin found in any current document (named by --all)" });
+  if (all && write && !records.length) changes.push({ file: "", status: "no-match", detail: "no pin found in any current document (named by --all)" });
   // If any part of the scope matches no pin, the command is wrong: write nothing until it is fixed.
   if (changes.length) return changes;
 
@@ -296,7 +349,7 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
     const { file, pin, status } = record;
     if (status === "ok") continue;
 
-    if (status === "malformed" || status === "outside-root" || status === "missing" || status === "invalid-range" || status === "ambiguous-move") {
+    if (!["moved", "unpinned", "changed"].includes(status)) {
       changes.push({
         file,
         line: pin.line,
@@ -304,6 +357,24 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
         status,
         detail: record.detail ?? (status === "ambiguous-move" ? "multiple matching windows found" : status),
       });
+      continue;
+    }
+
+    if (pin.anchor) {
+      const moved = status === "moved";
+      const written = moved ? relocate : write && inScope(file, pin.line);
+      const anchor = moved ? record.movedTo : pin.anchor;
+      const hash = moved ? pin.rawHash : record.actual;
+      changes.push({
+        file, line: pin.line, target: pin.rawPath, preview: record.preview, written,
+        status: moved ? "moved" : pin.hash ? "updated" : "added",
+        anchor: pin.anchor, toAnchor: anchor, before: pin.hash, after: hash,
+      });
+      if (written) {
+        const replacement = `<!-- pin: ${pin.rawPath}#${anchor}@v1:${hash} -->`;
+        if (!editsByFile.has(file)) editsByFile.set(file, []);
+        editsByFile.get(file).push({ start: pin.start, end: pin.end, replacement });
+      }
       continue;
     }
 
