@@ -67,24 +67,32 @@ function unregistered(p, records, files, base) {
 // Resolve references before taking ranges. Keep every occurrence in source
 // order, including repeated targets. A shift alone changes no code target.
 function sections(text) {
-  const { md, direct } = passages(text, parsePinComment);
+  const { md, between } = passages(text, parsePinComment);
   const sites = [];
   for (const comment of md.htmlComments) {
     const pin = parsePinComment(comment);
-    if (pin && !pin.malformed) sites.push({ at: pin.start, target: ["pin", pin.rawPath, pin.anchor], hash: pin.hash });
+    if (pin && !pin.malformed) sites.push({ at: pin.start, line: pin.line, target: ["pin", pin.rawPath, pin.anchor], hash: pin.hash });
   }
   visit(md.tree, ["link", "image", "linkReference", "imageReference"], (node) => {
-    sites.push({ at: node.position.start.offset, target: ["link", node.url ?? md.definitions.get(node.identifier.toLowerCase())] });
+    sites.push({ at: node.position.start.offset, line: node.position.start.line, target: ["link", node.url ?? md.definitions.get(node.identifier.toLowerCase())] });
   });
   sites.sort((a, b) => a.at - b.at);
-  const result = new Map();
-  for (const [index, section] of [null, ...md.sections].entries()) {
-    const { from, to, full } = direct(section, md.sections[index]);
-    const here = sites.filter(({ at }) => from <= at && at < to);
-    result.set(section?.anchor ?? null, {
-      line: (section?.start ?? 0) + 1, full,
-      targets: here.map((site) => site.target), hashes: here.map((site) => site.hash),
-    });
+  // A heading in a quote or a list item ends with it, and the section around it
+  // goes on. So cut at every start and end, and give each piece to its owner.
+  const headings = new Map(md.sections.map((one) => [one.start, one.node.position.end.line]));
+  const cuts = [...new Set([0, md.lines.length, ...md.sections.flatMap((one) => [one.start, headings.get(one.start), one.end])])].sort((a, b) => a - b);
+  const result = new Map([null, ...md.sections].map((one) => [one?.anchor ?? null, { line: (one?.start ?? 0) + 1, prose: [], targets: [], hashes: [] }]));
+  for (const [index, start] of cuts.slice(0, -1).entries()) {
+    if (headings.has(start)) continue;
+    const end = cuts[index + 1];
+    const own = result.get(ownerOf(md, start + 1)?.anchor ?? null);
+    const full = between(start, end);
+    if (full) own.prose.push(full);
+    for (const { line, target, hash } of sites) {
+      if (line <= start || line > end) continue;
+      own.targets.push(target);
+      own.hashes.push(hash);
+    }
   }
   return result;
 }
@@ -98,7 +106,7 @@ function maintenance(p, files, base) {
     const before = sections(source);
     for (const [anchor, now] of sections(p.read(file))) {
       const old = before.get(anchor);
-      if (!old || old.full !== now.full) continue;
+      if (!old || !isDeepStrictEqual(old.prose, now.prose)) continue;
       const targets = !isDeepStrictEqual(old.targets, now.targets);
       if (targets || !isDeepStrictEqual(old.hashes, now.hashes)) {
         items.push({ file, anchor, line: now.line, change: targets ? "target" : "hash" });
@@ -152,7 +160,7 @@ export function formatImpact({ header, renames, pins, decisions, mappings, unreg
     lines.push(`${name} (${one.ref}): ${one.base ?? "not compared"}`);
     lines.push(...[one.degraded, ...(one.notes ?? []), ...(one.decisionNotes ?? [])].filter(Boolean));
   };
-  showBase("Default base (heading renames)", defaultBase);
+  showBase("Default base (heading renames, as pin --relocate uses it)", defaultBase);
   if (comparison.ref !== defaultBase.ref) showBase("Comparison", comparison);
   for (const one of mappingBases) if (one.ref !== defaultBase.ref) showBase(`codeToDocs[${one.index}]`, one);
 
@@ -183,7 +191,7 @@ export function formatImpact({ header, renames, pins, decisions, mappings, unreg
     if (!roots.has(where(one))) continue;
     const names = (one.cycle ?? [where(one)]).filter((name) => roots.delete(name));
     const groups = grouped(pins.filter((item) => item.waits.includes(where(one))), false);
-    waiting.push(`${groups.length} more passages waiting for ${names.join(", ")}`,
+    waiting.push(`${groups.length} waiting for ${names.join(", ")}`,
       groups.map(({ members }) => passageOf(members[0]) + (members.some((one) => one.status === "changed") ? " (changed)" : "")).join(", "));
   }
   column("4. Waiting upstream", waiting);

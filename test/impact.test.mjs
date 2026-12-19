@@ -136,11 +136,11 @@ test("mapping bases are independent and --base overrides all but rename detectio
   assert.equal(override.header.mappingBases[0].base, override.header.head);
   assert.equal(override.mappings.findings.length, 1);
   assert.equal(override.pins[0].action, "manual");
-  assert.doesNotMatch(output("--base", "HEAD"), /--relocate/);
+  assert.doesNotMatch(output("--base", "HEAD"), /docaxioms pin --relocate/);
   assert.equal(run("--base", "missing").status, 1);
   configure({ history: { ...history, base: "HEAD" } });
   assert.equal(report().pins[0].action, "relocate");
-  assert.match(output(), /pin --relocate/);
+  assert.match(output(), /docaxioms pin --relocate/);
 });
 
 for (const settings of [{ history }, { history, decisions }]) test(`missing baseline decisions: ${JSON.stringify(settings)}`, (t) => {
@@ -157,4 +157,35 @@ for (const settings of [{ history }, { history, decisions }]) test(`missing base
 test("a piped JSON report includes the last pin even beyond one output buffer", (t) => {
   const { report } = fixture(t, { history }, { "a.md": (pin("missing") + "\n").repeat(1000) });
   assert.equal(report().pins.at(-1).line, 1000);
+});
+
+test("a renamed file also counts as its old path gone", (t) => {
+  const { git, report } = fixture(t, { history, codeExtensions: [".js"], codeToDocs: [{ code: "src/**", docs: "a.md" }] },
+    { "a.md": "# A", "src/gone.js": "one\ntwo\nthree\n", "src/kept.js": "1", "lib/x.js": "2" });
+  git("mv", "src/gone.js", "lib/gone.js");
+  const { mappings, unregistered } = report();
+  assert.equal(mappings.findings.length, 1);
+  assert.match(mappings.findings[0].message, /src\/gone\.js/);
+  assert.deepEqual(unregistered.items, ["lib/gone.js"]);
+});
+
+test("prose after a quote or a list item that holds a heading still belongs to the section around it", (t) => {
+  const page = "# A\n\n> ## Quoted\n> in\n\nsee [x](old)\n\n# B\n\n- ## Listed\n  in\n\n" + pin("a@00000000") + "\n";
+  const { put, report } = fixture(t, { history }, { "a.md": page, a: "one" });
+  put("a.md", page.replace("(old)", "(new)").replace("00000000", "11111111"));
+  assert.deepEqual(report().maintenance.items.map(({ anchor, line, change }) => [anchor, line, change]), [["a", 1, "target"], ["b", 8, "hash"]]);
+  put("a.md", page.replace("see [x](old)", "read [x](new)"));
+  assert.deepEqual(report().maintenance.items, []);
+});
+
+test("a pin to a renamed heading passes on what its new target waits for; an ambiguous move names its places", (t) => {
+  const { put, report, output } = fixture(t, { history }, {
+    "x.md": "# Old\none", "y.md": "# Y\ntwo\n" + pin("x.md#old@v1:7692c3ad"), "z.md": "# Z\nthree\n" + pin("y.md#y"),
+    s: "two\none\ntwo\none", "m.md": pin("s#L1@7692c3ad"),
+  });
+  put("x.md", "# New\none\n" + pin("s@00000000"));
+  const pins = report().pins;
+  assert.equal(pins.find((one) => one.file === "y.md").action, "relocate");
+  assert.deepEqual(pins.find((one) => one.file === "z.md").waits, ["x.md:3"]);
+  assert.match(output(), /m\.md:1 .*more than one place \(L2, L4\)/);
 });

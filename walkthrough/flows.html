@@ -249,12 +249,12 @@ docs/decisions.md:
 
 <span class="cmd">$ docaxioms check</span>
 <span class="fail">FAIL</span> code pins match the current source (A2, A6, A7): 1
-       docs/architecture.md:7: src/cache.py has no hash yet (it would be @b0753e25db87); review the passage, then run docaxioms pin --write --file docs/architecture.md
+       docs/architecture.md:7: src/cache.py has no hash yet (it would be @b0753e25db87); review the passage, then run docaxioms pin --write --pin docs/architecture.md:7
 <span class="dim">[exit 1]</span></code></pre>
 <p>没写哈希的 pin 是故意的失败：要先有人对照代码读过这段，才允许写上哈希。决策这边已经通过了：D1 有落地点 <code>architecture.md#cache</code>，那一节确实提到了 D1。</p>
 
 <h3 id="c3">C3 复核后写上哈希</h3>
-<pre><code><span class="cmd">$ docaxioms pin --write --file docs/architecture.md</span>
+<pre><code><span class="cmd">$ docaxioms pin --write --pin docs/architecture.md:7</span>
 wrote docs/architecture.md:7 src/cache.py#L1-L2 (@b0753e25db87)
        1 | import os
        2 | TTL = int(os.environ.get("WEATHER_TTL", "3600"))
@@ -281,10 +281,10 @@ moved docs/architecture.md:7 src/cache.py#L1-L2 -> #L3-L4 (@b0753e25db87 unchang
 <p>把默认值从 3600 改成 600：</p>
 <pre><code><span class="cmd">$ docaxioms check</span>
 <span class="fail">FAIL</span> code pins match the current source (A2, A6, A7): 1
-       docs/architecture.md:7: src/cache.py changed (pinned @b0753e25db87, now @659682712335); review the passage, then run docaxioms pin --write --file docs/architecture.md
+       docs/architecture.md:7: src/cache.py changed (pinned @b0753e25db87, now @659682712335); review the passage, then run docaxioms pin --write --pin docs/architecture.md:7
 <span class="dim">[exit 1]</span></code></pre>
 <p>这时要做的不是直接刷新，而是先看段落还对不对。这里补上“ten minutes unless set”，再刷新：</p>
-<pre><code><span class="cmd">$ docaxioms pin --write --file docs/architecture.md</span>
+<pre><code><span class="cmd">$ docaxioms pin --write --pin docs/architecture.md:7</span>
 wrote docs/architecture.md:7 src/cache.py#L3-L4 (@b0753e25db87 -> @659682712335)
        3 | import os
        4 | TTL = int(os.environ.get("WEATHER_TTL", "600"))
@@ -365,7 +365,7 @@ Stage card: CURRENT.md (15 lines)
 <tr><td>owner 做了决定</td><td>先改段落并写上决策号，再在 <code>docs/decisions.md</code> 加一行（状态、落地点）</td><td>决策号唯一、被引用的决策存在；落地点存在且提到该决策</td></tr>
 <tr><td>描述依赖某段代码</td><td>在段落里加 <code>&lt;!-- pin: 路径#L起-L止 --&gt;</code>，复核后 <code>pin --write</code></td><td>pin 与当前代码一致</td></tr>
 <tr><td>代码移动了</td><td><code>pin --relocate</code></td><td>同上</td></tr>
-<tr><td>代码改变了</td><td>复核段落，再 <code>pin --write --file</code></td><td>同上</td></tr>
+<tr><td>代码改变了</td><td>复核段落，再 <code>pin --write --pin 文档:行</code></td><td>同上</td></tr>
 <tr><td>文档提到路径、命令</td><td>保证它们存在</td><td>路径存在；命令已定义（只查现行描述）</td></tr>
 <tr><td>完成一步</td><td><code>docs/log.md</code> 记一条，<code>CURRENT.md</code> 改写</td><td>阶段卡在预算内</td></tr>
 <tr><td>事项完成或放弃</td><td>从计划删掉；调研移入 history，加横幅</td><td>历史横幅；开放调研检查</td></tr>
