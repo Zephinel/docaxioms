@@ -197,14 +197,14 @@ const FAULTS = [
   ["documents named in code", ({ add }) => add("weather/cli.py", "# see docs/ideas/rain.md\n")],
   ["paths named", ({ swap }) => swap("README.md", "weather/cli.py", "weather/main.py")],
   ["paths named", ({ put }) => put("weather/legacy/a.py", "")],
-  ["code pins", ({ swap }) => swap("weather/cli.py", "3600", "7200")],
-  ["code pins", ({ add }) => add("docs/design.md", "\n<!-- pin: weather/missing.py@000000000000 -->\n")],
-  ["code pins", ({ add }) => add("docs/design.md", "\n<!-- pin: weather/cli.py#L1-L99@000000000000 -->\n")],
-  ["code pins", ({ add }) => add("docs/design.md", "\n<!-- pin: weather/cli.py#L2-L3 -->\n")],
-  ["code pins", ({ add }) => add("docs/design.md", "\n<!-- pin weather/cli.py -->\n")],
-  ["code pins", ({ add }) => add("docs/design.md", "\n<!-- pin: weather/a b.py -->\n")],
-  ["code pins", ({ add }) => add("docs/design.md", "\n<!-- pin: ../../outside.py@000000000000 -->\n")],
-  ["code pins", ({ add }) => add("docs/design.md", "\n<!-- pin: weather/empty.py#L1@000000000000 -->\n")],
+  ["pins are valid", ({ swap }) => swap("weather/cli.py", "3600", "7200")],
+  ["pins are valid", ({ add }) => add("docs/design.md", "\n<!-- pin: weather/missing.py@000000000000 -->\n")],
+  ["pins are valid", ({ add }) => add("docs/design.md", "\n<!-- pin: weather/cli.py#L1-L99@000000000000 -->\n")],
+  ["pins are valid", ({ add }) => add("docs/design.md", "\n<!-- pin: weather/cli.py#L2-L3 -->\n")],
+  ["pins are valid", ({ add }) => add("docs/design.md", "\n<!-- pin weather/cli.py -->\n")],
+  ["pins are valid", ({ add }) => add("docs/design.md", "\n<!-- pin: weather/a b.py -->\n")],
+  ["pins are valid", ({ add }) => add("docs/design.md", "\n<!-- pin: ../../outside.py@000000000000 -->\n")],
+  ["pins are valid", ({ add }) => add("docs/design.md", "\n<!-- pin: weather/empty.py#L1@000000000000 -->\n")],
   ["commands named", ({ add }) => add("README.md", "\nRun `make deploy`.\n")],
   ["commands named", ({ put }) => put("pkg.json", "{bad json"), { ...PROFILE, commands: [{ prefix: "run ", jsonFile: "pkg.json", key: "scripts" }] }],
   ["open research", ({ swap }) => swap("docs/ideas/wind.md", "open (wind)", "built")],
@@ -276,7 +276,7 @@ FAULTS.push(
   ["the profile", () => {}, { ...PROFILE, commands: [{ prefix: "make ", makefile: "" }] }],
   ["a history file", ({ swap }) => swap("docs/old/html.md", "(OLD)", "(NEW)")],
   ["paths named", ({ add }) => add("README.md", "\nSee `docs/gone.md#one#two`.\n")],
-  ["code pins", ({ add }) => add("docs/design.md", "\n<!-- pin: docs -->\n")],
+  ["pins are valid", ({ add }) => add("docs/design.md", "\n<!-- pin: docs -->\n")],
   ["the profile", () => {}, { ...PROFILE, history: { ...PROFILE.history, dir: "  " } }],
   ["the profile", () => {}, { ...PROFILE, card: { ...PROFILE.card, file: "C:/NOW.md" } }],
   ["the profile", () => {}, { ...PROFILE, core: { ...PROFILE.core, files: { "../LAW.md": PROFILE.core.files["LAW.md"] } } }],
@@ -332,20 +332,20 @@ FAULTS.push(
   ["open research", ({ put, add }) => { put("docs/ideas/sub/README.md", "# Sub\n\nStatus: open (sub)\n"); add("docs/index.md", "\n[s](ideas/sub/README.md)\n"); }],
 );
 // A pin is a comment where HTML reads one: `<!--` in a quoted value opens none, so it hides no pin after it.
-FAULTS.push(["code pins", ({ add }) => add("docs/design.md", '\n<div title="<!--">\n<!-- pin: weather/cli.py@000000000000 -->\n</div>\n')]);
-FAULTS.push(["code pins", ({ add }) => add("docs/design.md", "\r\n> <div>\r\n> text\r\n> <!-- pin: weather/cli.py@000000000000 -->\r\n> </div>\r\n")]);
+FAULTS.push(["pins are valid", ({ add }) => add("docs/design.md", '\n<div title="<!--">\n<!-- pin: weather/cli.py@000000000000 -->\n</div>\n')]);
+FAULTS.push(["pins are valid", ({ add }) => add("docs/design.md", "\r\n> <div>\r\n> text\r\n> <!-- pin: weather/cli.py@000000000000 -->\r\n> </div>\r\n")]);
 // The `>` of a quote is no part of the HTML in it, so a tag written over several of its lines ends where it says.
-for (const value of ["<script>", "<!--"]) FAULTS.push(["code pins", ({ add }) => add("docs/design.md", `\n> <div\n> title="${value}">\n> <!-- pin: weather/cli.py@000000000000 -->\n> </div>\n`)]);
+for (const value of ["<script>", "<!--"]) FAULTS.push(["pins are valid", ({ add }) => add("docs/design.md", `\n> <div\n> title="${value}">\n> <!-- pin: weather/cli.py@000000000000 -->\n> </div>\n`)]);
 // A tab after `>`, or before what a list item holds, is partly prefix: the rest of its width is read as spaces.
 for (const [open, next, eol] of [[">\t", ">\t", "\n"], ["> ", ">\t", "\r\n"], ["- ", "\t", "\n"]]) {
-  FAULTS.push(["code pins", ({ add }) => add("docs/design.md", ["", `${open}<div`, `${next}title="<script>">`, `${next}<!-- pin: weather/cli.py@000000000000 -->`, `${next}</div>`, ""].join(eol))]);
+  FAULTS.push(["pins are valid", ({ add }) => add("docs/design.md", ["", `${open}<div`, `${next}title="<script>">`, `${next}<!-- pin: weather/cli.py@000000000000 -->`, `${next}</div>`, ""].join(eol))]);
 }
 // A NUL in a quote, which the parser reads as another character, leaves the prefix blanked all the same.
-FAULTS.push(["code pins", ({ add }) => add("docs/design.md", '\n> <div\n> title="<script>\0">\n> <!-- pin: weather/cli.py@000000000000 -->\n> </div>\n')]);
+FAULTS.push(["pins are valid", ({ add }) => add("docs/design.md", '\n> <div\n> title="<script>\0">\n> <!-- pin: weather/cli.py@000000000000 -->\n> </div>\n')]);
 // A pin written over several lines of a quote is read without the `>` of each.
-FAULTS.push(["code pins", ({ add }) => add("docs/design.md", "\n> <!--\n> pin: weather/cli.py@000000000000\n> -->\n")]);
+FAULTS.push(["pins are valid", ({ add }) => add("docs/design.md", "\n> <!--\n> pin: weather/cli.py@000000000000\n> -->\n")]);
 // A comment that is never closed is no pin, even when what it says matches.
-FAULTS.push(["code pins", ({ add }) => add("docs/design.md", `\n<!-- pin: weather/cli.py@${hashSourceSlice(CLI_PY).short}\n`)]);
+FAULTS.push(["pins are valid", ({ add }) => add("docs/design.md", `\n<!-- pin: weather/cli.py@${hashSourceSlice(CLI_PY).short}\n`)]);
 // A decision withdrawn with no replacement says when and why in its status.
 FAULTS.push(["a decision links", ({ add }) => add("docs/adr.md", "| ADR-3 | x | y | withdrawn () | - |\n")]);
 // A log that names a file that is there is that file only: `[1]` in its name is not a set of characters.
@@ -473,7 +473,7 @@ test("B1 regression: pin --write inside indented list and blockquote HTML blocks
     const written = readFileSync(at("docs/nested.md"), "utf8");
     assert.equal(written, blockDoc.replaceAll("<!-- pin: weather/cli.py#L2-L3 -->", `<!-- pin: weather/cli.py#L2-L3@${CLI_PIN} -->`));
     const after = await check(root, PROFILE);
-    assert.equal(after.find((r) => r.name.startsWith("code pins match")).problems.length, 0);
+    assert.equal(after.find((r) => r.name.startsWith("pins are valid")).problems.length, 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -491,7 +491,7 @@ test("B2 + N1 regression: shifted lines fail gate closed, relocate safely, and 1
     writeFileSync(at("weather/cli.py"), `import os\nimport sys\n${CLI_PY}`);
 
     const shifted = await check(root, PROFILE);
-    const gate = shifted.find((r) => r.name.startsWith("code pins match"));
+    const gate = shifted.find((r) => r.name.startsWith("pins are valid"));
     assert.equal(gate.problems.length, 1);
     assert.match(gate.problems[0], /#L2-L3 moved to #L4-L5/);
 
@@ -499,7 +499,7 @@ test("B2 + N1 regression: shifted lines fail gate closed, relocate safely, and 1
     syncPins(project(root, PROFILE), { relocate: true });
     assert.match(readFileSync(at("docs/design.md"), "utf8"), new RegExp(`<!-- pin: weather/cli\\.py#L4-L5@${CLI_PIN} -->`));
     const relocated = await check(root, PROFILE);
-    assert.equal(relocated.find((r) => r.name.startsWith("code pins match")).problems.length, 0);
+    assert.equal(relocated.find((r) => r.name.startsWith("pins are valid")).problems.length, 0);
 
     // N1: 1-line pin whose line is edited while another function happens to contain the old line MUST fail gate
     const twoFns = "def a():\n    return 0\n\ndef b():\n    return 0\n";
@@ -507,13 +507,13 @@ test("B2 + N1 regression: shifted lines fail gate closed, relocate safely, and 1
     writeFileSync(at("weather/fns.py"), twoFns.replace("def a():\n    return 0", "def a():\n    return 1"));
     appendFileSync(at("docs/design.md"), `\n<!-- pin: weather/fns.py#L2@${ret0Pin} -->\n`);
     const n1 = await check(root, PROFILE);
-    assert.equal(n1.find((r) => r.name.startsWith("code pins match")).problems.length, 1);
-    assert.match(n1.find((r) => r.name.startsWith("code pins match")).problems[0], /#L2 moved to #L5/);
+    assert.equal(n1.find((r) => r.name.startsWith("pins are valid")).problems.length, 1);
+    assert.match(n1.find((r) => r.name.startsWith("pins are valid")).problems[0], /#L2 moved to #L5/);
 
     // Insert 3 more lines above AND mutate the function body: gate MUST fail
     writeFileSync(at("weather/cli.py"), `import a\nimport b\nimport c\nimport os\nimport sys\n${CLI_PY.replace("3600", "999")}`);
     const mutated = await check(root, PROFILE);
-    assert.equal(mutated.find((r) => r.name.startsWith("code pins match")).problems.length, 2);
+    assert.equal(mutated.find((r) => r.name.startsWith("pins are valid")).problems.length, 2);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -521,7 +521,7 @@ test("B2 + N1 regression: shifted lines fail gate closed, relocate safely, and 1
 
 test("B2 edge: ambiguous move (duplicate identical windows) fails gate closed", async () => {
   const dup = await runFixture(({ put }) => put("weather/cli.py", `import os\n${CLI_PY}${CLI_PY}`));
-  const gate = dup.find((r) => r.name.startsWith("code pins match"));
+  const gate = dup.find((r) => r.name.startsWith("pins are valid"));
   assert.equal(gate.problems.length, 1);
   assert.match(gate.problems[0], /now matches more than one place/);
 });
@@ -763,7 +763,7 @@ test("a symbolic link to a folder inside the repository is treated as that folde
   });
   assert.deepEqual(results.filter((r) => r.errors.length).map((r) => r.name), []);
   assert.ok(results.find((r) => r.name.startsWith("links and anchors")).problems.some((one) => /alias#missing names a heading/.test(one)));
-  assert.ok(results.find((r) => r.name.startsWith("code pins")).problems.some((one) => /docs\/alias/.test(one)));
+  assert.ok(results.find((r) => r.name.startsWith("pins are valid")).problems.some((one) => /docs\/alias/.test(one)));
 });
 
 test("a sparse array in the profile is not valid", () => {
@@ -782,7 +782,7 @@ test("a code pin through a symbolic link out of the repository is not read (A2, 
       symlinkSync(join(outside, "secret.txt"), join(root, "docs/secret.txt"));
       add("docs/design.md", "\n<!-- pin: docs/secret.txt#L1-L2 -->\n");
     });
-    const pins = results.find((r) => r.name.startsWith("code pins")).problems;
+    const pins = results.find((r) => r.name.startsWith("pins are valid")).problems;
     assert.ok(pins.some((one) => /leads outside the repository/.test(one)), pins.join("\n"));
   } finally { rmSync(outside, { recursive: true, force: true }); }
 });
@@ -891,7 +891,8 @@ test("withoutFences strips fenced blocks while preserving 4-space indented code"
 
 test("the core holds none of the listed names: a machine's path, an address, another tool, another script; the axioms do not name docaxioms either", async () => {
   const core = ["GUIDE.md", "GARDEN.md", "AXIOMS.lock.md"].map((file) => readFileSync(new URL(`../core/${file}`, import.meta.url), "utf8"));
-  for (const text of core) assert.doesNotMatch(text, /\/(?:Users|home)\/|@\w+\.\w|https?:|\b(?:Claude|Codex|Gemini|GPT|npm|cargo|pip|git)\b|\p{Script=Han}|\b[A-Z]{1,3}\d{2,}\b|\bAD-/u);
+  // A line number in a pin is not a project identifier.
+  for (const text of core) assert.doesNotMatch(text.replace(/`#L\d+`/g, ""), /\/(?:Users|home)\/|@\w+\.\w|https?:|\b(?:Claude|Codex|Gemini|GPT|npm|cargo|pip|git)\b|\p{Script=Han}|\b[A-Z]{1,3}\d{2,}\b|\bAD-/u);
   // The guide and the garden page may name docaxioms' own commands and profile; the axioms name nothing of it (AD-15).
   assert.doesNotMatch(core[2], /docaxioms/i);
 });
