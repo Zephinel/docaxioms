@@ -864,3 +864,69 @@ test("every page of the walkthrough says it is a snapshot and where the present 
     for (const target of ["../README.md", "../core/GUIDE.md"]) assert.ok(banner[1].includes(`href="${target}"`), `${name}: ${target}`);
   }
 });
+
+for (const rule of ["CLAUDE.md", "docs/", "docaxioms/", "docaxioms/.gitattributes", "docaxioms.json", "AGENTS.project.md"]) {
+  inProject(`init refuses ignored writes before changing anything: ${rule}`, ({ root, at }) => {
+    execFileSync("git", ["-C", root, "init", "-q"]);
+    writeFileSync(at("AGENTS.md"), "mine\n");
+    writeFileSync(at(".gitignore"), rule + "\n");
+    const before = files(root);
+    assert.throws(() => init(root, "c1"), error => {
+      assert.match(error.message, /git check-ignore -v/);
+      assert.ok(error.message.includes(rule));
+      assert.equal(error.message.includes("--docs"), rule.startsWith("docs/"));
+      assert.equal(error.message.includes("--core"), rule.startsWith("docaxioms/"));
+      return true;
+    });
+    assert.deepEqual(files(root), before);
+  });
+}
+
+inProject("init reports ignored writes together, including both names of a move", ({ root, at }) => {
+  execFileSync("git", ["-C", root, "init", "-q"]);
+  writeFileSync(at("AGENTS.md"), "mine\n");
+  writeFileSync(at(".gitignore"), "AGENTS.md\nAGENTS.project.md\nCLAUDE.md\n");
+  const before = files(root);
+  assert.throws(() => init(root, "c1"), error => {
+    for (const path of ["AGENTS.md", "AGENTS.project.md", "CLAUDE.md"]) assert.ok(error.message.includes(path));
+    assert.doesNotMatch(error.message, /--docs|--core/);
+    return true;
+  });
+  assert.deepEqual(files(root), before);
+});
+
+inProject("init leaves an ignored log alone and accepts a tracked entry", ({ root, at, read }) => {
+  execFileSync("git", ["-C", root, "init", "-q"]);
+  writeFileSync(at("AGENTS.md"), "mine\n");
+  execFileSync("git", ["-C", root, "add", "AGENTS.md"]);
+  mkdirSync(at("docs"));
+  writeFileSync(at("docs/log.md"), "past\n");
+  writeFileSync(at(".gitignore"), "docs/log.md\nAGENTS.md\n");
+  init(root, "c1");
+  assert.equal(read("docs/log.md"), "past\n");
+  assert.equal(read("AGENTS.project.md"), "mine\n");
+});
+
+inProject("paths absent from a clean checkout are only an aid in code and inline code", ({ root, at }) => {
+  execFileSync("git", ["-C", root, "init", "-q"]);
+  mkdirSync(at("docs"));
+  writeFileSync(at("docaxioms.json"), JSON.stringify({ entries: ["docs/index.md"], codeExtensions: [".py"], pathPrefixes: ["dist/"] }));
+  writeFileSync(at(".gitignore"), "docs/local.md\ndist/\n");
+  writeFileSync(at("docs/index.md"), "Build `dist/app.js`.\n");
+  writeFileSync(at("docs/local.md"), "local");
+  writeFileSync(at("app.py"), "# docs/local.md\n");
+  mkdirSync(at("dist"));
+  writeFileSync(at("dist/app.js"), "x");
+  const out = execFileSync(process.execPath, [CLI, "check", "--root", root], { encoding: "utf8" });
+  assert.match(out, /aid .*clean checkout.*: 2/);
+  assert.match(out, /docs\/local.md/);
+  assert.match(out, /dist\/app.js/);
+});
+
+inProject("init skips git in a project its parent ignores", ({ root, at }) => {
+  execFileSync("git", ["-C", root, "init", "-q"]);
+  writeFileSync(at(".gitignore"), "scratch/\n");
+  mkdirSync(at("scratch"));
+  init(at("scratch"), "c1");
+  assert.equal(project(at("scratch"), {}).inCheckout("AGENTS.md"), undefined);
+});

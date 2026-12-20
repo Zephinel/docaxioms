@@ -211,6 +211,9 @@ function judgePin(p, file, pin, relocate) {
   if (!p.has(resolved.path)) {
     return { file, pin, status: "missing", detail: `pin target "${pin.rawPath}" does not exist` };
   }
+  if (p.inCheckout?.(resolved.path) === false) {
+    return { file, pin, status: "missing", detail: `pin target "${pin.rawPath}" exists here but version control does not list it, so it will be missing in a clean checkout` };
+  }
   if (!p.isFile(resolved.path)) {
     return { file, pin, status: "missing", detail: `pin target "${pin.rawPath}" is a folder, not a file` };
   }
