@@ -53,12 +53,13 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
   - `readBaseline` 的说明分两种：`notes` 说用了哪一版基线 profile，读基线 profile 的检查（W5 两项、决策表、治理报告）都带；`decisionNotes` 只给读决策行的。日志检查只读基线的文件，只带 `degraded`。
 - 不变量 A（“a current document of the base is still read, or retired into history”），只按路径判（第 3 节“按路径判”）：
   - 只管现行文档。基线的记录（history 里的文件、日志）归 history 文件检查、日志检查与 W3 管；同一批既改 `history.dir` 又删旧文件夹里的记录时，不变量 A 与 history 文件检查都不报，等底线 4（W12）禁止改 `history.dir`。
-  - 基线的现行文档＝基线树里的 .md，不在 history 与核心文件夹下，不被 `ignore` 排除（`baseDocuments()`，与 `project()` 共用 `ignoredBy()`）。用基线 profile 判；首次接入或基线 profile 不可用时用当前 profile，两种情况说明里都写明（负责人 2026-12-06 定）。当前的 `ignore`、`core.dir`、`init.replaced` 无效时不比。
+  - 基线的现行文档＝基线树里的 .md，不在 history 与核心文件夹下，不被 `ignore` 排除（`baseDocuments()`，与 `project()` 共用 `ignoredBy()`）。用基线 profile 判；首次接入或基线自己的 profile 不可用时，升 gate 前用当前 profile（负责人 2026-12-06 定），升 gate 后不比、只出说明（AD-34，不能证明就不失败）。当前的 `ignore`、`core.dir`、`init.replaced` 无效时不比。
   - 还被读：原路径（或 `init.replaced` 给的新名字）上是普通文件，且检查把它当现行文档或 history 文件读；工具照样加载的 agent 链接也算。原路径上有东西而读不到的（被 `ignore` 或 git 忽略、落进核心文件夹、变成链接或文件夹、链到仓库外）是 `current-doc-unread`；`init` 改过名的，消息里写出新名字。
   - 原路径上什么都没有的，须已退役：本批往 history 里加了一个同名、检查读得到的 Markdown 文件，在 history 的哪一层都行；`README.md` 按接入指南退役成 `README.project.md` 也算（负责人 2026-12-06 定：“按路径判”取同名，因 GUIDE 只说移进 history、没规定路径）。否则 `current-doc-deleted`；改名也照报，消息里说明这时把旧路径退役。
   - 根目录的 `CLAUDE.md` 只指向 `AGENTS.md`，不算文档，删了、换成文件夹或链接都不报。profile 没有 history 时只出说明（第 3 节）；`history` 无效时说明写的是它无效。
   - 第 1 轮曾加“文字相同算改名”、第 2 轮曾按磁盘文件实体（dev/inode）判断“还被读”。第 3 轮两方在这两处又各报出新错例（同名文件认领错、硬链接、不报 inode 的磁盘），都是规格之外的推断，负责人 2026-12-06 定去掉，只按路径判。同轮报的 `README.project.md` 被误报是少了指南里的别名，另在退役规则里补上，与去掉推断无关。
-  - 已知的边界：一个退役文件按名字算，能同时盖住几份同名文档；只改字母大小写的改名，在不分大小写的磁盘上报 `current-doc-unread`、在分的磁盘上报 `current-doc-deleted`；本批在 history 里挪动一个旧记录，它在新路径上算本批新加的（history 文件检查会报旧路径被删，但它跳过名为 `README.md` 的记录，所以挪动 history 里的 `README.md` 能悄悄盖住一份被删的同名文档；那个跳过是 W3 之前就有的，不在本包改）；稀疏检出（sparse checkout）里没检出的文档报 `current-doc-deleted`。都只是 aid，留到 `retire` 落地、升 gate 时再看。
+  - 升为 gate 后，原路径或接入时改名后的路径在磁盘上缺失、但索引标了 `skip-worktree` 的，只说明未检出、未比较。每个新增的 history 文件只算一份退役，别名也不重复算。同名文档只有部分退役时，列出候选路径和缺少的份数，说明无法判定哪份已退役。
+  - 已知的边界：只改字母大小写的改名，在不分大小写的磁盘上报 `current-doc-unread`、在分的磁盘上报 `current-doc-deleted`；本批在 history 里挪动一个旧记录，它在新路径上算本批新加的（history 文件检查会报旧路径被删，但它跳过名为 `README.md` 的记录，所以挪动 history 里的 `README.md` 能悄悄盖住一份被删的同名文档；那个跳过是 W3 之前就有的，不在本包改）。
 - 版本（“the core version of the base is kept and does not go down”）：基线 profile 有 `core.version` 时，当前删了是 `core-version-removed`，按 SemVer 2.0 优先级降了、或不是 SemVer，是 `core-version-lowered`；构建元数据不参与比较。基线没有版本时不比，说明里写明（首次接入也是）；当前的 `core.version` 或整个 `core` 无效时按 A6 算未知，说明点名无效的那一项；写成 `null` 等于没写，是删除。
 - 本仓库没有 history 角色，自检里不变量 A 只出说明。
 - 审查中报出、不是 W5 引入的两件，负责人 2026-12-06 定另开包：

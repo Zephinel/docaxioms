@@ -110,9 +110,9 @@ test("each check of its own says how many objects it looked at", async () => {
     "anchor pins match their passages": 0,
     "anchor pins form no cycles": 0,
     "commands named in current documents exist": 1,
-    "open research is linked from an open item, and every history file has its banner": 2,
+    "open research is linked from an open item, open items never link into history, and history files have banners": 2,
     "every current document is reachable from an entry point": 5,
-    "a decision links to where it landed, and that passage mentions it": 2,
+    "a decision links, while active or partly superseded, to a passage outside history that mentions it": 2,
     "a decision row of the base keeps what was asked and decided, and its status only moves forward": 2,
     "a decision row's By cell is empty, owner or agent (<id>), within its table's header": 2,
     "a decision the agent made names a decision of the owner, not itself": 0,
@@ -123,7 +123,7 @@ test("each check of its own says how many objects it looked at", async () => {
     "documents with a size budget stay within it": 1,
     "a history file changes only in link targets, or grows by a dated erratum": 1,
     "a log keeps its head and its earlier records, adding new ones after or before them": 0,
-    "a current document of the base is still read, or retired into history": 7,
+    "a current document of the base is still read, or retired into history": 0,
     "the core version of the base is kept and does not go down, and under balanced or delegated mode it is set": 0,
     "code and descriptions are wired: code extensions are set, and each description has a pin or a codeToDocs mapping": 2,
     "a difference from the template that is new since the base is recorded by a decision": 0,
@@ -166,4 +166,26 @@ test("a check that reports something says it looked at something", async () => {
     const one = results.find((result) => result.name.startsWith(name));
     assert.ok(one.findings.length && one.checked > 0, `${name}: ${one.findings.length} findings, ${one.checked} looked at`);
   }
+});
+
+test("only open link uses and current decision landings must stay out of history", async () => {
+  const results = await run({
+    "README.md": "[old](docs/old/record.md)",
+    "docs/plan.md": "# Plan\n\n[old][a] ![image][a] [direct](old/record.md#o)\n\n[b]: old/record.md\n\n## Done\n\n[closed][b]\n\n[a]: old/record.md\n",
+    "docs/old/record.md": "# O\n\nOUT OF DATE\n\nADR-1 and ADR-2.\n",
+    "docs/adr.md": [
+      "| Id | W | D | Status | Landing |", "|---|---|---|---|---|",
+      "| ADR-1 | a | b | active | [x](old/record.md) |",
+      "| ADR-2 | a | b | partly superseded (x by ADR-1) | [x][o] |",
+      "| ADR-3 | a | b | withdrawn | [x](old/record.md) |",
+      "| ADR-4 | a | b | superseded by ADR-1 | [x](old/record.md) |",
+      "| ADR-5 | [x](old/record.md) | b | active | [here](adr.md) |",
+      "", "[o]: old/record.md",
+    ].join("\n"),
+  }, { history: PROFILE.history, decisions: PROFILE.decisions, research: { ...PROFILE.research, openUntil: "## Done" } });
+  const gates = results.filter((one) => one.level === "gate" && /^(open research|a decision links)/.test(one.name));
+  assert.deepEqual(gates.flatMap((one) => one.findings.map(where)), [
+    "open-item-history docs/plan.md 3", "open-item-history docs/plan.md 3", "landing-history docs/adr.md 3", "landing-history docs/adr.md 4",
+  ]);
+  assert.equal(gates.find((one) => one.name.startsWith("open research")).checked, 3);
 });
