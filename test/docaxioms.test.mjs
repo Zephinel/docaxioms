@@ -865,20 +865,21 @@ test("every page of the walkthrough says it is a snapshot and where the present 
   }
 });
 
+const initSnapshot = root => [readdirSync(root).sort(), files(root)];
+
 for (const rule of ["CLAUDE.md", "docs/", "docaxioms/", "docaxioms/.gitattributes", "docaxioms.json", "AGENTS.project.md"]) {
   inProject(`init refuses ignored writes before changing anything: ${rule}`, ({ root, at }) => {
     execFileSync("git", ["-C", root, "init", "-q"]);
     writeFileSync(at("AGENTS.md"), "mine\n");
     writeFileSync(at(".gitignore"), rule + "\n");
-    const before = files(root);
+    const before = initSnapshot(root);
     assert.throws(() => init(root, "c1"), error => {
-      assert.match(error.message, /git check-ignore -v/);
+      assert.match(error.message, /git check-ignore -v <path> in the project's folder/);
       assert.ok(error.message.includes(rule));
-      assert.equal(error.message.includes("--docs"), rule.startsWith("docs/"));
-      assert.equal(error.message.includes("--core"), rule.startsWith("docaxioms/"));
+      assert.doesNotMatch(error.message, /--docs|--core/);
       return true;
     });
-    assert.deepEqual(files(root), before);
+    assert.deepEqual(initSnapshot(root), before);
   });
 }
 
@@ -886,13 +887,13 @@ inProject("init reports ignored writes together, including both names of a move"
   execFileSync("git", ["-C", root, "init", "-q"]);
   writeFileSync(at("AGENTS.md"), "mine\n");
   writeFileSync(at(".gitignore"), "AGENTS.md\nAGENTS.project.md\nCLAUDE.md\n");
-  const before = files(root);
+  const before = initSnapshot(root);
   assert.throws(() => init(root, "c1"), error => {
     for (const path of ["AGENTS.md", "AGENTS.project.md", "CLAUDE.md"]) assert.ok(error.message.includes(path));
     assert.doesNotMatch(error.message, /--docs|--core/);
     return true;
   });
-  assert.deepEqual(files(root), before);
+  assert.deepEqual(initSnapshot(root), before);
 });
 
 inProject("init leaves an ignored log alone and accepts a tracked entry", ({ root, at, read }) => {

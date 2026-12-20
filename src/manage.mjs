@@ -413,9 +413,7 @@ export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0]
     const ignored = out.split("\0").filter(Boolean);
     if (ignored.length) {
       const more = ignored.length > 3 ? ` and ${ignored.length - 3} more` : "";
-      const hint = ignored.every(path => path.startsWith(folder + "/")) ? " Or choose another folder with --docs."
-        : ignored.every(path => path.startsWith(dir + "/")) ? " Or choose another folder with --core." : "";
-      stop(`ignored by git: ${ignored.slice(0, 3).join(", ")}${more}. Change the ignore rules. Use git check-ignore -v <path> to find the rule. It may be global on this machine.${hint}`);
+      stop(`ignored by git: ${ignored.slice(0, 3).join(", ")}${more}. Change the ignore rules. Run git check-ignore -v <path> in the project's folder to find the rule. It may be global on this machine.`);
     }
   }
   const specification = CORE().map((name) => ({ name, data: readFileSync(join(HERE, "core", name)) }));
