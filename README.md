@@ -11,7 +11,7 @@
 Needs Node 22+ for projects in any language.
 
 ```bash
-npm install --save-dev docaxioms   # or: npm install --save-dev github:Zephinel/docaxioms
+npm install --save-dev docaxioms@alpha   # or: npm install --save-dev github:Zephinel/docaxioms
 npx --no-install docaxioms init . -d   # -d: defaults: direct, documents in docs/
 npx --no-install docaxioms check
 ```
