@@ -5,10 +5,12 @@ import { resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { descriptionDocs, found, lineCount, logFiles, mappedChanges, project, settingName, why } from "./check.mjs";
 import { toLf } from "./eol.mjs";
-import { git, inGitRepo } from "./git.mjs";
+import { commitOf, git, inGitRepo } from "./git.mjs";
 import { parsePinComment } from "./pins.mjs";
+import { refuseInvalid } from "./profile.mjs";
 
 export function gardenManifest(root, profile) {
+  refuseInvalid(profile);
   const p = project(resolve(root), profile);
   const docs = descriptionDocs(p, p.profile.garden?.exempt ?? []);
   const mappings = p.profile.codeToDocs ?? [];
@@ -42,6 +44,7 @@ export function gardenManifest(root, profile) {
 
   return {
     root: p.root,
+    missed: p.missed,
     guidePath,
     descriptions: items,
     decisionsFile: p.profile.decisions?.file ?? null,
@@ -106,9 +109,9 @@ function codeCommits(p) {
   const extensions = p.profile.codeExtensions ?? [];
   if (!extensions.length) return not(p.profile.codeExtensions === undefined ? "codeExtensions is not set, so which files are code is not known" : "codeExtensions lists no extension, so no file is code");
   const logs = p.all.filter(logFiles(p));
-  if (!logs.length) return not(p.profile.log === undefined ? "there is no log (log is not set)" : "there is no log (no file matches log)");
+  if (!logs.length) return not(p.profile.log === undefined ? "there is no log (log is not set)" : `there is no log (${p.asRead("no file matches log")})`);
   if (!inGitRepo(p.root)) return not("the project is not in git");
-  if (git(p.root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], [0, 1]).status) return not("the repository has no commit yet");
+  if (!commitOf(p.root, "HEAD")) return not("the repository has no commit yet");
   const written = audits(p, logs);
   if (written.has("0")) return { count: 0, since: "the work tree" };
   // Paths with one of the extensions: the commits git lists may touch code. Whether one does is told file by file
@@ -152,8 +155,8 @@ export function gardenDue(p) {
     if (counted.shallow) notes.push("this clone does not hold the whole history: commits past its edge, and the commits at its edge, were not counted");
     if (counted.count >= COMMITS) {
       const since = counted.since === "the first commit"
-        ? "since the first commit (the logs hold no Garden: line)"
-        : `since the commits that wrote the Garden: lines the logs hold (${counted.since.map((one) => one.slice(0, 12)).join(", ")})`;
+        ? `since the first commit (${p.asRead("the logs hold no Garden: line")})`
+        : p.asRead(`since the commits that wrote the Garden: lines the logs hold (${counted.since.map((one) => one.slice(0, 12)).join(", ")})`);
       findings.push(found("garden-due-commits", `${COMMITS} or more commits touched code ${since}: ${then}`, p.all.find(logFiles(p))));
     }
   }

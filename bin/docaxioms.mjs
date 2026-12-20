@@ -2,29 +2,32 @@
 // Unified CLI for docaxioms:
 //   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
 //   docaxioms pin    [--root <dir>] [--relocate] [--write --file <doc>... | --pin <doc:line>... | --all]
+//   docaxioms start  [--root <dir>] [--json]
 //   docaxioms impact [--root <dir>] [--base <ref>] [--json]
 //   docaxioms garden [--root <dir>] [--json]
 //   docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
 //   docaxioms update <project> [--accept-axioms]
 //   docaxioms onboard [--root <dir> | --guide]
 //   docaxioms hooks  [--root <dir>]
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { initAnswers } from "../src/ask.mjs";
-import { check, project } from "../src/check.mjs";
+import { check, exists, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
 import { formatImpact, impact } from "../src/impact.mjs";
 import { HOOKS, installHooks } from "../src/hooks.mjs";
 import { checkCommand, init, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
-import { MODES, profileProblems } from "../src/profile.mjs";
+import { MODES, refuseInvalid } from "../src/profile.mjs";
+import { formatStart, start } from "../src/start.mjs";
 
 const USAGE = `usage:
   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
   docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)...]
     --all fills only missing hashes; --file and --pin also refresh the pins they name
+  docaxioms start  [--root <dir>] [--json]
   docaxioms impact [--root <dir>] [--base <ref>] [--json]
   docaxioms garden [--root <dir>] [--json]
   docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
@@ -34,11 +37,10 @@ const USAGE = `usage:
 
 function loadProfile(root, { strict = false } = {}) {
   const file = join(root, "docaxioms.json");
-  if (!existsSync(file)) throw new Error(`${file} does not exist (run docaxioms init, or pass --root <dir>)`);
+  if (!exists(file)) throw new Error(`${file} does not exist (run docaxioms init, or pass --root <dir>)`);
   const profile = JSON.parse(readFileSync(file, "utf8"));
-  // check reports problems in the profile as findings; pin and garden, which write or list from it, refuse to run.
-  const problems = strict ? profileProblems(profile) : [];
-  if (problems.length) throw new Error(problems.join("\n"));
+  // check reports problems in the profile as findings; pin and hooks, which write by it, refuse to run.
+  if (strict) refuseInvalid(profile);
   return profile;
 }
 
@@ -66,8 +68,10 @@ try {
     if (values.json) {
       console.log(JSON.stringify(results, null, 2));
     } else {
+      const missed = results[0]?.missed;
+      if (missed) console.log(`Not everything was read, so no check covers it, and "part" stands for "ok": ${missed}`);
       for (const { name, axioms, level, problems, notes = [], errors = [] } of results) {
-        const tag = errors.length ? "ERR " : problems.length ? (level === "aid" ? "aid " : "FAIL") : notes.length ? "note" : "ok  ";
+        const tag = errors.length ? "ERR " : problems.length ? (level === "aid" ? "aid " : "FAIL") : notes.length ? "note" : missed ? "part" : "ok  ";
         console.log(`${tag} ${name} (${axioms})${problems.length ? `: ${problems.length}` : ""}`);
         for (const error of errors) console.log(`       error: ${error}`);
         for (const problem of problems) console.log(`       ${problem}`);
@@ -106,8 +110,9 @@ try {
       pins: values.pin,
       all: values.all,
     });
+    if (p.missed) console.log(`Not everything was read: ${p.missed}`);
     if (!changes.length) {
-      console.log("all pins are up to date");
+      console.log(p.missed ? "the pins that were read are up to date" : "all pins are up to date");
       process.exit(0);
     }
     const printPreview = (preview) => {
@@ -117,7 +122,7 @@ try {
     };
     let errors = 0;
     for (const change of changes) {
-      if (change.status === "no-match") {
+      if (change.line === undefined) {
         errors += 1;
         console.log(`ERR   ${change.detail}`);
       } else if (change.status === "waits") {
@@ -167,11 +172,12 @@ try {
       },
     });
     const root = resolve(values.root);
-    const manifest = gardenManifest(root, loadProfile(root, { strict: true }));
+    const manifest = gardenManifest(root, loadProfile(root));
     if (values.json) {
       console.log(JSON.stringify(manifest, null, 2));
       process.exit(0);
     }
+    if (manifest.missed) console.log(`Not everything was read: ${manifest.missed}`);
     console.log(`Doc-gardening manifest (${manifest.descriptions.length} K3 description documents):`);
     if (manifest.guidePath) console.log(`Protocol: ${manifest.guidePath}`);
     if (manifest.stageCard) {
@@ -289,7 +295,7 @@ try {
     }
     const target = positionals[0];
     if (!target) throw new Error(USAGE);
-    if (!existsSync(target)) throw new Error(`${target} does not exist`);
+    if (!exists(target)) throw new Error(`${target} does not exist`);
     const root = resolve(target);
     const commit = source();
     const version = packageVersion();
@@ -314,13 +320,28 @@ try {
       console.log("\"Run the check\" in the docaxioms README says what each holds.");
       console.log(`To move the project's own documents to docaxioms, read and follow: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
     } else {
-      update(root, commit, { acceptAxioms: values["accept-axioms"] });
+      const note = update(root, commit, { acceptAxioms: values["accept-axioms"] });
       console.log(`${loadProfile(root).core.dir}/ is pinned to ${label}; run: ${run}`);
+      if (note) console.log(note);
     }
     process.exit(0);
   }
 
-  if (command === "impact") {
+  if (command === "start") {
+    const { values } = parseArgs({
+      args: rest,
+      options: {
+        root: { type: "string", default: "." },
+        json: { type: "boolean", default: false },
+      },
+    });
+    const root = resolve(values.root);
+    let profile;
+    let unread = null;
+    try { profile = loadProfile(root); } catch (error) { unread = `docaxioms.json could not be read: ${error.message}`; }
+    const report = start(root, profile, unread);
+    console.log(values.json ? JSON.stringify(report, null, 2) : formatStart(report));
+  } else if (command === "impact") {
     const { values } = parseArgs({
       args: rest,
       options: {
@@ -330,7 +351,7 @@ try {
       },
     });
     const root = resolve(values.root);
-    const report = impact(root, loadProfile(root, { strict: true }), { base: values.base });
+    const report = impact(root, loadProfile(root), { base: values.base });
     console.log(values.json ? JSON.stringify(report, null, 2) : formatImpact(report));
   } else throw new Error(USAGE);
 } catch (error) {
