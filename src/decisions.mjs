@@ -107,6 +107,10 @@ function asTable(lines, md) {
   return { parsed, rows };
 }
 
+// A headerless row read as table cells can reveal links that the surrounding paragraph hides.
+const cellTargets = new WeakMap();
+export const rowTargets = row => cellTargets.get(row);
+
 /**
  * Decision rows of a parsed decisions document (`parseMarkdown`), read with the profile's `decisions` settings: the body
  * rows of top-level GFM tables whose first cell is a decision id; then the lines that scan did not read which start
@@ -145,6 +149,7 @@ export function parseDecisionRows(md, { id, landedSection }) {
       width: written.length,
       columns,
     });
+    cellTargets.set(rowsAt.get(offset), nodes.flatMap(links));
   };
 
   // Primary: real GFM table rows from the AST; their cells are read from the row's source.

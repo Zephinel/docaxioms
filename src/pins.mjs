@@ -141,12 +141,16 @@ function renamed(p, path, pin, current) {
 
 const notCurrent = (path) => ({ status: "not-current", detail: `${path} is not a current document` });
 
-function inspectAnchor(p, path, pin, documents, relocate) {
+const passageCaches = new WeakMap();
+
+function inspectAnchor(p, path, pin, relocate) {
   const target = `${pin.rawPath}#${pin.anchor}`;
   const scope = p.documentStatus(path);
   if (scope.status === "unreadable") return scope;
   if (scope.status === "not-current") return notCurrent(path);
   const source = p.read(path);
+  if (!passageCaches.has(p)) passageCaches.set(p, new Map());
+  const documents = passageCaches.get(p);
   if (!documents.has(path)) documents.set(path, passages(source, parsePinComment));
   const doc = documents.get(path);
   if (doc.md.ambiguous(pin.anchor)) return { status: "ambiguous", detail: `${target} names more than one place` };
@@ -170,22 +174,22 @@ export function inspectPins(p, wanted = () => true, wantedDoc = () => true, relo
   return inspect(p, p.currentDocs.filter(wantedDoc), wanted, relocate);
 }
 
-export function inspect(p, files, wanted = () => true, relocate = false, documents = new Map()) {
+export function inspect(p, files, wanted = () => true, relocate = false) {
   const records = [];
   for (const file of files) {
     const md = p.markdown(file);
     for (const comment of md.htmlComments) {
       const pin = parsePinComment(comment);
       if (!pin || !wanted(file, pin.line)) continue;
-      records.push(inspectPin(p, file, pin, relocate, documents));
+      records.push(inspectPin(p, file, pin, relocate));
     }
   }
   return records;
 }
 
 /** One pin's record. A target that could not be read is neither there nor missing (A6), and leaves the other pins alone. */
-export function inspectPin(p, file, pin, relocate = false, documents = new Map()) {
-  try { return judgePin(p, file, pin, relocate, documents); } catch (error) {
+export function inspectPin(p, file, pin, relocate = false) {
+  try { return judgePin(p, file, pin, relocate); } catch (error) {
     if (!error?.code) throw error;
     if (pin.anchor) {
       const { path } = resolvePinPath(file, pin.rawPath);
@@ -195,7 +199,7 @@ export function inspectPin(p, file, pin, relocate = false, documents = new Map()
   }
 }
 
-function judgePin(p, file, pin, relocate, documents) {
+function judgePin(p, file, pin, relocate) {
   if (pin.malformed) {
     return { file, pin, status: "malformed", detail: `pin comment \`${pin.raw.trim().split(/\r?\n/)[0]}\` is not in the form <!-- pin: path#Lstart-Lend@hash --> or <!-- pin: path#anchor@v1:hash -->` };
   }
@@ -211,7 +215,7 @@ function judgePin(p, file, pin, relocate, documents) {
     return { file, pin, status: "missing", detail: `pin target "${pin.rawPath}" is a folder, not a file` };
   }
   if (pin.anchor) {
-    return { file, pin, ...inspectAnchor(p, resolved.path, pin, documents, relocate) };
+    return { file, pin, ...inspectAnchor(p, resolved.path, pin, relocate) };
   }
   const content = p.read(resolved.path);
   const result = hashSourceSlice(content, pin.startLine, pin.endLine);
@@ -281,7 +285,7 @@ function judgePin(p, file, pin, relocate, documents) {
 
 // Read only targets reached from the named pins. The same-section exception
 // for a block can be decided locally, before opening any other target.
-function upstreamPins(p, documents) {
+function upstreamPins(p) {
   return (file, md, selected) => {
     const here = new Map(selected.map((one) => [one.pin.start, one]));
     return md.htmlComments.map(parsePinComment).filter(Boolean).map((pin) => {
@@ -290,7 +294,7 @@ function upstreamPins(p, documents) {
         && md.place(pin.anchor) !== undefined && !md.ambiguous(pin.anchor);
       return {
         file, pin, ...(local && { path: file }),
-        inspect: () => inspectPin(p, file, pin, false, documents),
+        inspect: () => inspectPin(p, file, pin, false),
       };
     });
   };
@@ -354,9 +358,8 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
 
   const scoped = hasScope && !all;
   const pinDocs = new Set([...pinSet].map((spec) => spec.slice(0, spec.lastIndexOf(":"))));
-  const documents = new Map();
   const selected = p.currentDocs.filter((file) => !scoped || fileSet.has(file) || pinDocs.has(file));
-  const records = inspect(p, selected, (file, line) => !scoped || named(file, line), relocate, documents);
+  const records = inspect(p, selected, (file, line) => !scoped || named(file, line), relocate);
   const changes = [];
   const editsByFile = new Map();
 
@@ -384,7 +387,7 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
     if (status === "moved") return relocate || refresh;
     return (status === "unpinned" && write && all) || (refresh && ["changed", "unpinned"].includes(status));
   }));
-  const graph = write && pinGraph(p, records, planned, scoped ? upstreamPins(p, documents) : undefined);
+  const graph = write && pinGraph(p, records, planned, scoped ? upstreamPins(p) : undefined);
 
   for (const record of records) {
     const { file, pin, status } = record;
