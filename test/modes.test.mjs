@@ -491,7 +491,7 @@ test("same batch: the card's caps reach the card, an exempt member reaches what 
     return profile;
   };
   const files = { "pkg/AGENTS.md": "# Agents\n" };
-  const card = JSON.stringify({ set: "card.maxChars", template: 4000, now: 5000 });
+  const card = JSON.stringify({ set: "card.maxChars", template: 3500, now: 5000 });
   const capped = { ...PROFILE, card: { file: "CURRENT.md", maxLines: 45, maxChars: 5000 } };
   const base = { ...PROFILE, card: { file: "CURRENT.md", maxLines: 45, maxChars: 4000 } };
   let out = await run(relax(card, capped, (put) => put("CURRENT.md", "# Now, changed\n")), { base, files });
@@ -561,8 +561,38 @@ test("N recorded: by the owner in every mode; by the agent under the delegation 
       assert.deepEqual([agent.n.level, agent.n.codes], ["gate", ["difference-unrecorded"]]);
       assert.ok(failing(agent.results).includes(CHECKS.n));
       assert.ok(agent.rules.codes.includes("decision-agent-relaxes"));
+      assert.ok(agent.rules.messages.some((message) => message.includes('{"now":50,"set":"card.maxLines","template":45}')));
     }
   }
+});
+
+test("N accepts a base decision with an earlier template value even when its landing is refreshed", async () => {
+  const landing = (line) => design("delegated", `D-7 tightens the card.\n\n${block(line)}`);
+  const files = {
+    "docs/decisions.md": table(row("D-7", "owner")),
+    "docs/design.md": landing('{"set":"card.maxLines","template":40,"now":50}'),
+  };
+  for (const refresh of [false, true]) {
+    const out = await run(({ put }) => {
+      if (refresh) put("docs/design.md", landing(TIGHTER));
+      return at50(PROFILE);
+    }, { base: at60(PROFILE), files });
+    assert.deepEqual(out.n.codes, []);
+  }
+});
+
+test("a removed member and the presence of template are part of a confirmation", async () => {
+  const out = await run(() => ({ ...PROFILE, entries: ["AGENTS.md"], pathPrefixes: ["src/"] }), {
+    files: { "docs/design.md": design().replace(block(MODE("delegated")), block(
+      '{"set":"autonomy","template":null,"now":"delegated"}',
+      '{"set":"entries","template":"AGENTS.md","now":null}',
+      '{"set":"pathPrefixes","template":"src/","now":null}',
+    )) },
+    withOnboard: true,
+  });
+  assert.ok(out.onboard.pending.includes(MODE("delegated")));
+  assert.ok(out.onboard.pending.includes('{"set":"entries","template":"README.md","now":null}'));
+  assert.ok(out.onboard.pending.includes('{"set":"pathPrefixes","template":"docs/","now":null}'));
 });
 
 test("N under delegated: a row of the base does not record a line put under its landing in this change", async () => {
