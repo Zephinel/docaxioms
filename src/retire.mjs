@@ -4,11 +4,11 @@ import { basename, dirname, join, posix, relative as relativePath, resolve as ab
 import { decodeString } from "micromark-util-decode-string";
 import { findBase, readBaseline } from "./baseline.mjs";
 import { agentName, comparisonBases, ignoredBy, ignoredFolders, logFiles, openItems, openStatus, pathsInCode, pathsInDocuments } from "./check.mjs";
-import { decisionRows, rowTargets, statusForm } from "./decisions.mjs";
+import { decisionRows, rowTargets } from "./decisions.mjs";
 import { sha256 as hash } from "./eol.mjs";
 import { git, gitPartly, missedPlaces, uncommitted } from "./git.mjs";
 import { parseMarkdown } from "./markdown.mjs";
-import { importSites, resolveImport } from "./onboard.mjs";
+import { importSites, recordLines, resolveImport } from "./onboard.mjs";
 import { inspectPin, parsePinComment, resolvePinPath } from "./pins.mjs";
 import { isPath, profileProblems, usableProfile } from "./profile.mjs";
 import { documentView } from "./view.mjs";
@@ -169,11 +169,12 @@ export function snapshot(root, { source, note, status }) {
     }
     return file;
   }
+  const entry = file => agentName(file) || profile.entries?.includes(file);
   const linkedEntries = new Set();
   for (const file of listed) if (entries.get(file)?.type === "link") resolve(file);
   for (const row of index) {
     const file = nameOf(row);
-    if (entries.get(file)?.type !== "link" || (!agentName(file) && !profile.entries?.includes(file))) continue;
+    if (entries.get(file)?.type !== "link" || !entry(file)) continue;
     const dest = resolve(file);
     if (!listed.has(dest) || !load(dest)) errors.push(`${file}:1: cannot read the linked project entry`);
     else linkedEntries.add(dest);
@@ -201,16 +202,16 @@ export function snapshot(root, { source, note, status }) {
       }
     }
   }
-  for (const file of all) {
-    if (file.endsWith(".md") || agentName(file) || isLog(file) || profile.entries?.includes(file)) {
-      const data = load(file);
-      if (data) targets(file, data.toString());
-    } else if (codeFile(profile, file)) load(file);
+  const documents = all.filter(file => file.endsWith(".md") || entry(file) || linkedEntries.has(file) || isLog(file));
+  for (const file of all) if (codeFile(profile, file)) load(file);
+  for (const file of documents) {
+    const data = load(file);
+    if (data) targets(file, data.toString());
   }
   if (target) targets(target, [profile.history.banner, note, status].join("\n\n"));
-  const s = { root, source, project, errors, raw, profile, entries, bytes, all, gitDir, dev, base, mappingBases, notes, revision, head, index, taken: [...taken], changes, ignored, blocked };
+  const s = { root, source, documents, project, errors, raw, profile, entries, bytes, all, gitDir, dev, base, mappingBases, notes, revision, head, index, taken: [...taken], changes, ignored, blocked };
   const p = view({ ...s, aliases });
-  s.written = writtenPaths({ ...p, root }, resolve, source, read, linkedEntries);
+  s.written = writtenPaths({ ...p, root }, resolve, source, read);
   for (const { lexical } of s.written) resolve(lexical);
   s.aliases = [...aliases];
   s.absent = [...facts].filter(([, fact]) => fact.type === "missing").map(([file]) => file);
@@ -224,6 +225,7 @@ function view(s, operations = []) {
   const entries = new Map(s.entries);
   const bytes = new Map(s.bytes);
   const files = new Set(s.all);
+  const documents = new Set(s.documents);
   const absent = new Set(s.absent);
   for (const { file, next, kind } of operations) {
     if (kind === "delete") {
@@ -231,17 +233,20 @@ function view(s, operations = []) {
       absent.add(file);
       bytes.delete(file);
       files.delete(file);
+      documents.delete(file);
     } else if (kind === "mkdir") entries.set(file, { type: "dir" });
     else {
       entries.set(file, { type: "file" });
       bytes.set(file, next);
       files.add(file);
+      documents.add(file);
     }
   }
   const all = [...files].filter(file => bytes.has(file));
   const aliases = new Map(s.aliases);
   const real = file => aliases.has(file) ? aliases.get(file).path : file;
   const has = file => entries.has(real(file));
+  const writes = new Set(operations.filter(op => op.kind !== "mkdir").map(op => folded(op.file)));
   const names = new Set([...entries.keys()].map(folded));
   const misspelled = path => path && !aliases.has(path) && !has(path) && names.has(folded(path));
   const opaque = path => aliases.get(path)?.opaque || misspelled(path);
@@ -253,7 +258,7 @@ function view(s, operations = []) {
     if (alias) {
       if (strict || alias.unknown) return `check the symbolic link or submodule in ${label}`;
     } else if (misspelled(path)) {
-      if (strict) return `use the exact spelling of ${label}`;
+      if (strict || writes.has(folded(path))) return `use the exact spelling of ${label}`;
     } else if (!has(path) && !absent.has(path) && isPath(path)) {
       return `check the unresolved path in ${label}`;
     }
@@ -269,16 +274,14 @@ function view(s, operations = []) {
     isFolder: file => entries.get(real(file))?.type === "dir",
   }, profile);
   const code = all.filter(file => !p.inCore(file) && codeFile(profile, file));
-  return { ...p, profile, written: s.written, pathIssue, opaque, logExists: has, code, hasBytes: file => bytes.has(real(file)) };
+  return { ...p, profile, documents: all.filter(file => documents.has(file)), written: s.written, pathIssue, opaque, logExists: has, code, hasBytes: file => bytes.has(real(file)) };
 }
 
 function references(p, moving) {
   // An existing target outside the project has no bytes here. Its validity stays unknown
   // and acceptance can only prove that the reference still names the same target.
   const refs = [];
-  const isLog = logFiles(p);
-  for (const file of p.all) {
-    if (!file.endsWith(".md") && !agentName(file) && !isLog(file) && !p.profile.entries?.includes(file)) continue;
+  for (const file of p.documents) {
     const md = p.markdown(file);
     const sites = md.linkSites(true);
     const used = new Set(sites.filter(site => site.at !== site.owner).map(site => site.owner));
@@ -410,7 +413,7 @@ function sourceEdits(p, options, target, edit, refuse) {
 function referenceEdits(p, refs, options, target, edit, kept, refuse) {
   const { source, successor } = options;
   const { decisions, research } = p.profile;
-  const isLog = logFiles(p);
+  const isRecord = recordLines(p);
   const rows = new Map();
   if (decisions) {
     if (!p.all.includes(decisions.file)) refuse(decisions.file, 1, "restore the decision table");
@@ -450,14 +453,11 @@ function referenceEdits(p, refs, options, target, edit, kept, refuse) {
       else stop("remove or update this pin first");
       continue;
     }
-    if (!here && !p.inHistory(file) && (file === decisions?.file || !isLog(file)) && !ref.used) {
+    if (!here && !isRecord(file, line) && !ref.used) {
       const row = file === decisions?.file && rows.get(line);
-      const kind = row && statusForm(row.status ?? "", decisions.id)?.kind;
-      if (!row || (row.status && !["superseded", "withdrawn"].includes(kind))) {
-        const open = file === research?.items && !ref.image && !ref.definition && !html && line <= last;
-        stop(`update ${open ? "the open item" : row ? row.name : "this link"} first${successor ? " (consider " + successor + ")" : ""}`);
-        continue;
-      }
+      const open = file === research?.items && !ref.image && !ref.definition && !html && line <= last;
+      stop(`update ${open ? "the open item" : row ? row.name : "this link"} first${successor ? " (consider " + successor + ")" : ""}`);
+      continue;
     }
     const address = addressOf(url);
     if (html && here && path && address && !address.startsWith("/")) { stop("update this HTML target by hand"); continue; }
@@ -483,12 +483,15 @@ function referenceEdits(p, refs, options, target, edit, kept, refuse) {
   }
 }
 
-function writtenPaths(p, resolve, source, read, linkedEntries) {
+function writtenPaths(p, resolve, source, read) {
   const paths = [...pathsInCode(p, resolve), ...pathsInDocuments(p)]
     .filter(site => site.file !== source)
     .map(site => ({ ...site, lexical: site.lexical ?? site.path }));
-  for (const file of p.all.filter(file => linkedEntries.has(file) || p.currentName(file) || agentName(file) || p.profile.entries?.includes(file))) {
+  const isRecord = recordLines(p);
+  for (const file of p.documents) {
+    if (p.inCore(file)) continue;
     for (const { path, line } of importSites(p, file)) {
+      if (isRecord(file, line)) continue;
       const one = read(file, () => resolveImport(p, file, path));
       if (!one || one.problem === "outside") continue;
       const lexical = one.lexical ?? one.path;
@@ -520,7 +523,8 @@ function accept(before, after, refs, changes, source, target, successor, bannerE
     remaining.delete(id);
     if (old.issue || old.blocked) continue;
     if (pin && before.inHistory(file) && path === source && now?.url === url) continue;
-    if (!now || now.issue || !!pin !== !!now.pin || old.html !== now.html || old.definition !== now.definition ||
+    if (now?.issue) { refuse(file, line, now.issue); continue; }
+    if (!now || !!pin !== !!now.pin || old.html !== now.html || old.definition !== now.definition ||
         old.image !== now.image || offset(file, old.owner) !== now.owner ||
         (valid === undefined && file !== source && now.url !== url) ||
         (valid === false ? now.valid !== false || now.url !== url : now.valid !== valid || now.path !== moved(path) ||
@@ -630,6 +634,10 @@ export function plan(s, options) {
   if (lineAt(created.next.toString(), bannerEnd) > 10) refuse(source, banner.line, "put the title earlier so the banner fits in ten lines");
   if (s.blocked) return result;
   const after = view(s, operations);
+  for (const { file, line, path, lexical } of p.written) {
+    const issue = after.pathIssue(file, lexical, path, target);
+    if (issue && !p.pathIssue(file, lexical, path, source)) refuse(file, line, issue);
+  }
   accept(p, after, refs, changes, source, target, successor, bannerEnd, refuse);
   if (!refusals.length) {
     // Only existence and kind bind a path outside the project, except for the destination filesystem.
@@ -716,7 +724,7 @@ export function apply(root, { gitDir, operations, refusals, digest }) {
   }
 }
 
-const quote = value => /^[\w./#-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
+const quote = value => /^[\w./][\w./#-]*$/.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
 
 export function retire(root, options, digest) {
   const s = snapshot(root, options);
@@ -737,12 +745,15 @@ export function retire(root, options, digest) {
   for (const item of change.lost) console.log(item);
   for (const item of change.kept) console.log(`keep ${item}`);
   console.log("Confirmation approves only these edits. Review what they mean separately.");
-  const args = [options.source, "--root", root];
+  const args = ["--root", quote(root)];
   for (const key of ["successor", "note", "status"]) {
     const value = options[key];
     if (value === undefined) continue;
-    if (value.startsWith("-")) args.push(`--${key}=${value}`);
-    else args.push("--" + key, value);
+    if (value.startsWith("-")) args.push(`--${key}=${quote(value)}`);
+    else args.push("--" + key, quote(value));
   }
-  console.log(`docaxioms retire ${args.map(quote).join(" ")} --apply ${change.digest}`);
+  args.push("--apply", change.digest);
+  if (options.source.startsWith("-")) args.push("--", quote(options.source));
+  else args.unshift(quote(options.source));
+  console.log(`docaxioms retire ${args.join(" ")}`);
 }
