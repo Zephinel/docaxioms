@@ -70,13 +70,13 @@ function indexCopy(root) {
 const only = (...options) => (rest) => rest.every((one) => !one.startsWith("-") || options.includes(one));
 const READS = {
   blame: only("--no-textconv", "--line-porcelain"),
-  "check-ignore": only("-q", "--stdin", "-z"),
+  "check-ignore": only("--no-index", "-q", "--stdin", "-z"),
   "diff-tree": only("--root", "--no-commit-id", "-r", "-z", "--name-only", "--no-renames", "--relative"),
-  "ls-files": only("-z", "--stage", "--cached", "--others", "--ignored", "--exclude-standard"),
+  "ls-files": only("-v", "-z", "--stage", "--cached", "--others", "--ignored", "--exclude-standard"),
   "ls-tree": only("-r", "-z", "--full-tree"),
   "merge-base": only("--is-ancestor"),
   "rev-list": only("--count", "--no-merges", "--full-history"),
-  "rev-parse": only("--verify", "--quiet", "--show-prefix", "--show-toplevel", "--git-path", "--git-common-dir", "--path-format=absolute", "--show-object-format"),
+  "rev-parse": only("--verify", "--quiet", "--absolute-git-dir", "--show-prefix", "--show-toplevel", "--git-path", "--git-common-dir", "--path-format=absolute", "--show-object-format"),
   show: only("-s", "--no-show-signature", "--format=%s"),
   status: only("--porcelain=v1", "-z"),
   diff: only("--name-only", "--name-status", "--no-renames", "--relative", "--diff-filter=MD", "--cached", "-z"),
@@ -127,10 +127,11 @@ function unreadPlaces(root, stderr) {
 }
 
 /** A folder already accounts for the paths below it. */
-export function missedPlaces(places) {
+export function missedPlaces(places, skip) {
   const reasons = [];
   for (const [path, reason] of places) {
     if (typeof path !== "string") { reasons.push(reason); continue; }
+    if (skip?.(path)) continue;
     let parent = dirname(path);
     while (!places.has(parent) && parent !== dirname(parent)) parent = dirname(parent);
     if (parent === path || !places.has(parent)) reasons.push(reason);
@@ -264,10 +265,11 @@ export function commitOf(root, ref) {
  * with the `reason`, when there may be more. Paths of git's status start at the repository's root, even with a
  * pathspec, and a rename gives the new name first.
  */
-export function uncommitted(root) {
+export function uncommitted(root, exclude = [], skip) {
   if (!inGitRepo(root)) return { checked: false, reason: "not in a git work tree", items: [] };
   const prefix = git(root, ["rev-parse", "--show-prefix"]).out.replace(/\n$/, "");
-  const { out, missed } = gitPartly(root, ["status", "--porcelain=v1", "-z", "--", "."]);
+  const { out, places } = gitPartly(root, ["status", "--porcelain=v1", "-z", "--", ".", ...exclude]);
+  const missed = missedPlaces(places, skip);
   const fields = out.split("\0");
   const items = [];
   const conflicts = [];

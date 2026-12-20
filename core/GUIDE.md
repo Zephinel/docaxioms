@@ -71,7 +71,7 @@ Keeping documents current without loosening a check needs nobody's decision, and
 
 ## Retire a document
 
-When it stops describing the present: move what is still true to the document that owns it, move the file to history, put the banner under its title with where the present is described, and fix what pointed at it. Look at who cites it first: an old document can still be the authority. After that it is a record: only a link target may change, and an erratum with its date may be added at its end (A5).
+When it stops describing the present: move what is still true to the document that owns it, move the file to history, put the banner under its title with where the present is described, and fix what pointed at it. `docaxioms retire` previews the move, lists what a person has to settle first, and writes only with the digest its preview printed. Look at who cites it first: an old document can still be the authority. After that it is a record: only a link target may change, also in the other cells of old decision rows, and an erratum with its date may be added at its end (A5).
 
 ## Code pins, review aids, and gardening
 
