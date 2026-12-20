@@ -28,5 +28,5 @@ Under direct mode the owner runs it, or has the agent run it. Under balanced or 
    - **Unmarked history**: narrates past behaviour inside a K3 description without marking it as a record or moving it to decisions or history (M1, A3).
    - **Duplicated**: repeats a fact already owned by another document or generated artefact (A4, M3).
 5. Produce a short, dated drift report grouped by document, citing exact source files and line ranges.
-6. Only after findings are verified (and any intent conflicts are decided by the owner): update the K3 descriptions, run `docaxioms pin --relocate` for unchanged shifts or `docaxioms pin --write --file <doc>` for reviewed changes, and finish with `docaxioms check`.
+6. Only after findings are verified (and any intent conflicts are decided by the owner): update the K3 descriptions, run `docaxioms pin --relocate` for unchanged shifts or `docaxioms pin --write --pin <doc>:<line>` for each pin you reviewed, with the line where the pin comment is now, and finish with `docaxioms check`.
 7. In the log's entry for the day, write one line: `Garden: <what was audited>; <number> findings; by <who>`, such as `Garden: descriptions and the stage card; 2 findings; by the agent, in a read-only session`. Write it only after an audit: running `docaxioms garden` alone is not one.
