@@ -167,10 +167,10 @@ function inspectAnchor(p, path, pin, documents, relocate) {
 
 /** Inspect every pin comment across current documents and classify its exact state. */
 export function inspectPins(p, wanted = () => true, wantedDoc = () => true, relocate = false) {
-  return inspect(p, p.currentDocs.filter(wantedDoc), wanted, relocate, new Map());
+  return inspect(p, p.currentDocs.filter(wantedDoc), wanted, relocate);
 }
 
-function inspect(p, files, wanted, relocate, documents) {
+export function inspect(p, files, wanted = () => true, relocate = false, documents = new Map()) {
   const records = [];
   for (const file of files) {
     const md = p.markdown(file);
@@ -184,7 +184,7 @@ function inspect(p, files, wanted, relocate, documents) {
 }
 
 /** One pin's record. A target that could not be read is neither there nor missing (A6), and leaves the other pins alone. */
-function inspectPin(p, file, pin, relocate, documents) {
+export function inspectPin(p, file, pin, relocate = false, documents = new Map()) {
   try { return judgePin(p, file, pin, relocate, documents); } catch (error) {
     if (!error?.code) throw error;
     if (pin.anchor) {

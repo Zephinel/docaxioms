@@ -20,12 +20,14 @@ import {
   prepareHidden, protectedRead, rolesKept, sameBatchKept, unreadMarkdown,
 } from "./floors.mjs";
 import { changedFiles, commitOf, git, gitPartly, inGitRepo, missedPlaces } from "./git.mjs";
-import { clash, isAddress, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
+import { clash, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { pinGraph } from "./pin-graph.mjs";
 import { inspectPins, parsePinComment, pinFindings } from "./pins.mjs";
 import { invalidSettings, profileProblems, usableProfile } from "./profile.mjs";
 import { canonical, differences, notCompared, recorded, baseline as templateOf } from "./relaxations.mjs";
+import { documentView, markdownReader } from "./view.mjs";
 
+export { resolveTarget } from "./view.mjs";
 export { withoutFences };
 
 const PACKAGE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -46,10 +48,6 @@ export const measures = (rule, file) => {
   return names.some(rule.files) && !names.some(rule.exempt);
 };
 const asArray = (value) => (Array.isArray(value) ? value : value ? [value] : []);
-const safeDecode = (text) => {
-  try { return decodeURIComponent(text); } catch { return text; }
-};
-
 /**
  * One finding: `code` names its kind and stays the same across versions, `message` is what a person reads, and
  * `file` and `line` say where it is, when it is in one place.
@@ -154,20 +152,6 @@ function fileFault(p, file, setting) {
 /** The README.md of a folder; for `.`, the repository root, that is README.md itself. */
 const readmeOf = (folder) => (folder === "." ? "README.md" : `${folder}/README.md`);
 
-/**
- * Where a link target leads in the repository: from the document's folder, or from the repository root when it
- * starts with `/`. A target that leads out of the repository is marked `outside`, so that nothing reads it (A2, A4).
- */
-export function resolveTarget(fromFile, rawPath) {
-  const decoded = safeDecode(rawPath).replace(/\\/g, "/");
-  // A drive (`C:`) or a network share (`\\\\server`, read here as `//server`) is a place on one machine, out of the
-  // repository on any system. A link written `//host` is an address and is set aside before it gets here.
-  if (/^(?:[a-z]:|\/\/)/i.test(decoded)) return { path: decoded, outside: true };
-  const joined = decoded.startsWith("/") ? decoded.replace(/^\/+/, "") || "." : join(dirname(fromFile), decoded);
-  const path = normalize(joined).replace(/\\/g, "/").replace(/\/$/, "");
-  return path === ".." || path.startsWith("../") || isAbsolute(path) ? { path, outside: true } : { path };
-}
-
 export function makeMatcher(patterns) {
   const list = asArray(patterns);
   if (!list.length) return () => false;
@@ -192,7 +176,7 @@ export function openItems(items, research) {
 }
 
 // Reading the card, plan or entries does not need a working git index.
-export function projectFiles(root) {
+function diskFiles(root) {
   const at = (file) => join(root, file);
   // A path can look inside the repository and still lead out of it through a symbolic link. So take the nearest part
   // of the path that exists and check where it really is, without looking at anything outside the repository.
@@ -206,7 +190,6 @@ export function projectFiles(root) {
     }
   };
   const cache = new Map();
-  const mdCache = new Map();
   // Every read goes through here, so nothing outside the repository is read, whoever names it.
   const read = (file) => {
     if (!inside(file)) throw new Error(`${file} leads outside the repository`);
@@ -223,18 +206,20 @@ export function projectFiles(root) {
   const has = (file) => Boolean(statOf(file));
   const isFile = (file) => Boolean(statOf(file)?.isFile());
   const isFolder = (file) => Boolean(statOf(file)?.isDirectory());
-  const markdown = (file) => {
-    if (!mdCache.has(file)) mdCache.set(file, parseMarkdown(read(file)));
-    return mdCache.get(file);
-  };
-  return { at, inside, read, bytes, has, isFile, isFolder, markdown };
+  return { at, inside, read, bytes, has, isFile, isFolder };
+}
+
+export function projectFiles(root) {
+  const files = diskFiles(root);
+  return { ...files, markdown: markdownReader(files.read) };
 }
 
 export function project(root, given) {
   // The checks read only the valid part of the profile; the profile check reports the rest from `given` (profile.mjs).
   const profile = usableProfile(given);
   if (!profile) throw new Error("docaxioms.json: the profile must be a JSON object");
-  const { at, inside, read, bytes, has, isFile, isFolder, markdown } = projectFiles(root);
+  const files = diskFiles(root);
+  const { at, inside, read, bytes, has, isFile, isFolder } = files;
   const ignored = new Set([".git", "node_modules", ...(profile.ignore ?? [])]);
   const ignoredPath = ignoredBy(profile);
   const walked = [];
@@ -310,11 +295,8 @@ export function project(root, given) {
     return listed !== undefined && !own.has(file);
   };
 
-  const inHistory = (file) => Boolean(profile.history) && file.startsWith(`${profile.history.dir}/`);
-  // The core's content is its own repository's to check; here it only has to be the pinned version.
-  const inCore = (file) => Boolean(profile.core?.dir) && file.startsWith(`${profile.core.dir}/`);
-  const currentName = (file) => file.endsWith(".md") && !inHistory(file) && !inCore(file);
-  const currentDocs = all.filter(currentName);
+  const view = documentView({ ...files, all }, profile);
+  const { inHistory, inCore, currentName, currentDocs, markdown, sections, passage, place, links, targetOf, locate } = view;
   // A refusal by one source need not keep another from proving the path is out.
   const leftOut = (file) => {
     if (!currentName(file) || ignoredPath(file)) return true;
@@ -337,17 +319,17 @@ export function project(root, given) {
     return false;
   };
   const documentStatus = (file) => {
-    if (currentDocs.includes(file)) return { status: "current" };
-    const excluded = { status: "not-current" };
-    if (leftOut(file)) return excluded;
+    const scope = view.documentStatus(file);
+    if (scope.status === "current") return scope;
+    if (leftOut(file)) return scope;
     try {
-      if (!isFile(file)) return excluded;
+      if (!isFile(file)) return scope;
     } catch (error) {
       if (!places.has(file)) places.set(file, error.message);
       return { status: "unreadable", detail: error.message };
     }
     const reason = gapOver(places, file);
-    return reason ? { status: "unreadable", detail: `${file} was not searched: ${reason}` } : excluded;
+    return reason ? { status: "unreadable", detail: `${file} was not searched: ${reason}` } : scope;
   };
   // An agent file is loaded however its name is written, and through a link that stays in the project.
   const current = (file) => agentName(file) && !inHistory(file) && !inCore(file) && seen(isFile, file);
@@ -368,29 +350,6 @@ export function project(root, given) {
   const asRead = (text, reason = missed()) => (reason ? `${text}, as far as could be read (${reason})` : text);
   const measuredAgentFiles = agentFiles.filter((file) => !linked.includes(file) || !leadsToLoaded(file));
   const code = all.filter((file) => !inCore(file) && (profile.codeExtensions ?? []).some((extension) => file.endsWith(extension)));
-
-  const locate = (fromFile, rawPath) => {
-    const target = resolveTarget(fromFile, rawPath);
-    return target.outside || inside(target.path) ? target : { ...target, outside: true };
-  };
-  // Where a link target in `file` leads: { target, anchor, path, outside }. Undefined for a link to another site, one
-  // with a scheme or starting with `//` (a drive is a path). A `?query` is not part of the path.
-  const targetOf = (file, target) => {
-    if (isAddress(target)) return undefined;
-    const [address, anchor] = target.split("#");
-    const path = address.split("?")[0];
-    return { target, anchor, ...(path ? locate(file, path) : { path: file }) };
-  };
-  const sections = (file) => markdown(file).sections;
-  const passage = (file, anchor) => markdown(file).passage(anchor);
-  const place = (file, anchor) => markdown(file).place(anchor);
-  const links = (file) => markdown(file)
-    .linkSites()
-    .map(({ url, line, image }) => {
-      const target = targetOf(file, url);
-      return target && { ...target, line, image };
-    })
-    .filter(Boolean);
 
   // Whether anything stands at a path: a file, a folder, or a link, whether it leads inside the repository or not.
   const present = (file) => Boolean(there(at(file), file));
