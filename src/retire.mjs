@@ -95,9 +95,10 @@ export function snapshot(root, { source, note, status }) {
   const index = fields(query("ls-files", "-v", "--stage", "-z")).filter(inScope);
   for (const row of index) if (/^..160000 /.test(row)) modules.add(nameOf(row));
   const exclude = [...modules].map(file => `:(exclude,literal)${file}`);
-  for (const name of ignoredFolders(profile)) {
-    exclude.push(name.includes("/") ? `:(exclude,literal)${name}`
-      : ":(exclude,glob)**/" + name.replace(/[?*\[]/g, "\\$&"));
+  for (const pattern of ignoredFolders) exclude.push(`:(exclude,glob)${pattern}`);
+  // Git reads globs differently. Leave those to the filter below.
+  for (const path of profile.ignore ?? []) {
+    if (!/[?*\[{(]/.test(path)) exclude.push(`:(exclude,literal)${path}`);
   }
   const others = read(".git", () => {
     const { out, places } = gitPartly(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", ".", ...exclude]);
