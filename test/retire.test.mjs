@@ -613,3 +613,50 @@ test("a source recreated after rename stops apply", t => {
   assert.throws(() => apply(root, change), /a.md appeared again/);
   assert.equal(fs.readFileSync(path(source), "utf8"), "other");
 });
+
+test("linked agent entries read imports in project files of any name or refuse", t => {
+  const { path, git, run } = fixture(t, { "instructions.txt": "\n@" + source, "other": "@" + source }, { entries: ["entry.md"] });
+  fs.symlinkSync("instructions.txt", path("CLAUDE.md"));
+  fs.symlinkSync("other", path("entry.md"));
+  fs.symlinkSync("missing", path("AGENTS.md"));
+  git("add", ".");
+  const errors = run().refusals.join("\n");
+  assert.match(errors, /instructions.txt:2: update @docs/);
+  assert.match(errors, /other:1: update @docs/);
+  assert.match(errors, /AGENTS.md:1:/);
+});
+
+test("a log glob cannot relax active decision rows", t => {
+  const { run } = fixture(t, { "rows.md": "| D-1 | x | y | active | [a](docs/sub/a.md) |\n" },
+    { decisions: { file: "rows.md", id: "D-" }, log: ["log.md", "row*.md"] });
+  assert.match(run().refusals.join("\n"), /rows.md:1: update D-1/);
+});
+
+test("the banner must reach the requested passage even with a literal encoded anchor", t => {
+  const { run } = fixture(t, { "b.md": '# 中文\n\n<a id="%E4%B8%AD%E6%96%87"></a>\n\nOther\n' });
+  assert.match(run({ source, successor: "b.md#中文" }).refusals.join("\n"), /old\/a.md:3: .*successor/);
+});
+
+test("path edits preserve written queries and fragments in links and definitions", t => {
+  const text = "# Title\n\n[x](pic?q=x\\)) [y][ref]\n\n[ref]: pic?a=1&amp;b=2#c\\)\n";
+  const { run } = fixture(t, { [source]: text, "docs/sub/pic": "data" });
+  const change = run();
+  assert.deepEqual(change.refusals, []);
+  assert.ok(change.operations.find(op => op.kind === "create").next.toString().endsWith(text.slice(9).replaceAll("pic", "../docs/sub/pic")));
+});
+
+test("an indistinct written path boundary requires manual editing", t => {
+  const { run } = fixture(t, { [source]: "# Title\n\n[x](../../b.md&quest;x)" });
+  assert.match(run().refusals.join("\n"), /a.md:3: update this target by hand/);
+});
+
+test("ignored names in HEAD still occupy the destination", t => {
+  const { git, run } = fixture(t, { "old/A.md": "past" }, { ignore: ["old/A.md"] });
+  git("rm", "-q", "old/A.md");
+  assert.match(run().refusals.join("\n"), /old\/A.md:1: old\/a.md is taken/);
+});
+
+test("the moved document must have no open status in its first twelve lines", t => {
+  const { run } = fixture(t, {}, { history: { ...history, banner: "Past.\nStatus: open (x)\nEnd." } });
+  assert.match(run().refusals.join("\n"), /old\/a.md:4: .*open status/);
+});
