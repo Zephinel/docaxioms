@@ -310,7 +310,13 @@ export function project(root, given) {
   // The submodules, which `all` leaves out: a path of the project the index has as one (mode 160000) and whose folder is
   // there, once, though a conflicted index lists it once per stage. Only checks that look for a path of the project, not
   // read it, take them.
-  const gitlinks = new Set(listed === undefined ? [] : list("--stage").filter((line) => line.startsWith("160000 ")).map((line) => line.slice(line.indexOf("\t") + 1)));
+  const gitlinks = new Set();
+  const skipped = new Set();
+  for (const line of listed === undefined ? [] : list("--stage", "-v")) {
+    const file = line.slice(line.indexOf("\t") + 1);
+    if (line.startsWith("160000 ", 2)) gitlinks.add(file);
+    if (/^[Ss] (100644|100755) /.test(line)) skipped.add(file);
+  }
   const submodules = [...gitlinks].filter((file) => !ignoredPath(file) && lstatOf(file)?.isDirectory() && seen(has, file));
   // The files that are symbolic links, which `all` leaves out: a tool still loads an agent file that is one.
   const linked = listed !== undefined
@@ -443,6 +449,7 @@ export function project(root, given) {
     ignoredPath,
     all,
     submodules,
+    skipped,
     linked,
     inHistory,
     inCore,
@@ -951,7 +958,7 @@ const CHECKS = [
   },
 
   {
-    name: "open research is linked from an open item, and every history file has its banner",
+    name: "open research is linked from an open item, open items never link into history, and history files have banners",
     axioms: "A3, A5",
     level: "gate",
     run: (p) => {
@@ -966,9 +973,14 @@ const CHECKS = [
         if (reason) findings.push(found("items-heading-missing", reason, research.items));
         // What an open item links to, as the link resolves; an image is not a link to research, and neither is a
         // folder. A link by reference counts where it is written, wherever its definition is.
-        const linked = new Set(p.links(research.items)
-          .filter((link) => !link.image && !link.outside && link.line <= lastOpenLine)
-          .map((link) => link.path));
+        const linked = new Set();
+        for (const link of p.links(research.items)) {
+          if (link.image || link.outside || link.line > lastOpenLine) continue;
+          linked.add(link.path);
+          if (!history) continue;
+          checked += 1;
+          if (p.inHistory(link.path)) findings.push(found("open-item-history", `${research.items}:${link.line}: an open item links into history at ${link.path}`, research.items, link.line));
+        }
         // Only the folder's own index needs no status.
         for (const file of p.currentDocs.filter((name) => name.startsWith(`${research.dir}/`) && name !== `${research.dir}/README.md`)) {
           checked += 1;
@@ -1010,7 +1022,7 @@ const CHECKS = [
   },
 
   {
-    name: "a decision links to where it landed, and that passage mentions it",
+    name: "a decision links, while active or partly superseded, to a passage outside history that mentions it",
     axioms: "A0, A4",
     level: "gate",
     run: (p) => {
@@ -1032,6 +1044,7 @@ const CHECKS = [
           if (!where) { report("landing-external", `landing ${target} is an external link; a decision must land in a document in the repository`); continue; }
           const { path: file, anchor, outside } = where;
           if (outside) { report("landing-outside", `landing ${target} leads outside the repository`); continue; }
+          if (p.inHistory(file)) report("landing-history", `landing ${target} leads into history`);
           if (!p.has(file)) { report("landing-missing", `landing ${target} does not exist`); continue; }
           if (!file.endsWith(".md") || !p.isFile(file)) { report("landing-not-document", `landing ${target} is not a Markdown document`); continue; }
           const text = anchor ? p.passage(file, anchor) : p.read(file);
@@ -1256,7 +1269,7 @@ const CHECKS = [
   {
     name: "a current document of the base is still read, or retired into history",
     axioms: "A3, A5, M2",
-    level: "aid",
+    level: "gate",
     run: (p) => {
       const named = (paths) => paths.map((one) => one.join(".")).join(", ");
       // A setting this check reads that is not valid is unknown, not absent (A6).
@@ -1266,45 +1279,65 @@ const CHECKS = [
       const baseline = p.baseline();
       if (baseline.state === "none") return { findings: [], notes: [baseline.degraded], checked: 0 };
       const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes];
-      // Which files were current documents is read with the base's profile; without a usable one, with the current one.
       const settingsUnknown = [...new Map([["ignore"], ["core", "dir"], ["init", "replaced"]]
         .flatMap((path) => p.unknown(path)).map((path) => [JSON.stringify(path), path])).values()];
       if (settingsUnknown.length) return { findings: [], notes: [...notes, `${named(settingsUnknown)} is not valid, so which files are current documents, or where init moved them, is not known, and nothing was compared`], checked: 0 };
-      if (baseline.state === "first") notes.push("the base has no docaxioms.json, a first onboarding: the current profile says which of its files were current documents");
-      else if (!baseline.profile) notes.push("the base's docaxioms.json is not usable, so the current profile says which of its files were current documents");
+      // An older profile cannot establish which documents were current at the base.
+      if (baseline.state === "first") notes.push("the base has no docaxioms.json, a first onboarding");
+      if (baseline.profileCommit !== baseline.base || p.missed) {
+        notes.push(p.asRead("the base's current documents were not compared"));
+        return { findings: [], notes, checked: 0 };
+      }
       const all = baseline.files();
       const there = new Set(all);
-      const documents = baseDocuments(all, baseline.profile ?? p.profile);
+      const documents = baseDocuments(all, baseline.profile);
       // A file init renamed is kept under its new name, until that is retired.
       const renamed = p.profile.init?.replaced ?? {};
-      const read = new Set(p.all);
-      const markdownHistory = (file) => p.inHistory(file) && file.endsWith(".md") && read.has(file);
-      // Judged by path only (mode-agreed §3). Still read: a regular file at that path that the checks read as a current
-      // document or a history file, or an agent file a tool still loads, though it is a link.
-      const readPaths = new Set([...p.currentDocs, ...p.all.filter(markdownHistory)]);
-      const stillRead = (file) => readPaths.has(file) || p.agentFiles.includes(file);
-      // Retired: this batch added to history, at any depth, a Markdown file the checks read with the document's name; a
-      // README.md is retired as README.project.md, as the onboarding guide says.
-      const addedHistory = new Set(p.all.filter((one) => markdownHistory(one) && !there.has(one)).map((one) => one.split("/").pop()));
-      const retired = (file) => {
-        const name = file.split("/").pop();
-        return [name, ...(name === "README.md" ? ["README.project.md"] : [])].some((one) => addedHistory.has(one));
-      };
+      // Judge both original paths and retirements by what the checks read or the index skips.
+      const markdownHistory = (file) => p.inHistory(file) && file.endsWith(".md");
+      const read = new Set([...p.currentDocs, ...p.all.filter(markdownHistory), ...p.agentFiles]);
+      const paths = new Set([...read, ...p.skipped]);
+      // A README.md is retired as README.project.md, as the onboarding guide says.
+      const basename = (file) => file.split("/").pop();
+      const aliases = new Map(Object.entries(renamed).map(([from, to]) => [basename(to), basename(from)]));
+      aliases.set("README.project.md", "README.md");
+      const key = (file) => aliases.get(basename(file)) ?? basename(file);
+      const records = [...paths].filter((file) => markdownHistory(file) && !there.has(file));
+      for (const file of records) {
+        if (!read.has(file)) notes.push(`${file}: not checked out (skip-worktree), so the history banner was not checked`);
+      }
+      const addedHistory = Map.groupBy(records, key);
+      const missing = [];
+      let checked = documents.length;
       const findings = documents.flatMap((file) => {
         // The root CLAUDE.md only points at AGENTS.md: it holds no document.
         if (file === "CLAUDE.md") return [];
         const names = [file, ...(Object.hasOwn(renamed, file) ? [renamed[file]] : [])];
-        if (names.some(stillRead)) return [];
+        if (names.some((name) => read.has(name))) return [];
         const where = names.length > 1 ? `${file} (renamed by init to ${names[1]})` : file;
         let there;
         try { there = names.some(p.present); } catch (error) { notes.push(error.message); return []; }
         if (there) {
           return [found("current-doc-unread", `${where}: a current document of the base is there, but not read by the checks at this path (ignored by docaxioms.json or git, under the core's folder, inside a submodule, a link, a folder, outside the repository, or spelled in other letters); keep it a current document, or retire it into ${p.profile.history.dir}`, file)];
         }
-        if (names.some(retired)) return [];
-        return [found("current-doc-deleted", `${where}: a current document of the base is no longer at this path, and ${p.missed ? `whether it was retired into ${p.profile.history.dir} is not known (${p.missed})` : `no file of its name was added to ${p.profile.history.dir}`}; retire it there with the banner (also when it was only renamed: the old path is retired), or put it back`, file)];
+        if (names.some((name) => paths.has(name))) {
+          notes.push(`${where}: not checked out (skip-worktree), so the document was not compared`);
+          checked--;
+          return [];
+        }
+        const name = key(file);
+        if (addedHistory.has(name)) {
+          missing.push({ name, where });
+          return [];
+        }
+        return [found("current-doc-deleted", `${where}: a current document of the base is no longer at this path, and no file of its name was added to ${p.profile.history.dir}; retire it there with the banner (also when it was only renamed: the old path is retired), or put it back`, file)];
       });
-      return { findings, notes, checked: documents.length };
+      for (const [name, candidates] of Map.groupBy(missing, (doc) => doc.name)) {
+        const short = candidates.length - addedHistory.get(name).length;
+        if (short <= 0) continue;
+        findings.push(found("current-doc-deleted", `${candidates.map((doc) => doc.where).sort().join(", ")}: retirements in ${p.profile.history.dir} are short by ${short}; it is not known which of these documents were retired; retire each missing document there with the banner, or put it back`));
+      }
+      return { findings, notes, checked };
     },
   },
 
