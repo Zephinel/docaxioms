@@ -189,3 +189,10 @@ test("a pin to a renamed heading passes on what its new target waits for; an amb
   assert.deepEqual(pins.find((one) => one.file === "z.md").waits, ["x.md:3"]);
   assert.match(output(), /m\.md:1 .*more than one place \(L2, L4\)/);
 });
+
+test("dirty includes untracked files even when status hides them", (t) => {
+  const { git, put, report } = fixture(t, { history }, {});
+  git("config", "status.showUntrackedFiles", "no");
+  put("new/file", "one");
+  assert.equal(report().header.dirty, true);
+});

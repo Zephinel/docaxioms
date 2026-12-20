@@ -6,7 +6,7 @@
 //   - "aid":  review aid; prints findings and counts without failing exit code (unless --strict-aids).
 // A level may be a function of the project: a floor forbids under balanced or delegated mode and is an aid under
 // direct mode (principle-agreed §3).
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import picomatch from "picomatch";
@@ -17,9 +17,9 @@ import { agentFounded, byRules, byWritten, decisionsLogged, modeAuthorized, mode
 import { gardenDue } from "./garden.mjs";
 import {
   baseRefSound, budgetsKept, codeKept, coreKept, coreVersionKept, coverageKept, exemptionsKept, floorLevel, protectedLevel,
-  protectedRead, rolesKept, sameBatchKept, unreadMarkdown,
+  prepareHidden, protectedRead, rolesKept, sameBatchKept, unreadMarkdown,
 } from "./floors.mjs";
-import { commitOf, git, inGitRepo } from "./git.mjs";
+import { changedFiles, commitOf, git, gitPartly, inGitRepo, missedPlaces } from "./git.mjs";
 import { clash, isAddress, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 import { pinGraph } from "./pin-graph.mjs";
 import { inspectPins, parsePinComment, pinFindings } from "./pins.mjs";
@@ -115,16 +115,27 @@ export function semverOrder(a, b) {
   return x.length - y.length;
 }
 
+// Only these errors prove absence. A circular link is broken. Other failures leave the path unknown (A6).
+export const notThere = (error) => ["ENOENT", "ENOTDIR", "ENAMETOOLONG", "ERR_INVALID_ARG_VALUE", "ELOOP"].includes(error.code);
+
+function lookup(read, path, name = path) {
+  try { return read(path); } catch (error) {
+    if (notThere(error)) return undefined;
+    throw Object.assign(new Error(`${name} could not be looked at: ${error.code ?? why(error)}`), { code: error.code });
+  }
+}
+
+export const exists = (path) => Boolean(lookup(statSync, path));
+export const realPath = (path) => lookup(realpathSync.native, path);
+export const there = (path, name) => lookup(lstatSync, path, name);
+
 /**
  * Where `path`, from the project's `root` or the machine's, really is: through symbolic links, with each name in the
  * case the disk has it, from the root. Undefined when nothing is there, or it is outside the project.
  */
 export function actualPath(root, path) {
-  const realOf = (one) => {
-    try { return realpathSync.native(one); } catch { return undefined; }
-  };
-  const real = realOf(resolve(root, path));
-  const inner = real === undefined ? undefined : relative(realOf(root), real);
+  const real = realPath(resolve(root, path));
+  const inner = real === undefined ? undefined : relative(realPath(root), real);
   return inner === undefined || inner === ".." || inner.startsWith(`..${sep}`) || isAbsolute(inner) ? undefined : inner.split(sep).join("/");
 }
 
@@ -163,40 +174,35 @@ export function makeMatcher(patterns) {
   return picomatch(list, { dot: true });
 }
 
-/** Changed files relative to the base `found` gives (including untracked files in working tree); none without a base (A6). */
-export function changedFiles(root, { base, degraded }) {
-  if (!base) return { files: null, degraded };
-  const files = new Set();
-  // Paths from the project's root, also when it is a folder inside a larger repository, as `ls-files` gives them.
-  for (const file of git(root, ["diff", "--name-only", "--no-renames", "--relative", "-z", base]).out.split("\0")) if (file) files.add(file);
-  for (const file of git(root, ["ls-files", "-z", "--others", "--exclude-standard"]).out.split("\0")) if (file) files.add(file);
-  return { files, degraded };
-}
-
 /** Lines of a text, not counting trailing blank lines; an empty text has none. */
 export function lineCount(text) {
   const trimmed = text.trimEnd();
   return trimmed ? trimmed.split("\n").length : 0;
 }
 
-export function project(root, given) {
-  // The checks read only the valid part of the profile; the profile check reports the rest from `given` (profile.mjs).
-  const profile = usableProfile(given);
-  if (!profile) throw new Error("docaxioms.json: the profile must be a JSON object");
+// Open items end at the heading whose whole line is `openUntil`, outside any list item or quote.
+export function openItems(items, research) {
+  if (!research.openUntil) return { lastOpenLine: Infinity, reason: null };
+  const until = items.sections.find((one) => one.top && one.line.trim() === research.openUntil.trim());
+  // If the heading that ends the open items is missing, treat no item as open, so that unlinked research still fails.
+  return until ? { lastOpenLine: until.start, reason: null } : {
+    lastOpenLine: 0,
+    reason: `${research.items} has no heading "${research.openUntil}" (research.openUntil in docaxioms.json)`,
+  };
+}
+
+// Reading the card, plan or entries does not need a working git index.
+export function projectFiles(root) {
   const at = (file) => join(root, file);
   // A path can look inside the repository and still lead out of it through a symbolic link. So take the nearest part
   // of the path that exists and check where it really is, without looking at anything outside the repository.
   const realRoot = realpathSync.native(root);
   const inside = (path) => {
     for (let probe = at(path); ; probe = dirname(probe)) {
-      try {
-        const real = realpathSync.native(probe);
-        return real === realRoot || real.startsWith(`${realRoot}${sep}`);
-      } catch {
-        // A broken symbolic link may point anywhere, so it counts as outside.
-        try { if (lstatSync(probe).isSymbolicLink()) return false; } catch { /* not there: try its folder */ }
-        if (dirname(probe) === probe) return false;
-      }
+      const real = lookup(realpathSync.native, probe, path);
+      if (real !== undefined) return real === realRoot || real.startsWith(`${realRoot}${sep}`);
+      // A broken link may point outside.
+      if (there(probe, path)?.isSymbolicLink() || dirname(probe) === probe) return false;
     }
   };
   const cache = new Map();
@@ -211,23 +217,29 @@ export function project(root, given) {
     if (!inside(file)) throw new Error(`${file} leads outside the repository`);
     return readFileSync(at(file));
   };
-  // has, isFile and isFolder look only inside the repository: a path that leads outside is never there.
-  const has = (file) => inside(file) && existsSync(at(file));
-  // A path that goes away between the two looks is not there; it does not stop the run.
-  const statOf = (file) => {
-    try { return has(file) ? statSync(at(file)) : undefined; } catch { return undefined; }
-  };
+  // has, isFile and isFolder look only inside the repository: a path that leads outside is never there. One that may not be
+  // looked at is an error, so that no reader can take it for absent.
+  const statOf = (file) => inside(file) ? lookup(statSync, at(file), file) : undefined;
+  const has = (file) => Boolean(statOf(file));
   const isFile = (file) => Boolean(statOf(file)?.isFile());
   const isFolder = (file) => Boolean(statOf(file)?.isDirectory());
   const markdown = (file) => {
     if (!mdCache.has(file)) mdCache.set(file, parseMarkdown(read(file)));
     return mdCache.get(file);
   };
+  return { at, inside, read, bytes, has, isFile, isFolder, markdown };
+}
+
+export function project(root, given) {
+  // The checks read only the valid part of the profile; the profile check reports the rest from `given` (profile.mjs).
+  const profile = usableProfile(given);
+  if (!profile) throw new Error("docaxioms.json: the profile must be a JSON object");
+  const { at, inside, read, bytes, has, isFile, isFolder, markdown } = projectFiles(root);
   const ignored = new Set([".git", "node_modules", ...(profile.ignore ?? [])]);
   const ignoredPath = ignoredBy(profile);
   const walked = [];
   const walk = (dir = "", out = []) => {
-    for (const name of readdirSync(at(dir || "."))) {
+    for (const name of namesIn(dir)) {
       const path = dir ? `${dir}/${name}` : name;
       if (ignored.has(name) || ignored.has(path) || name === ".DS_Store") continue;
       const stat = lstatOf(path);
@@ -237,50 +249,108 @@ export function project(root, given) {
     }
     return out;
   };
-  const isLink = (file) => {
-    try { return lstatSync(at(file)).isSymbolicLink(); } catch { return false; }
-  };
+  const isLink = (file) => Boolean(there(at(file), file)?.isSymbolicLink());
   // What git ignores is not part of the project; without git, the profile's `ignore` is what there is.
-  const listed = inGitRepo(root) ? git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).out : undefined;
-  const lstatOf = (file) => {
-    try { return lstatSync(at(file)); } catch { return undefined; }
+  // `missed` names what could not be read, a folder git could not open or a listed file that may not be looked at: it is
+  // unknown, not absent (A6), and every command says so.
+  const places = new Map();
+  const inScope = ([path]) => typeof path !== "string" || !ignoredPath(path);
+  const collect = (gaps) => {
+    for (const [path, reason] of [...gaps].filter(inScope)) places.set(path, reason);
   };
+  const list = (...options) => {
+    const { out, places } = gitPartly(root, ["ls-files", "-z", ...options]);
+    collect(places);
+    return [...new Set(out.split("\0").filter(Boolean))];
+  };
+  const listed = inGitRepo(root) ? list("--cached", "--others", "--exclude-standard") : undefined;
+  const missed = () => missedPlaces(places);
+  // A failed lookup leaves a gap in the list. Keep the other entries.
+  const seen = (look, file, place = file) => {
+    try { return look(file); } catch (error) {
+      const path = isAbsolute(place) ? relative(root, place) : place;
+      if (!places.has(path)) places.set(path, error.message);
+      return undefined;
+    }
+  };
+  // A literal log name is probed once, also when a check compares it with the base's names.
+  const logNames = new Map();
+  const logExists = (file) => {
+    if (!logNames.has(file)) logNames.set(file, seen(has, file));
+    return logNames.get(file);
+  };
+  const lstatOf = (file) => seen(there, at(file), file);
+  const namesIn = (dir) => seen(readdirSync, at(dir || "."), dir || ".") ?? [];
   // The files the checks read: what lstat says is a regular file, however the list was made. A path git lists that is
   // a folder now (not staged), a link, or anything else is not one; a file that cannot be read still fails the check
   // that reads it.
   const all = listed !== undefined
     ? listed
-      .split("\0")
-      .filter((file) => file && has(file) && lstatOf(file)?.isFile() && !ignoredPath(file))
+      .filter((file) => file && !ignoredPath(file) && lstatOf(file)?.isFile() && seen(has, file))
     : walk();
   // The submodules, which `all` leaves out: a path of the project the index has as one (mode 160000) and whose folder is
   // there, once, though a conflicted index lists it once per stage. Only checks that look for a path of the project, not
   // read it, take them.
-  const submodules = listed === undefined ? [] : [...new Set(git(root, ["ls-files", "-z", "--stage"]).out
-    .split("\0").filter((line) => line.startsWith("160000 ")).map((line) => line.slice(line.indexOf("\t") + 1))
-    .filter((file) => has(file) && lstatOf(file)?.isDirectory() && !ignoredPath(file)))];
+  const gitlinks = new Set(listed === undefined ? [] : list("--stage").filter((line) => line.startsWith("160000 ")).map((line) => line.slice(line.indexOf("\t") + 1)));
+  const submodules = [...gitlinks].filter((file) => !ignoredPath(file) && lstatOf(file)?.isDirectory() && seen(has, file));
   // The files that are symbolic links, which `all` leaves out: a tool still loads an agent file that is one.
   const linked = listed !== undefined
-    ? listed.split("\0").filter((file) => file && isLink(file) && !ignoredPath(file))
+    ? listed.filter((file) => file && !ignoredPath(file) && lstatOf(file)?.isSymbolicLink())
     : walked;
 
   // Whether a file that is there is not this repository's own: it or a folder on its way is a link (staged or not), or
   // git does not list it under exactly that name (under a submodule, ignored, or spelled in another case on a volume
   // that ignores case). The base reads only a repository's own files, so such a file is lost to the next comparison.
+  const prefixes = (file) => file.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"));
   let own;
   const notOwnFile = (file) => {
     if (!has(file)) return false;
-    if (file.split("/").some((_, index, parts) => isLink(parts.slice(0, index + 1).join("/")))) return true;
-    own ??= new Set(listed === undefined ? [] : listed.split("\0"));
+    if (prefixes(file).some(isLink)) return true;
+    own ??= new Set(listed);
     return listed !== undefined && !own.has(file);
   };
 
   const inHistory = (file) => Boolean(profile.history) && file.startsWith(`${profile.history.dir}/`);
   // The core's content is its own repository's to check; here it only has to be the pinned version.
   const inCore = (file) => Boolean(profile.core?.dir) && file.startsWith(`${profile.core.dir}/`);
-  const currentDocs = all.filter((file) => file.endsWith(".md") && !inHistory(file) && !inCore(file));
+  const currentName = (file) => file.endsWith(".md") && !inHistory(file) && !inCore(file);
+  const currentDocs = all.filter(currentName);
+  // A refusal by one source need not keep another from proving the path is out.
+  const leftOut = (file) => {
+    if (!currentName(file) || ignoredPath(file)) return true;
+    const paths = prefixes(file);
+    if (paths.some((path) => gitlinks.has(path))) return true;
+    try {
+      for (const path of paths) {
+        const stat = there(at(path), path);
+        if (!stat) break;
+        if (stat.isSymbolicLink()) return true;
+      }
+    } catch { /* git may still know */ }
+    if (listed) {
+      try {
+        const ignored = gitPartly(root, ["check-ignore", "-q", "--", file], [0, 1]);
+        if (!ignored.status) return true;
+        collect(ignored.places);
+      } catch { /* no verdict */ }
+    }
+    return false;
+  };
+  const documentStatus = (file) => {
+    if (currentDocs.includes(file)) return { status: "current" };
+    const excluded = { status: "not-current" };
+    if (leftOut(file)) return excluded;
+    try {
+      if (!isFile(file)) return excluded;
+    } catch (error) {
+      if (!places.has(file)) places.set(file, error.message);
+      return { status: "unreadable", detail: error.message };
+    }
+    const reason = gapOver(places, file);
+    return reason ? { status: "unreadable", detail: `${file} was not searched: ${reason}` } : excluded;
+  };
   // An agent file is loaded however its name is written, and through a link that stays in the project.
-  const current = (file) => agentName(file) && !inHistory(file) && !inCore(file) && isFile(file);
+  const current = (file) => agentName(file) && !inHistory(file) && !inCore(file) && seen(isFile, file);
   const agentFiles = [...all, ...linked].filter(current);
   // A link straight to another of these files is that file, measured once under that file's name; a link to anything
   // else, history and the core too, is measured under its own. A file is known by what the disk says it is, so a name in
@@ -294,6 +364,8 @@ export function project(root, given) {
   const leadsToLoaded = (file) => {
     try { return loaded.has(node(resolve(dirname(at(file)), readlinkSync(at(file))))); } catch { return false; }
   };
+  // What is said because nothing was found in the files, with the reason why it may still be there.
+  const asRead = (text, reason = missed()) => (reason ? `${text}, as far as could be read (${reason})` : text);
   const measuredAgentFiles = agentFiles.filter((file) => !linked.includes(file) || !leadsToLoaded(file));
   const code = all.filter((file) => !inCore(file) && (profile.codeExtensions ?? []).some((extension) => file.endsWith(extension)));
 
@@ -321,9 +393,7 @@ export function project(root, given) {
     .filter(Boolean);
 
   // Whether anything stands at a path: a file, a folder, or a link, whether it leads inside the repository or not.
-  const present = (file) => {
-    try { lstatSync(at(file)); return true; } catch { return false; }
-  };
+  const present = (file) => Boolean(there(at(file), file));
   // The settings the checks drop as not valid: unknown, not absent (A6). Whether one of them covers `path`.
   const invalid = invalidSettings(given);
   const unknown = (path) => invalid.filter((one) => covers(one, path));
@@ -343,10 +413,28 @@ export function project(root, given) {
     ? { state: "none", degraded: BASE_UNKNOWN, notes: [], decisionNotes: [] }
     : readBaseline(root, profile, baseCommit(baseRef())));
 
+  // What changed since a base, asked once for every reader of the same one. `missed` covers the files of the project too, so
+  // that with it null, what is not found is not there.
+  const changes = new Map();
+  const changedSince = (one) => {
+    const key = one.base ?? one.degraded;
+    if (!changes.has(key)) changes.set(key, changedFiles(root, one));
+    const { files, degraded, places: extra = [] } = changes.get(key);
+    const unread = new Map([...[...extra].filter(inScope), ...places]);
+    return { files, degraded, places: unread, missed: missedPlaces(unread) };
+  };
+
   return {
     root,
     given,
     profile,
+    get missed() { return missed(); },
+    seen,
+    logExists,
+    lstatOf,
+    namesIn,
+    asRead,
+    changedSince,
     present,
     unknown,
     baseRef,
@@ -366,6 +454,8 @@ export function project(root, given) {
     inHistory,
     inCore,
     currentDocs,
+    leftOut,
+    documentStatus,
     agentFiles,
     measuredAgentFiles,
     code,
@@ -414,11 +504,12 @@ function allowedCommands(p, rule) {
 }
 
 /** Whether a file is a log of the project; `has` says which files are there (the project's, by default). */
-export function logFiles(p, has = p.has) {
+export function logFiles(p, has = p.logExists) {
   // A leading `./` names the same file, so it is dropped before the log is compared with a file's name.
   const logs = asArray(p.profile.log).map((one) => one.replace(/^(?:\.\/)+/, ""));
   // A log is a file or a glob. A name of a file that is there is that file only, so that `[1]` in one stays a name.
-  const matches = makeMatcher(logs.filter((one) => !has(one)));
+  // If a literal name cannot be inspected, keep it literal and search the other logs.
+  const matches = makeMatcher(logs.filter((one) => has(one) === false));
   return (file) => logs.includes(file) || matches(file);
 }
 
@@ -457,7 +548,7 @@ export function recordedIn(p) {
 }
 
 /**
- * What the codeToDocs aid finds, worked out once per project: { findings, notes, checked, reported }, where `reported`
+ * What the codeToDocs aid finds, worked out once per project: { findings, notes, checked, reported, reason }, where `reported`
  * is how many mappings have a finding (GARDEN.md: gardening falls due at 3). One that fails throws the same error to
  * every reader.
  */
@@ -476,15 +567,17 @@ export function mappedChanges(p) {
   return outcome;
 }
 
+function gapOver(places, file) {
+  return missedPlaces(new Map([...places].filter(([path]) =>
+    typeof path !== "string" || path === "." || path === file || file.startsWith(path + "/"))));
+}
+
 export function mappingOutcome(p, override) {
   const mappings = p.profile.codeToDocs ?? [];
-  const diffCache = new Map();
-  const notedDegraded = new Set();
-  const getChanged = (baseRef) => {
-    const key = override ?? baseRef ?? p.baseRef();
-    if (!diffCache.has(key)) diffCache.set(key, changedFiles(p.root, p.baseCommit(key)));
-    return diffCache.get(key);
-  };
+  // Why the comparison is not whole, each reason once.
+  const gaps = new Map();
+  const bases = new Set();
+  const getChanged = (baseRef) => p.changedSince(p.baseCommit(override ?? baseRef ?? p.baseRef()));
   const findings = [];
   const notes = [];
   let checked = 0;
@@ -492,12 +585,14 @@ export function mappingOutcome(p, override) {
   const reported = new Set();
   for (const [index, mapping] of mappings.entries()) {
     const matchCode = makeMatcher(mapping.code);
-    const { files: changed, degraded } = getChanged(mapping.base);
+    const { files: changed, degraded, missed, places } = getChanged(mapping.base);
     // A file deleted on this branch still counts: its deletion is a change.
     const matches = [...p.all, ...p.submodules].some(matchCode) || [...(changed ?? [])].some(matchCode);
-    if (!matches) notes.push(`codeToDocs code ${JSON.stringify(mapping.code)} matches no file, so no change can be noticed`);
-    if (degraded && !notedDegraded.has(degraded)) {
-      notedDegraded.add(degraded);
+    // What was not read may hold such a file.
+    if (!matches) notes.push(p.asRead(`codeToDocs code ${JSON.stringify(mapping.code)} matches no file, so no change can be noticed`, missed));
+    for (const [path, reason] of places) gaps.set(path, reason);
+    if (degraded && !bases.has(degraded)) {
+      bases.add(degraded);
       notes.push(degraded);
     }
     if (matches && changed) checked += 1;
@@ -506,16 +601,30 @@ export function mappingOutcome(p, override) {
     if (!touchedCode.length) continue;
     const sample = touchedCode.slice(0, 3).join(", ") + (touchedCode.length > 3 ? ` (+${touchedCode.length - 3})` : "");
     for (const doc of asArray(mapping.docs)) {
-      if (!p.has(doc)) {
+      let there;
+      try { there = p.has(doc); } catch (error) {
+        if (!gaps.has(doc)) gaps.set(doc, why(error));
+        continue;
+      }
+      if (!there) {
         findings.push(found("mapped-doc-missing", `${doc}: is listed in codeToDocs but does not exist`, doc));
         reported.add(index);
       } else if (!changed.has(doc)) {
+        const reason = gapOver(places, doc);
+        if (reason) {
+          notes.push(`${doc}: whether it changed is not known: ${reason}`);
+          continue;
+        }
         findings.push(found("mapped-doc-unchanged", `${doc}: code it describes changed (${sample}); review this document against it`, doc));
         reported.add(index);
       }
     }
   }
-  return { findings, notes, checked, reported: reported.size };
+  // Missing bases already have their own notes and named entries in the brief.
+  const unread = missedPlaces(gaps);
+  if (unread) notes.push(unread);
+  const reason = unread ?? ([...bases].join("; ") || null);
+  return { findings, notes, checked, reported: reported.size, reason, baseOnly: !unread && bases.size > 0 };
 }
 
 export function descriptionDocs(p, extraExempt = []) {
@@ -557,9 +666,14 @@ export function reachableFrom(p) {
 
 // The gate and both aids read the same pins and hashes.
 const pinsOnce = new WeakMap();
+function preparePins(p) {
+  try { pinsOnce.set(p, { graph: pinGraph(p, inspectPins(p)) }); }
+  catch (error) { pinsOnce.set(p, { error }); }
+}
 function pinsOf(p) {
-  if (!pinsOnce.has(p)) pinsOnce.set(p, pinGraph(p, inspectPins(p)));
-  return pinsOnce.get(p);
+  const { graph, error } = pinsOnce.get(p);
+  if (error) throw error;
+  return graph;
 }
 
 const CHECKS = [
@@ -583,7 +697,7 @@ const CHECKS = [
       const versionProblem = version && version !== PACKAGE_VERSION
         ? [found("core-version", `docaxioms.json pins docaxioms version ${version}, but the docaxioms running is version ${PACKAGE_VERSION}: run docaxioms update, or run version ${version}`, "docaxioms.json")]
         : [];
-      const runningCommit = commit && FULL_SHA.test(commit) && existsSync(join(PACKAGE_ROOT, ".git"))
+      const runningCommit = commit && FULL_SHA.test(commit) && exists(join(PACKAGE_ROOT, ".git"))
         ? commitOf(PACKAGE_ROOT, "HEAD") ?? "no commit"
         : undefined;
       const commitProblem = runningCommit && runningCommit.toLowerCase() !== commit.toLowerCase()
@@ -719,7 +833,7 @@ const CHECKS = [
         const fault = fileFault(p, document, "sections[].document");
         if (fault) return [found("file-unreadable", fault, document)];
         const searched = p.code.filter((file) => new RegExp(files).test(file));
-        if (!searched.length) notes.push(`section files ${JSON.stringify(files)} match no code file, so nothing was searched for citations`);
+        if (!searched.length) notes.push(p.asRead(`section files ${JSON.stringify(files)} match no code file, so nothing was searched for citations`));
         const heads = new Set(
           p.sections(document)
             .filter((one) => one.level >= 2)
@@ -877,11 +991,8 @@ const CHECKS = [
         findings.push(found("file-unreadable", fileFault(p, research.items, "research.items"), research.items));
       } else if (research) {
         const items = p.markdown(research.items);
-        // Open items end at the heading whose whole line is `openUntil`, outside any list item or quote.
-        const until = research.openUntil && items.sections.find((one) => one.top && one.line.trim() === research.openUntil.trim());
-        if (research.openUntil && !until) findings.push(found("items-heading-missing", `${research.items} has no heading "${research.openUntil}" (research.openUntil in docaxioms.json)`, research.items));
-        // If the heading that ends the open items is missing, treat no item as open, so that unlinked research still fails.
-        const lastOpenLine = until ? until.start : research.openUntil ? 0 : Infinity;
+        const { lastOpenLine, reason } = openItems(items, research);
+        if (reason) findings.push(found("items-heading-missing", reason, research.items));
         // What an open item links to, as the link resolves; an image is not a link to research, and neither is a
         // folder. A link by reference counts where it is written, wherever its definition is.
         const linked = new Set(p.links(research.items)
@@ -1091,7 +1202,7 @@ const CHECKS = [
         const matchers = { files: makeMatcher(rule.files), exempt: makeMatcher(rule.exempt) };
         const measured = candidates.filter((file) => measures(matchers, file));
         checked += measured.length;
-        if (!measured.length) notes.push(`budget files ${JSON.stringify(rule.files)} match no current document or agent file that is not exempt, as measured under the name it stands for, so nothing was measured`);
+        if (!measured.length) notes.push(p.asRead(`budget files ${JSON.stringify(rule.files)} match no current document or agent file that is not exempt, as measured under the name it stands for, so nothing was measured`));
         return measured
           .flatMap((file) => {
             const text = toLf(p.read(file));
@@ -1155,7 +1266,7 @@ const CHECKS = [
       const all = baseline.files();
       const there = new Set(all);
       const files = all.filter((file) => !p.ignoredPath(file));
-      const isLog = logFiles(p, (one) => there.has(one) || p.has(one));
+      const isLog = logFiles(p, (one) => there.has(one) || p.logExists(one));
       const compared = files.filter(isLog);
       const findings = compared.flatMap((file) => {
         if (p.notOwnFile(file)) return [found("log-deleted", `${file}: this log of the base is a link now, or not a file git has under this name (in a folder that is a link or a submodule, or ignored); keep it a file of this repository where it was, and its records with it`, file)];
@@ -1200,10 +1311,7 @@ const CHECKS = [
       // Judged by path only (mode-agreed §3). Still read: a regular file at that path that the checks read as a current
       // document or a history file, or an agent file a tool still loads, though it is a link.
       const readPaths = new Set([...p.currentDocs, ...p.all.filter(markdownHistory)]);
-      const regular = (file) => {
-        try { return lstatSync(join(p.root, file)).isFile(); } catch { return false; }
-      };
-      const stillRead = (file) => (readPaths.has(file) && regular(file)) || p.agentFiles.includes(file);
+      const stillRead = (file) => readPaths.has(file) || p.agentFiles.includes(file);
       // Retired: this batch added to history, at any depth, a Markdown file the checks read with the document's name; a
       // README.md is retired as README.project.md, as the onboarding guide says.
       const addedHistory = new Set(p.all.filter((one) => markdownHistory(one) && !there.has(one)).map((one) => one.split("/").pop()));
@@ -1217,11 +1325,13 @@ const CHECKS = [
         const names = [file, ...(Object.hasOwn(renamed, file) ? [renamed[file]] : [])];
         if (names.some(stillRead)) return [];
         const where = names.length > 1 ? `${file} (renamed by init to ${names[1]})` : file;
-        if (names.some(p.present)) {
+        let there;
+        try { there = names.some(p.present); } catch (error) { notes.push(error.message); return []; }
+        if (there) {
           return [found("current-doc-unread", `${where}: a current document of the base is there, but not read by the checks at this path (ignored by docaxioms.json or git, under the core's folder, inside a submodule, a link, a folder, outside the repository, or spelled in other letters); keep it a current document, or retire it into ${p.profile.history.dir}`, file)];
         }
         if (names.some(retired)) return [];
-        return [found("current-doc-deleted", `${where}: a current document of the base is no longer at this path, and no file of its name was added to ${p.profile.history.dir}; retire it there with the banner (also when it was only renamed: the old path is retired), or put it back`, file)];
+        return [found("current-doc-deleted", `${where}: a current document of the base is no longer at this path, and ${p.missed ? `whether it was retired into ${p.profile.history.dir} is not known (${p.missed})` : `no file of its name was added to ${p.profile.history.dir}`}; retire it there with the banner (also when it was only renamed: the old path is retired), or put it back`, file)];
       });
       return { findings, notes, checked: documents.length };
     },
@@ -1251,7 +1361,7 @@ const CHECKS = [
         findings.push(found("code-extensions-empty", `docaxioms.json: codeExtensions is empty, while ${looksLikeSource.length} ${looksLikeSource.length === 1 ? "file looks" : "files look"} like source code (${sample(looksLikeSource)}); set codeExtensions, so that the checks read code`, "docaxioms.json"));
       }
       if (!p.code.length && !looksLikeSource.length) {
-        return { findings, notes: ["there is no source code the checks read (none at all, or all of it left out by ignore or git), so whether descriptions are wired to code was not looked at"], checked: 0 };
+        return { findings, notes: [p.asRead("there is no source code the checks read (none at all, or all of it left out by ignore or git), so whether descriptions are wired to code was not looked at")], checked: 0 };
       }
       // Not descriptions here: agent files at any depth, the files init renamed, the roles (descriptionDocs leaves out
       // the rest), the entries and what garden.exempt lists (principle-agreed §2, item 3).
@@ -1468,7 +1578,9 @@ export function why(error) {
  */
 const levelOf = (level = "gate", p) => (typeof level !== "function" ? level : p ? level(p) : "gate");
 
-/** One check's result. A check that could not run says why in `errors`, and the others still run (A6). */
+/**
+ * One check's result. A check that could not run says why in `errors`, and the others still run (A6).
+ */
 async function runCheck(one, p, outcomeOf = (outcome) => outcome) {
   const { name = "a project check", axioms = "" } = one ?? {};
   let level = "gate";
@@ -1531,7 +1643,11 @@ export async function check(root, given, { requireBase = false } = {}) {
   } catch (error) {
     return [...CHECKS, ...asked].map(({ name, axioms, level }) => result(name, axioms, levelOf(level), { errors: [`not run: ${why(error)}`] }));
   }
-  const { profile } = p;
+  // Collect gaps before any check qualifies a finding. Errors belong to the checks that need these reads.
+  prepareHidden(p);
+  logFiles(p);
+  preparePins(p);
+  const { profile, missed } = p;
   const results = [];
   for (const one of [...CHECKS, ...asked]) results.push(await runCheck(one, p));
   if (profile.projectChecks) {
@@ -1559,5 +1675,6 @@ export async function check(root, given, { requireBase = false } = {}) {
     }
     for (const one of own) results.push(await runCheck(one, p, projectOutcome));
   }
+  if (missed) for (const one of results) one.missed = missed;
   return results;
 }

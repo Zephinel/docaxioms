@@ -247,7 +247,7 @@ export function decisionsLogged(p) {
   const rows = rowsOf(p);
   if (!rows) return none();
   const logs = p.all.filter(logFiles(p));
-  if (!logs.length) return none([`there is no log (${p.profile.log === undefined ? "log is not set" : "no file matches log"}), so whether new decisions are named in it was not checked`]);
+  if (!logs.length) return none([`there is no log (${p.profile.log === undefined ? "log is not set" : p.asRead("no file matches log")}), so whether new decisions are named in it was not checked`]);
   const baseline = p.baseline();
   const notes = [...(baseline.degraded ? [baseline.degraded] : []), ...baseline.notes, ...baseline.decisionNotes];
   if (baseline.state === "none") return none([...notes, "without a base, which decisions are new is not known, so none was looked for in the log"]);
@@ -258,7 +258,7 @@ export function decisionsLogged(p) {
   const { file } = p.profile.decisions;
   const fresh = rows.filter(isNew);
   const findings = fresh.filter((row) => !new RegExp(citing(escape(row.name))).test(text)).map((row) => found("decision-not-logged",
-    `${row.name}: a decision new since the base, and no log names it; in the log's entry for the step that made it, name ${row.name} with what was run and what was not`, file, row.line));
+    `${row.name}: a decision new since the base, and ${p.asRead("no log names it")}; in the log's entry for the step that made it, name ${row.name} with what was run and what was not`, file, row.line));
   return { findings, notes, checked: fresh.length };
 }
 

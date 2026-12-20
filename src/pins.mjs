@@ -139,9 +139,13 @@ function renamed(p, path, pin, current) {
   }
 }
 
+const notCurrent = (path) => ({ status: "not-current", detail: `${path} is not a current document` });
+
 function inspectAnchor(p, path, pin, documents, relocate) {
   const target = `${pin.rawPath}#${pin.anchor}`;
-  if (!p.currentDocs.includes(path)) return { status: "not-current", detail: `${path} is not a current document` };
+  const scope = p.documentStatus(path);
+  if (scope.status === "unreadable") return scope;
+  if (scope.status === "not-current") return notCurrent(path);
   const source = p.read(path);
   if (!documents.has(path)) documents.set(path, passages(source, parsePinComment));
   const doc = documents.get(path);
@@ -179,7 +183,19 @@ function inspect(p, files, wanted, relocate, documents) {
   return records;
 }
 
+/** One pin's record. A target that could not be read is neither there nor missing (A6), and leaves the other pins alone. */
 function inspectPin(p, file, pin, relocate, documents) {
+  try { return judgePin(p, file, pin, relocate, documents); } catch (error) {
+    if (!error?.code) throw error;
+    if (pin.anchor) {
+      const { path } = resolvePinPath(file, pin.rawPath);
+      if (p.leftOut(path)) return { file, pin, ...notCurrent(path) };
+    }
+    return { file, pin, status: "unreadable", detail: `pin target "${pin.rawPath}" could not be read: ${error.code}` };
+  }
+}
+
+function judgePin(p, file, pin, relocate, documents) {
   if (pin.malformed) {
     return { file, pin, status: "malformed", detail: `pin comment \`${pin.raw.trim().split(/\r?\n/)[0]}\` is not in the form <!-- pin: path#Lstart-Lend@hash --> or <!-- pin: path#anchor@v1:hash -->` };
   }
@@ -345,17 +361,21 @@ export function syncPins(p, { write = false, relocate = false, files = [], pins 
   const editsByFile = new Map();
 
   // A scope that matches no pin would refresh nothing: report that, instead of "all pins are up to date".
+  const unmatched = (file, document, detail) => {
+    const scope = p.documentStatus(document);
+    changes.push(scope.status === "unreadable" ? { file, ...scope } : { file, status: "no-match", detail });
+  };
   for (const file of fileSet) {
     if (!records.some((record) => record.file === file)) {
-      changes.push({ file, status: "no-match", detail: `no pin found in "${file}" (named by --file)` });
+      unmatched(file, file, `no pin found in "${file}" (named by --file)`);
     }
   }
   for (const spec of pinSet) {
     if (!records.some((record) => `${record.file}:${record.pin.line}` === spec)) {
-      changes.push({ file: spec, status: "no-match", detail: `no pin found at "${spec}" (named by --pin; expected <document>:<line> of a pin comment)` });
+      unmatched(spec, spec.slice(0, spec.lastIndexOf(":")), `no pin found at "${spec}" (named by --pin; expected <document>:<line> of a pin comment)`);
     }
   }
-  if (all && write && !records.length) changes.push({ file: "", status: "no-match", detail: "no pin found in any current document (named by --all)" });
+  if (all && write && !records.length) changes.push({ file: "", status: "no-match", detail: p.asRead("no pin found in any current document (named by --all)") });
   // If any part of the scope matches no pin, the command is wrong: write nothing until it is fixed.
   if (changes.length) return changes;
 

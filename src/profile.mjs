@@ -136,6 +136,12 @@ export function profileProblems(profile) {
   return problemsOf(profile).map(({ text }) => `docaxioms.json: ${text}`);
 }
 
+/** For a reader that has no way to say which setting it left out: a profile with a mistake in it is refused. */
+export function refuseInvalid(profile) {
+  const problems = profileProblems(profile);
+  if (problems.length) throw new Error(problems.join("\n"));
+}
+
 /**
  * A copy of `profile` that the checks can safely read: null keys are removed, and so is each invalid setting (or
  * the list item or object it belongs to), so that one mistake turns off only its own setting and every other check

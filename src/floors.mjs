@@ -7,13 +7,12 @@
 // first onboarding has no base profile: under direct mode what init wrote is not a change, so most floors only say
 // so; under balanced or delegated mode the template stands for the base's profile (mode-agreed §3), and floor 6, which
 // compares with the template in every mode, is then only reported.
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  agentName, baseDocuments, found, ignoredBy, logFiles, makeMatcher, measures, recordedIn, resolveTarget, semver, semverOrder, settingName,
+  agentName, baseDocuments, found, ignoredBy, logFiles, makeMatcher, measures, exists, recordedIn, resolveTarget, semver, semverOrder, settingName,
 } from "./check.mjs";
-import { commitOf, git, GitError, inGitRepo } from "./git.mjs";
+import { commitOf, git, GitError, inGitRepo, scratchRepository } from "./git.mjs";
 import { touchedFiles } from "./governance.mjs";
 import { AXIOMS, CORE_SOURCE } from "./manage.mjs";
 import { isAddress, parseMarkdown } from "./markdown.mjs";
@@ -189,7 +188,7 @@ export function coverageKept(p) {
     findings.push(found("path-prefixes-narrowed", `${PROFILE}: the path prefix ${JSON.stringify(prefix)} of the base is gone and no prefix now covers ${matched.length ? `the base's files under it (${sample(matched.filter((file) => !covered(file)))})` : "it"}, so paths written with it are not checked; ${meant(p)}`, PROFILE));
   }
   const wasLog = logFiles({ profile: was }, (one) => there.has(one));
-  const isLog = logFiles(p, (one) => there.has(one) || p.has(one));
+  const isLog = logFiles(p, (one) => there.has(one) || p.logExists(one));
   const wasIgnored = ignoredBy(was);
   for (const file of files.filter((one) => wasLog(one) && !wasIgnored(one) && !isLog(one))) {
     findings.push(found("log-unlisted", `${file}: a log of the base is no longer in log, so its earlier records are not guarded; ${meant(p)}`, file));
@@ -323,26 +322,17 @@ export function codeKept(p) {
  * project's own repository, its index and work trees are not touched.
  */
 function baseGitignore(root, base) {
-  const scratch = mkdtempSync(join(tmpdir(), "docaxioms-ignore-"));
+  const { dir, tree, checkout, remove } = scratchRepository(root, base);
   try {
     // Only the line's end is cut: a folder's name may start or end with a space.
-    const line = (args) => git(root, args).out.replace(/\r?\n$/, "");
-    const prefix = line(["rev-parse", "--show-prefix"]);
-    const objects = line(["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
-    const format = line(["rev-parse", "--show-object-format"]);
-    const [template, excludes, tree] = [join(scratch, "template"), join(scratch, "excludes"), join(scratch, "tree")];
-    mkdirSync(template);
+    const prefix = git(root, ["rev-parse", "--show-prefix"]).out.replace(/\r?\n$/, "");
+    const excludes = join(dir, "excludes");
     writeFileSync(excludes, "");
-    git(scratch, ["init", "-q", `--template=${template}`, `--object-format=${format}`, tree]);
-    mkdirSync(join(tree, ".git", "objects", "info"), { recursive: true });
-    writeFileSync(join(tree, ".git", "objects", "info", "alternates"), `${objects}\n`);
-    git(tree, ["read-tree", base]);
     const rules = git(tree, ["ls-tree", "-r", "-z", "--full-tree", base]).out.split("\0")
       .filter((entry) => /^100(?:644|755) blob /.test(entry))
       .map((entry) => entry.slice(entry.indexOf("\t") + 1))
       .filter((path) => path.split("/").pop() === ".gitignore");
-    // Written from the scratch index, which is the base tree, in one call.
-    if (rules.length) git(tree, ["checkout-index", "--stdin", "-z"], [0], rules.map((one) => `${one}\0`).join(""));
+    checkout(rules);
     return {
       ignored: (paths) => {
         if (!paths.length) return new Set();
@@ -350,10 +340,10 @@ function baseGitignore(root, base) {
         const out = git(tree, ["-c", `core.excludesFile=${excludes}`, "check-ignore", "--stdin", "-z"], [0, 1], input).out;
         return new Set(out.split("\0").filter(Boolean).map((one) => one.slice(prefix.length)));
       },
-      close: () => rmSync(scratch, { recursive: true, force: true }),
+      close: remove,
     };
   } catch (error) {
-    rmSync(scratch, { recursive: true, force: true });
+    remove();
     throw error;
   }
 }
@@ -365,25 +355,21 @@ function baseGitignore(root, base) {
  */
 function walkAll(p, skip) {
   const files = [];
-  const unread = [];
   for (let level = [""]; level.length;) {
     const folders = [];
     for (const dir of level) {
-      let names;
-      try { names = readdirSync(dir ? p.at(dir) : p.root); } catch { unread.push(dir); continue; }
-      for (const name of names) {
+      for (const name of p.namesIn(dir)) {
         if (name === ".git" || name === "node_modules" || name === ".DS_Store") continue;
         const path = dir ? `${dir}/${name}` : name;
-        let stat;
-        try { stat = lstatSync(p.at(path)); } catch { continue; }
-        if (stat.isFile()) files.push(path);
-        else if (stat.isDirectory() && !existsSync(join(p.at(path), ".git"))) folders.push(path);
+        const stat = p.lstatOf(path);
+        if (stat?.isFile()) files.push(path);
+        else if (stat?.isDirectory()) folders.push(path);
       }
     }
     const skipped = skip(folders);
-    level = folders.filter((one) => !skipped.has(one));
+    level = folders.filter((one) => !skipped.has(one) && p.seen(exists, join(p.at(one), ".git"), one) === false);
   }
-  return { files, unread };
+  return files;
 }
 
 const hiddenOnce = new WeakMap();
@@ -404,7 +390,18 @@ export function unreadMarkdown(p) {
   return { findings: findings.filter((one) => one.code === UNREAD), notes: checked ? [] : notes, checked: checked?.unread ?? 0 };
 }
 
-const hiddenIn = (p) => hiddenOnce.get(p) ?? hiddenOnce.set(p, hidden(p)).get(p);
+export function prepareHidden(p) {
+  if (hiddenOnce.has(p)) return;
+  try { hiddenOnce.set(p, { result: hidden(p) }); }
+  catch (error) { hiddenOnce.set(p, { error }); }
+}
+
+function hiddenIn(p) {
+  prepareHidden(p);
+  const { result, error } = hiddenOnce.get(p);
+  if (error) throw error;
+  return result;
+}
 
 /**
  * Floor 6: no protected document is hidden from the checks by `ignore`, by .gitignore, or by being made a log. P is
@@ -424,7 +421,7 @@ function hidden(p) {
   // Folders that hold a file of the base: a .gitignore rule over one leaves its tracked files in.
   const held = new Set(baseFiles.flatMap((file) => file.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/"))));
   const judge = (ignoredAtBase) => {
-    const { files: walked, unread } = walkAll(p, (folders) => {
+    const walked = walkAll(p, (folders) => {
       const asked = folders.filter((one) => !wasIgnored(one) && !held.has(one));
       const ignored = ignoredAtBase(asked.map((one) => `${one}/`));
       return new Set([...folders.filter(wasIgnored), ...asked.filter((one) => ignored.has(`${one}/`))]);
@@ -462,7 +459,7 @@ function hidden(p) {
     if (other.length) {
       findings.push(found(UNREAD, `${other.length} Markdown ${other.length === 1 ? "file is" : "files are"} left out by ignore or git, and no check reads ${other.length === 1 ? "it" : "them"} (${sample(other)}); if ${other.length === 1 ? "it holds" : "they hold"} documentation, stop leaving ${other.length === 1 ? "it" : "them"} out`, other.length === 1 ? other[0] : PROFILE));
     }
-    return { findings, notes: unread.map((dir) => `${dir || "the project's folder"} could not be read, so what is in it was not looked at`), checked: { protected: protectedNow.length, unread: unreadMd.length } };
+    return { findings, notes: [], checked: { protected: protectedNow.length, unread: unreadMd.length } };
   };
   // When git cannot judge the base's .gitignore files, nothing is taken as left out by them (mode-agreed §8): P only
   // grows. Any other failure, such as a temporary folder that cannot be made, is an error of the check.

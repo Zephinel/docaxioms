@@ -2,13 +2,13 @@
 // A project holds a copy of core/ (pure-text axioms, guide, gardening protocol, licence),
 // pinned in its docaxioms.json by package version (and commit when from git) plus each file's SHA-256 (A4).
 // Nothing of a project's own is ever overwritten: init renames aside a file whose place a template takes.
-import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeString } from "micromark-util-decode-string";
-import { resolveTarget } from "./check.mjs";
+import { exists, projectFiles, resolveTarget, there } from "./check.mjs";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
-import { commitOf, git, inGitRepo } from "./git.mjs";
+import { commitOf, git, inGitRepo, uncommitted } from "./git.mjs";
 import { isAddress, rewriteDestinations } from "./markdown.mjs";
 import { MODES } from "./profile.mjs";
 
@@ -29,14 +29,16 @@ const stop = (why) => { throw new Error(why); };
 
 export function packageVersion(from = HERE) {
   const pkgPath = join(from, "package.json");
-  if (!existsSync(pkgPath)) stop("package.json of this docaxioms checkout does not exist");
+  if (!exists(pkgPath)) stop("package.json of this docaxioms checkout does not exist");
   return JSON.parse(readFileSync(pkgPath, "utf8")).version;
 }
 
 /** Clean git checkout commit SHA, or undefined when installed as an npm package (no .git). */
 export function source(from = HERE) {
-  if (!existsSync(join(from, ".git"))) return undefined;
-  if (git(from, ["status", "--porcelain"]).out.trim()) stop("this checkout of docaxioms has uncommitted changes: a project pins a commit");
+  if (!exists(join(from, ".git"))) return undefined;
+  const { checked, reason, items } = uncommitted(from);
+  if (!checked) stop(`whether this checkout of docaxioms has uncommitted changes is not known: ${reason}`);
+  if (items.length) stop("this checkout of docaxioms has uncommitted changes: a project pins a commit");
   return commitOf(from, "HEAD") ?? stop("this checkout of docaxioms has no commit yet: a project pins a commit");
 }
 
@@ -91,11 +93,11 @@ function putCore(project, profile, commit) {
   mkdirSync(core, { recursive: true });
   // What the core no longer has: only files the project's pin names, which `update` found unchanged.
   for (const name of Object.keys(profile.core?.files ?? {})) {
-    if (!CORE().includes(name) && existsSync(join(core, name))) rmSync(join(core, name));
+    if (!CORE().includes(name) && exists(join(core, name))) rmSync(join(core, name));
   }
   for (const name of CORE()) {
     const to = join(core, name);
-    if (existsSync(to)) {
+    if (exists(to)) {
       if (hash(to) === hash(join(HERE, "core", name))) continue;
       chmodSync(to, 0o644);
     }
@@ -105,8 +107,8 @@ function putCore(project, profile, commit) {
   const coreMeta = coreRecord(dir, commit);
   // Written only when it differs, and made writable first: a read-only one must not stop update halfway.
   const attributes = join(core, ATTRIBUTES_FILE);
-  if (!existsSync(attributes) || readFileSync(attributes, "utf8") !== ATTRIBUTES) {
-    if (existsSync(attributes)) chmodSync(attributes, 0o644);
+  if (!exists(attributes) || readFileSync(attributes, "utf8") !== ATTRIBUTES) {
+    if (exists(attributes)) chmodSync(attributes, 0o644);
     writeFileSync(attributes, ATTRIBUTES);
   }
   profile.core = coreMeta;
@@ -154,9 +156,9 @@ export function templateProfile(folder = DOCS) {
 
 /** Why `project` cannot be set up, or undefined when it can. */
 export function initRefusal(project, core = DIR) {
-  if (!existsSync(project) || !statSync(project).isDirectory()) return `${project} is not a folder`;
-  if (existsSync(join(project, "docaxioms.json"))) return "the project already has a docaxioms.json: run docaxioms update instead";
-  if (existsSync(join(project, core))) return `the project already has a ${core}/ folder of its own; move it first, or name another with --core`;
+  if (!exists(project) || !statSync(project).isDirectory()) return `${project} is not a folder`;
+  if (exists(join(project, "docaxioms.json"))) return "the project already has a docaxioms.json: run docaxioms update instead";
+  if (exists(join(project, core))) return `the project already has a ${core}/ folder of its own; move it first, or name another with --core`;
   return undefined;
 }
 
@@ -204,7 +206,7 @@ function preflight(project, targets) {
  */
 function toRename(project, plan, targets) {
   const renames = new Map(plan
-    .filter(({ rel, to }) => REPLACED.includes(rel) && existsSync(join(project, to))
+    .filter(({ rel, to }) => REPLACED.includes(rel) && exists(join(project, to))
       // Only a file is opened: reading a pipe would wait for whoever writes to it.
       && !(rel === "CLAUDE.md" && lstatSync(join(project, to)).isFile() && readFileSync(join(project, to), "utf8").trim() === "@AGENTS.md"))
     .map(({ to }) => [to, aside(to)]));
@@ -213,7 +215,7 @@ function toRename(project, plan, targets) {
   const repository = renames.size > 0 && inGitRepo(project);
   for (const [from, to] of renames) {
     if (!lstatSync(join(project, from)).isFile()) stop(`${from} is not a file, so it cannot make room for the template`);
-    if (existsSync(join(project, to))) stop(`${to} already exists: move it first, so that ${from} can be renamed to it`);
+    if (exists(join(project, to))) stop(`${to} already exists: move it first, so that ${from} can be renamed to it`);
     // Renaming an ignored file would let it be committed; an ignored new name would take it out of git and the check.
     for (const path of repository ? [from, to] : []) {
       if (git(project, ["check-ignore", "-q", "--", path], [0, 1]).status === 0) stop(`${path} is ignored by git, so init would not rename ${from} to ${to}`);
@@ -242,13 +244,13 @@ function redirected(project, file, written, renames) {
   // The renamed file a path leads to: through symbolic links, and through another case of its name where the file
   // system does not tell case apart.
   const renamed = (name) => {
-    if (!existsSync(join(project, name))) return undefined;
+    if (!exists(join(project, name))) return undefined;
     const real = relative(realpathSync(project), realpathSync(join(project, name))).split(sep).join("/");
     return renames.has(real) ? real : [...renames.keys()].find((from) => from.toLowerCase() === real.toLowerCase());
   };
   let from = renamed(target);
   // An anchor of a folder is one of its README.
-  if (!from && url.split("#")[1] && existsSync(join(project, target)) && statSync(join(project, target)).isDirectory()) {
+  if (!from && url.split("#")[1] && exists(join(project, target)) && statSync(join(project, target)).isDirectory()) {
     from = renamed(posix.join(target, "README.md"));
   }
   if (!from) return undefined;
@@ -311,7 +313,7 @@ export function allOrNothing(project, steps) {
       const parts = path.split("/");
       for (let end = 1; end <= parts.length; end += 1) {
         const folder = parts.slice(0, end).join("/");
-        if (existsSync(at(folder))) continue;
+        if (exists(at(folder))) continue;
         mkdirSync(at(folder));
         undo.push(() => rmdirSync(at(folder)));
       }
@@ -402,7 +404,7 @@ export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0]
     }
     return { from, to, bytes, next };
   });
-  const templates = plan.filter(({ to }) => renames.has(to) || !existsSync(join(project, to))).map(({ from, rel, to, top }) => {
+  const templates = plan.filter(({ to }) => renames.has(to) || !exists(join(project, to))).map(({ from, rel, to, top }) => {
     let data = top ? moved(readFileSync(from, "utf8")) : readFileSync(from);
     if (rel === "AGENTS.md" && renames.size) data = data.replace("\n\n", () => `\n\n${readFirst(renames)}\n`);
     if (rel === "CLAUDE.md" && renames.has(to)) data += `@${renames.get(to)}\n`;
@@ -430,7 +432,7 @@ export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0]
 
 export function update(project, commit, { acceptAxioms = false } = {}) {
   const file = join(project, "docaxioms.json");
-  if (!existsSync(file)) stop("the project has no docaxioms.json: run docaxioms init first");
+  if (!exists(file)) stop("the project has no docaxioms.json: run docaxioms init first");
   const profile = JSON.parse(readFileSync(file, "utf8"));
   const pinned = profile.core?.files ?? {};
   const where = folder(project, profile);
@@ -443,11 +445,11 @@ export function update(project, commit, { acceptAxioms = false } = {}) {
   preflight(project, [...[...names].map((name) => `${where}/${name}`), "docaxioms.json"]);
   for (const [name, pin] of Object.entries(pinned)) {
     // A copy that differs only in line endings, from a checkout that wrote CRLF, is the pinned one: update makes it LF.
-    if (existsSync(join(dir, name)) && hash(join(dir, name)) !== pin && sha256Lf(readFileSync(join(dir, name))) !== pin) {
+    if (exists(join(dir, name)) && hash(join(dir, name)) !== pin && sha256Lf(readFileSync(join(dir, name))) !== pin) {
       stop(`${where}/${name} was changed in the project: make that change in docaxioms first, then update`);
     }
   }
-  if (existsSync(dir)) {
+  if (exists(dir)) {
     const attributes = join(dir, ATTRIBUTES_FILE);
     const there = lstatSync(attributes, { throwIfNoEntry: false });
     if (there && !(there.isFile() && toLf(readFileSync(attributes, "utf8")) === ATTRIBUTES)) {
@@ -461,4 +463,23 @@ export function update(project, commit, { acceptAxioms = false } = {}) {
     stop("the axioms changed: only on the owner's word (A0). With it, use --accept-axioms and add a decision that quotes it");
   }
   putCore(project, profile, commit);
+  const entries = profile.entries;
+  if (!Array.isArray(entries) || !entries.length) return;
+  const files = projectFiles(project);
+  const unread = [];
+  const mentionsStart = (file) => {
+    try {
+      if (files.inside(file)) {
+        if (!there(files.at(file), file)) return false;
+        if (files.isFile(file)) return /\bdocaxioms start\b/.test(files.read(file));
+      }
+    } catch { /* present but unreadable */ }
+    unread.push(file);
+    return false;
+  };
+  if (!entries.some(mentionsStart)) {
+    if (unread.length) return `${unread.join(", ")} could not be read, so whether an entry names docaxioms start is not known.`;
+    return `No entry names docaxioms start, which shows uncommitted changes, the stage card and what to review when a session starts. Add this line near the top of ${entries[0]}:\n`
+      + "At the start of a session, run `npx --no-install docaxioms start`, unless you were already given its report: it shows uncommitted changes, the stage card and what to review.";
+  }
 }
