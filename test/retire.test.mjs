@@ -660,3 +660,51 @@ test("the moved document must have no open status in its first twelve lines", t 
   const { run } = fixture(t, {}, { history: { ...history, banner: "Past.\nStatus: open (x)\nEnd." } });
   assert.match(run().refusals.join("\n"), /old\/a.md:4: .*open status/);
 });
+
+test("linked entries supply links and pins as well as imports", t => {
+  const { path, git, run } = fixture(t, { "instructions.txt": `[a](${source})\n\n${pin(source, "# Title\n")}\n` });
+  fs.symlinkSync("instructions.txt", path("CLAUDE.md"));
+  git("add", ".");
+  const errors = run().refusals.join("\n");
+  assert.match(errors, /instructions.txt:1: update this link/);
+  assert.match(errors, /instructions.txt:3: remove or update this pin/);
+});
+
+test("record imports survive link edits and active imports still block", t => {
+  const files = {
+    "log.md": log + "@" + source,
+    "rows.md": `| D-1 | @${source} | x | withdrawn | [a](${source}) |\n`,
+    "old/x.md": `@../${source} [a](../${source})\n`,
+  };
+  const { run, put } = fixture(t, files, { decisions: { file: "rows.md", id: "D-" }, log: ["log.md", "row*.md"] });
+  const change = run();
+  assert.deepEqual(change.refusals, []);
+  const next = file => change.operations.find(op => op.file === file).next.toString();
+  assert.equal(next("log.md"), log.replace("docs/sub", "old") + "@" + source);
+  assert.equal(next("rows.md"), `| D-1 | @${source} | x | withdrawn | [a](old/a.md) |\n`);
+  assert.equal(next("old/x.md"), `@../${source} [a](a.md)\n`);
+  put("rows.md", files["rows.md"].replace("withdrawn", "active"));
+  assert.match(run().refusals.join("\n"), /rows.md:1: update @docs/);
+});
+
+test("case variants matter only for files the move writes", t => {
+  const { run, put } = fixture(t, { "b.md": pin("LOG.md", log) + "\n\n[x](LOG.md)\n\n@LOG.md" });
+  const errors = run().refusals.join("\n");
+  for (const line of [1, 3, 5]) assert.ok(errors.includes(`b.md:${line}: use the exact spelling of`), errors);
+  put("log.md", "unchanged");
+  assert.deepEqual(run().refusals, []);
+});
+
+test("printed command quotes shell prefixes and replays a leading dash source", t => {
+  const { root, path } = fixture(t, { "-a.md": "# Title\n" });
+  for (const note of ["#comment", "~home", "=name", "-option"]) {
+    const preview = spawnSync(process.execPath, ["bin/docaxioms.mjs", "retire", "--root", root, "--note=" + note, "--", "-a.md"], { encoding: "utf8" });
+    assert.equal(preview.status, 0, preview.stderr);
+    const command = preview.stdout.trim().split("\n").at(-1);
+    assert.ok(command.includes("'" + note + "'"), command);
+    if (note === "-option") {
+      execFileSync("sh", ["-c", 'docaxioms() { "$NODE" bin/docaxioms.mjs "$@"; }\n' + command], { env: { ...process.env, NODE: process.execPath } });
+      assert.match(fs.readFileSync(path("old/-a.md"), "utf8"), /Past\. -option/);
+    }
+  }
+});
