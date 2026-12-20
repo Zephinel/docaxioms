@@ -300,7 +300,8 @@ test("what only an unread folder could show is said to be unknown", permissions,
   for (const folder of ["old/far", "far"]) chmodSync(join(root, folder), 0);
   try {
     const { stdout } = run("check");
-    assert.match(stdout, /b\.md: a current document of the base is no longer at this path, and whether it was retired into old is not known \(.*old\/far/);
+    assert.match(stdout, /note +a current document of the base/);
+    assert.match(stdout, /not compared.*old\/far/);
     assert.doesNotMatch(stdout, /no file of its name/);
     assert.match(stdout, /budget files "far\/\*\.md" match no .*, as far as could be read .*far/);
     assert.match(stdout, /no file matches log, as far as could be read .*far/);
