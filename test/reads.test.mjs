@@ -680,6 +680,42 @@ for (const gap of [false, true]) test(`an ignored document behind a refusal stay
   } finally { for (const dir of folders) chmodSync(join(root, dir), 0o755); }
 });
 
+test("a document outside the project stays excluded when git cannot decide", (t) => {
+  const { root } = fixture(t);
+  assert.equal(api.project(root, PROFILE).documentStatus("../out.md").status, "not-current");
+});
+
+test("a document ignored by name adds no gap behind a refusal", permissions, (t) => {
+  const { root, put } = fixture(t);
+  put(".gitignore", "x.md\n");
+  put("private/x.md", "# X\n");
+  chmodSync(join(root, "private"), 0);
+  try {
+    const p = api.project(root, PROFILE);
+    const before = p.missed;
+    assert.equal(p.documentStatus("private/x.md").status, "not-current");
+    assert.equal(p.missed, before);
+  } finally { chmodSync(join(root, "private"), 0o755); }
+});
+
+test("a submodule stays excluded when it or its parent cannot be entered", permissions, (t) => {
+  const { root, put, git } = fixture(t);
+  put("part/d.md", "# D\n");
+  mkdirSync(join(root, "group"));
+  for (const [dir, file] of [["part", "part/d.md"], ["group", "group/part/d.md"]]) {
+    if (dir === "group") git("mv", "part", "group/part");
+    put("a.md", `<!-- pin: ${file}#d -->\n`);
+    chmodSync(join(root, dir), 0);
+    try {
+      const p = api.project(root, PROFILE);
+      const before = p.missed;
+      assert.equal(p.documentStatus(file).status, "not-current", file);
+      assert.equal(api.inspectPins(p)[0].status, "not-current", file);
+      assert.equal(p.missed, before);
+    } finally { chmodSync(join(root, dir), 0o755); }
+  }
+});
+
 test("an unrelated gap does not put submodules or linked folders in scope", permissions, (t) => {
   const { root, put, run } = fixture(t);
   put("part/d.md", "# D\n");
