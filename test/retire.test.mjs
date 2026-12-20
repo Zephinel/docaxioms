@@ -100,6 +100,35 @@ test("status examples, dirty files, ignored and occupied destinations, sparse in
   for (const text of ["old/A.md", "ignore", "a.md:4", "b.md", "UTF-8", "log.md"]) assert.ok(errors.includes(text), errors);
 });
 
+test("skip-worktree takes precedence whether the indexed file is present or absent", t => {
+  const { git, path, run } = fixture(t);
+  git("update-index", "--skip-worktree", "b.md");
+  const expected = ["b.md:1: clear the skip-worktree mark, then restore the file if it is missing"];
+  assert.deepEqual(run().refusals, expected);
+  fs.unlinkSync(path("b.md"));
+  assert.deepEqual(run().refusals, expected);
+});
+
+test("an absent indexed file may have been deleted on purpose", t => {
+  const { path, run } = fixture(t);
+  fs.unlinkSync(path("b.md"));
+  assert.deepEqual(run().refusals, ["b.md:1: stage this change if you moved or deleted the file; otherwise restore it"]);
+});
+
+test("an indexed file under a linked parent needs a path check", t => {
+  const { path, run } = fixture(t, { "dir/file": "text" });
+  fs.renameSync(path("dir"), path("moved"));
+  fs.symlinkSync("moved", path("dir"), "dir");
+  assert.deepEqual(run().refusals, ["dir/file:1: check this path"]);
+});
+
+test("a second retirement before staging points to the first move", t => {
+  const { root, run } = fixture(t);
+  apply(root, run());
+  const second = run({ source: "b.md", note: "Dropped." });
+  assert.deepEqual(second.refusals, [`${source}:1: stage this change if you moved or deleted the file; otherwise restore it`]);
+});
+
 test("worktree, empty history, real git directory", t => {
   const { root, git } = fixture(t);
   const other = join(root, "other");
