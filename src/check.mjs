@@ -150,6 +150,8 @@ function fileFault(p, file, setting) {
   return undefined;
 }
 
+const unlisted = "exists here but version control lists no file there, so it will be missing in a clean checkout";
+
 /** The README.md of a folder; for `.`, the repository root, that is README.md itself. */
 const readmeOf = (folder) => (folder === "." ? "README.md" : `${folder}/README.md`);
 
@@ -277,8 +279,10 @@ export function project(root, given) {
   const collect = (gaps) => {
     for (const [path, reason] of [...gaps].filter(inScope)) places.set(path, reason);
   };
+  const listGaps = new Set();
   const list = (...options) => {
     const { out, places } = gitPartly(root, ["ls-files", "-z", ...options]);
+    for (const path of places.keys()) listGaps.add(path);
     collect(places);
     return [...new Set(out.split("\0").filter(Boolean))];
   };
@@ -333,6 +337,41 @@ export function project(root, given) {
     if (prefixes(file).some(isLink)) return true;
     own ??= new Set(listed);
     return listed !== undefined && !own.has(file);
+  };
+
+  // A link can name a file the profile leaves out. Keep git's own names and gaps for this question.
+  let names, folded;
+  const inCheckout = (file) => {
+    file = normalize(file).split(sep).join("/").replace(/\/$/, "");
+    if (file === ".") return true;
+    if (!listed) return undefined;
+    if (!names) {
+      names = new Set();
+      for (const path of listed) {
+        // An unregistered repository is listed as a folder with no files.
+        if (path.endsWith("/")) continue;
+        for (const part of prefixes(path)) names.add(part);
+      }
+      folded = new Set([...names].map(path => path.toLowerCase()));
+    }
+    // A loop can grow the path at every step. Bound the number of links followed.
+    for (let hops = 0; hops <= 40; hops++) {
+      if (file === ".") return true;
+      for (const gap of listGaps) {
+        if (typeof gap !== "string" || gap === "." || gap === file || file.startsWith(gap + "/") || gap.startsWith(file + "/")) return undefined;
+      }
+      const parts = prefixes(file);
+      if (parts.some(path => gitlinks.has(path))) return undefined;
+      // A listed link alone does not put what it leads to in the checkout.
+      const link = parts.find(isLink);
+      const path = link ?? file;
+      if (!names.has(path)) return folded.has(path.toLowerCase()) ? undefined : false;
+      if (!link) return true;
+      const target = resolve(dirname(at(link)), readlinkSync(at(link)), file.slice(link.length + 1));
+      file = relative(root, target).split(sep).join("/") || ".";
+      if (file === ".." || file.startsWith("../") || isAbsolute(file)) return undefined;
+    }
+    return undefined;
   };
 
   const view = documentView({ ...files, all }, profile);
@@ -446,6 +485,7 @@ export function project(root, given) {
     isFolder,
     isLink,
     notOwnFile,
+    inCheckout,
     ignoredPath,
     all,
     submodules,
@@ -742,9 +782,11 @@ const CHECKS = [
       const findings = all.flatMap(({ file, target, path, anchor, outside, line }) => {
         if (outside) return [found("link-outside", `${file}: ${target} leads outside the repository`, file, line)];
         if (!p.has(path)) return [found("link-missing", `${file}: ${target} leads to a file that does not exist`, file, line)];
+        if (p.inCheckout(path) === false) return [found("link-unlisted", `${file}: ${target} ${unlisted}`, file, line)];
         if (!anchor) return [];
         // A folder's headings are those of its README.
         const doc = p.isFolder(path) ? readmeOf(path) : path;
+        if (doc !== path && p.isFile(doc) && p.inCheckout(doc) === false) return [found("link-unlisted", `${file}: ${target} needs ${doc}, which ${unlisted}`, file, line)];
         if (!doc.endsWith(".md")) return [];
         return p.isFile(doc) && p.passage(doc, anchor) !== undefined ? [] : [found("link-anchor-missing", `${file}: ${target} names a heading that does not exist`, file, line)];
       });
@@ -904,6 +946,19 @@ const CHECKS = [
     },
   },
 
+  // A description may name a build output on purpose.
+  {
+    name: "paths named in documents and documents named in code are in a clean checkout",
+    axioms: "A2, A7",
+    level: "aid",
+    run: (p) => {
+      const paths = [...pathsInDocuments(p), ...pathsInCode(p)];
+      const findings = paths.filter(({ path, lexical = path }) => p.has(lexical) && p.inCheckout(lexical) === false)
+        .map(({ file, path, line }) => found("path-unlisted", `${file}: ${path} ${unlisted}`, file, line));
+      return { findings, checked: paths.length };
+    },
+  },
+
   {
     name: "pins are valid and code pins match the current source",
     axioms: "A2, A6, A7",
@@ -1046,6 +1101,7 @@ const CHECKS = [
           if (outside) { report("landing-outside", `landing ${target} leads outside the repository`); continue; }
           if (p.inHistory(file)) report("landing-history", `landing ${target} leads into history`);
           if (!p.has(file)) { report("landing-missing", `landing ${target} does not exist`); continue; }
+          if (p.inCheckout(file) === false) { report("landing-unlisted", `landing ${target} ${unlisted}`); continue; }
           if (!file.endsWith(".md") || !p.isFile(file)) { report("landing-not-document", `landing ${target} is not a Markdown document`); continue; }
           const text = anchor ? p.passage(file, anchor) : p.read(file);
           if (text === undefined) report("landing-anchor-missing", `landing ${target} names a heading that does not exist`);
