@@ -6,7 +6,7 @@ Read [`core/AXIOMS.lock.md`](core/AXIOMS.lock.md) and [`README.md`](README.md). 
 - The guide and the garden page may name docaxioms' own commands, profile file and formats; the axioms name nothing of it (AD-15).
 - `npm run check` must pass before a commit.
 - `init` puts a new project's documents in the folder it is given, `docs/` by default, and checks every place it would write before writing anything (AD-8); `-d` takes direct and `docs/` without asking (AD-23).
-- `init` renames a project's own entry, card, index or plan aside, and never overwrites it (AD-14).
+- `init` renames a project's own entry, bridge, card, index or plan aside, and never overwrites it (AD-14).
 - A project entry that links a part of `core/GUIDE.md` links every part by its second-level title, so renaming one is a breaking change (AD-18).
 - Of this repository's own check, only its links, paths, commands and axiom pin block a merge, held by a test; findings of the rest are a report, though an error running it still fails (AD-7).
 - The core is compared byte for byte and kept LF; history, sizes, research status and pin digests read CRLF as LF (AD-9, AD-17).
