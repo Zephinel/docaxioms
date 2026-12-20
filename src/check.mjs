@@ -315,7 +315,7 @@ export function project(root, given) {
   for (const line of listed === undefined ? [] : list("--stage", "-v")) {
     const file = line.slice(line.indexOf("\t") + 1);
     if (line.startsWith("160000 ", 2)) gitlinks.add(file);
-    if (line[0] === "S" || line[0] === "s") skipped.add(file);
+    if (/^[Ss] (100644|100755) /.test(line)) skipped.add(file);
   }
   const submodules = [...gitlinks].filter((file) => !ignoredPath(file) && lstatOf(file)?.isDirectory() && seen(has, file));
   // The files that are symbolic links, which `all` leaves out: a tool still loads an agent file that is one.
@@ -1284,7 +1284,7 @@ const CHECKS = [
       if (settingsUnknown.length) return { findings: [], notes: [...notes, `${named(settingsUnknown)} is not valid, so which files are current documents, or where init moved them, is not known, and nothing was compared`], checked: 0 };
       // An older profile cannot establish which documents were current at the base.
       if (baseline.state === "first") notes.push("the base has no docaxioms.json, a first onboarding");
-      if (baseline.degraded || !baseline.profile || baseline.profileCommit !== baseline.base || p.missed) {
+      if (baseline.profileCommit !== baseline.base || p.missed) {
         notes.push(p.asRead("the base's current documents were not compared"));
         return { findings: [], notes, checked: 0 };
       }
@@ -1293,34 +1293,34 @@ const CHECKS = [
       const documents = baseDocuments(all, baseline.profile);
       // A file init renamed is kept under its new name, until that is retired.
       const renamed = p.profile.init?.replaced ?? {};
-      const read = new Set(p.all);
-      const markdownHistory = (file) => p.inHistory(file) && file.endsWith(".md") && read.has(file);
-      // Judged by path only (mode-agreed §3). Still read: a regular file at that path that the checks read as a current
-      // document or a history file, or an agent file a tool still loads, though it is a link.
-      const readPaths = new Set([...p.currentDocs, ...p.all.filter(markdownHistory)]);
-      const stillRead = (file) => readPaths.has(file) || p.agentFiles.includes(file);
-      // Retired: this batch added to history, at any depth, a Markdown file the checks read with the document's name; a
-      // README.md is retired as README.project.md, as the onboarding guide says.
+      // Judge both original paths and retirements by what the checks read or the index skips.
+      const markdownHistory = (file) => p.inHistory(file) && file.endsWith(".md");
+      const read = new Set([...p.currentDocs, ...p.all.filter(markdownHistory), ...p.agentFiles]);
+      const paths = new Set([...read, ...p.skipped]);
+      // A README.md is retired as README.project.md, as the onboarding guide says.
       const basename = (file) => file.split("/").pop();
       const aliases = new Map(Object.entries(renamed).map(([from, to]) => [basename(to), basename(from)]));
       aliases.set("README.project.md", "README.md");
       const key = (file) => aliases.get(basename(file)) ?? basename(file);
-      const addedHistory = Map.groupBy(p.all.filter((one) => markdownHistory(one) && !there.has(one)), key);
+      const records = [...paths].filter((file) => markdownHistory(file) && !there.has(file));
+      for (const file of records) {
+        if (!read.has(file)) notes.push(`${file}: not checked out (skip-worktree), so the history banner was not checked`);
+      }
+      const addedHistory = Map.groupBy(records, key);
       const missing = [];
       let checked = documents.length;
       const findings = documents.flatMap((file) => {
         // The root CLAUDE.md only points at AGENTS.md: it holds no document.
         if (file === "CLAUDE.md") return [];
         const names = [file, ...(Object.hasOwn(renamed, file) ? [renamed[file]] : [])];
-        if (names.some(stillRead)) return [];
+        if (names.some((name) => read.has(name))) return [];
         const where = names.length > 1 ? `${file} (renamed by init to ${names[1]})` : file;
         let there;
         try { there = names.some(p.present); } catch (error) { notes.push(error.message); return []; }
         if (there) {
           return [found("current-doc-unread", `${where}: a current document of the base is there, but not read by the checks at this path (ignored by docaxioms.json or git, under the core's folder, inside a submodule, a link, a folder, outside the repository, or spelled in other letters); keep it a current document, or retire it into ${p.profile.history.dir}`, file)];
         }
-        const skipped = names.some((name) => p.skipped.has(name));
-        if (skipped) {
+        if (names.some((name) => paths.has(name))) {
           notes.push(`${where}: not checked out (skip-worktree), so the document was not compared`);
           checked--;
           return [];

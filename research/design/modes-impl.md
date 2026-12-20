@@ -53,7 +53,7 @@ balanced 不能单独落地：它与 delegated 共用 By 列、委托授权、�
   - `readBaseline` 的说明分两种：`notes` 说用了哪一版基线 profile，读基线 profile 的检查（W5 两项、决策表、治理报告）都带；`decisionNotes` 只给读决策行的。日志检查只读基线的文件，只带 `degraded`。
 - 不变量 A（“a current document of the base is still read, or retired into history”），只按路径判（第 3 节“按路径判”）：
   - 只管现行文档。基线的记录（history 里的文件、日志）归 history 文件检查、日志检查与 W3 管；同一批既改 `history.dir` 又删旧文件夹里的记录时，不变量 A 与 history 文件检查都不报，等底线 4（W12）禁止改 `history.dir`。
-  - 基线的现行文档＝基线树里的 .md，不在 history 与核心文件夹下，不被 `ignore` 排除（`baseDocuments()`，与 `project()` 共用 `ignoredBy()`）。用基线 profile 判；首次接入或基线 profile 不可用时用当前 profile，两种情况说明里都写明（负责人 2026-12-06 定）。当前的 `ignore`、`core.dir`、`init.replaced` 无效时不比。
+  - 基线的现行文档＝基线树里的 .md，不在 history 与核心文件夹下，不被 `ignore` 排除（`baseDocuments()`，与 `project()` 共用 `ignoredBy()`）。用基线 profile 判；首次接入或基线自己的 profile 不可用时，升 gate 前用当前 profile（负责人 2026-12-06 定），升 gate 后不比、只出说明（AD-34，不能证明就不失败）。当前的 `ignore`、`core.dir`、`init.replaced` 无效时不比。
   - 还被读：原路径（或 `init.replaced` 给的新名字）上是普通文件，且检查把它当现行文档或 history 文件读；工具照样加载的 agent 链接也算。原路径上有东西而读不到的（被 `ignore` 或 git 忽略、落进核心文件夹、变成链接或文件夹、链到仓库外）是 `current-doc-unread`；`init` 改过名的，消息里写出新名字。
   - 原路径上什么都没有的，须已退役：本批往 history 里加了一个同名、检查读得到的 Markdown 文件，在 history 的哪一层都行；`README.md` 按接入指南退役成 `README.project.md` 也算（负责人 2026-12-06 定：“按路径判”取同名，因 GUIDE 只说移进 history、没规定路径）。否则 `current-doc-deleted`；改名也照报，消息里说明这时把旧路径退役。
   - 根目录的 `CLAUDE.md` 只指向 `AGENTS.md`，不算文档，删了、换成文件夹或链接都不报。profile 没有 history 时只出说明（第 3 节）；`history` 无效时说明写的是它无效。

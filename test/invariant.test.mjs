@@ -342,12 +342,63 @@ test("a README.md retired as README.project.md, as the onboarding guide says, is
 test("a sparse checkout leaves a note for the absent document and still checks ordinary deletions", async () => {
   const { kept } = await run(({ git, drop }) => {
     git("sparse-checkout", "set", "--cone", "docs");
+    git("update-index", "--assume-unchanged", "api/design.md");
     drop("docs/a.md");
-  }, { files: { "api/design.md": "# API\n" } });
+  }, { files: { "api/design.md": "# API\n", "api/index.md": "# Index\n" } });
   assert.deepEqual(kept.codes, ["current-doc-deleted docs/a.md"]);
+  assert.match(kept.notes.join("\n"), /api\/index\.md.*not checked out.*not compared/);
   assert.match(kept.notes.join("\n"), /api\/design\.md.*not checked out.*not compared/);
   assert.equal(kept.checked, 5);
 });
+
+test("a retirement under the name init gave counts once for the original name", async () => {
+  const retire = ({ drop, put }) => {
+    drop("docs/b.md");
+    put("docs/old/b.transition.md", "# B\n\nOLD\n");
+    return { ...PROFILE, init: { docs: "docs", replaced: { "docs/b.md": "docs/b.transition.md" } } };
+  };
+  assert.deepEqual((await run(retire)).kept.codes, []);
+  const { kept, messages } = await run((project) => {
+    project.drop("api/b.md");
+    return retire(project);
+  }, { files: { "api/b.md": "# API\n" } });
+  assert.deepEqual(kept.codes, ["current-doc-deleted undefined"]);
+  assert.match(messages[0], /api\/b\.md.*docs\/b\.md.*short by 1/);
+});
+
+test("a sparse checkout does not count a symbolic link in history as a retirement", async () => {
+  const { kept } = await run(({ git, root, drop }) => {
+    drop("docs/a.md");
+    symlinkSync("o.md", join(root, "docs/old/a.md"));
+    git("add", "-A");
+    git("commit", "-qm", "link to history");
+    git("sparse-checkout", "set", "--no-cone", "/*", "!/docs/old/");
+  });
+  assert.deepEqual(kept.codes, ["current-doc-deleted docs/a.md"]);
+});
+
+for (const other of [undefined, "api/other.md", "cli/design.md"]) {
+  test(`a sparse checkout counts a committed retirement once${other ? ` with ${other} missing` : ""}`, async () => {
+    const files = { "api/design.md": "# API\n" };
+    if (other) files[other] = "# Other\n";
+    const { kept, messages } = await run(({ git, put, drop }) => {
+      drop("api/design.md");
+      put("docs/old/design.md", "# API\n\nOLD\n");
+      if (other) drop(other);
+      git("add", "-A");
+      git("commit", "-qm", "retire design");
+      git("sparse-checkout", "set", "--no-cone", "/*", "!/docs/old/");
+    }, { files });
+    if (other === "cli/design.md") {
+      assert.deepEqual(kept.codes, ["current-doc-deleted undefined"]);
+      assert.match(messages[0], /api\/design\.md.*cli\/design\.md.*short by 1/);
+    } else {
+      assert.deepEqual(kept.codes, other ? ["current-doc-deleted api/other.md"] : []);
+    }
+    assert.equal(kept.notes.length, 1);
+    assert.match(kept.notes[0], /docs\/old\/design\.md.*not checked out.*banner was not checked/);
+  });
+}
 
 test("one retirement for two documents reports the shortfall without choosing a path", async () => {
   const files = { "api/design.md": "# API\n", "cli/design.md": "# CLI\n" };
