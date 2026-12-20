@@ -372,7 +372,7 @@ test("a broken reference or one crossing the status boundary still refuses", t =
 });
 
 test("ignored environments and inaccessible build trees are never traversed", t => {
-  const { path, run, put } = fixture(t, { ".gitignore": ".venv/\nprivate/\n" }, { ignore: ["cache"] });
+  const { path, run, put } = fixture(t, { ".gitignore": ".venv/\nprivate/\n" }, { ignore: ["cache", "docs/cache"] });
   put(".venv/bin/tool", "");
   fs.symlinkSync("tool", path(".venv/bin/python"));
   for (const dir of ["private", "cache", "docs/cache"]) fs.mkdirSync(path(dir), { mode: 0 });
@@ -381,7 +381,7 @@ test("ignored environments and inaccessible build trees are never traversed", t 
 });
 
 test("only requested facts about ignored files bind the preview", t => {
-  const { run, put, root, path } = fixture(t, { ".gitignore": "build/\n", "other.md": pin("build/x.png", "one"), [source]: "# Title\n![x](../../build/x.png)" }, { ignore: ["cache"] });
+  const { run, put, root, path } = fixture(t, { ".gitignore": "build/\n", "other.md": pin("build/x.png", "one"), [source]: "# Title\n![x](../../build/x.png)" }, { ignore: ["cache", "docs/cache"] });
   put("build/x.png", "one");
   const preview = run();
   assert.ok(preview.digest);
@@ -736,4 +736,18 @@ test("printed command quotes shell prefixes and replays a leading dash source", 
       assert.match(fs.readFileSync(path("old/-a.md"), "utf8"), /Past\. -option/);
     }
   }
+});
+
+test("root ignore keeps nested changes and untracked files in retire", t => {
+  const { root, put } = fixture(t, { "docs/build/a.md": "# A\n" }, { ignore: ["build"] });
+  put("docs/build/a.md", "# Changed\n");
+  put("docs/build/new.md", "# New\n");
+  const s = snapshot(root, options);
+  assert.ok(s.all.includes("docs/build/new.md"));
+  assert.ok(s.changes.items.some(item => item.path === "docs/build/a.md"));
+});
+
+test("root ignore refuses a retire target covered by a glob", t => {
+  const { run } = fixture(t, {}, { ignore: ["old/*.md"] });
+  assert.match(run().refusals.join("\n"), /old\/a\.md.*remove the ignore rule/);
 });
