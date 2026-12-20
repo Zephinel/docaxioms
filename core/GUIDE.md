@@ -120,7 +120,7 @@ Every key is optional, and a check with nothing to look at passes. An unknown ke
 | `core` | `dir`, `source`, `version`, `commit`, `files` (name to hash): written by docaxioms, not by hand |
 | `init` | Written when the project was set up, not by hand: the documents folder, and each file renamed to make room, with its new name |
 | `entries`, `reachable` | Where readers enter; the pattern of documents that must be reachable from there |
-| `codeExtensions`, `ignore` | What is code; folders to leave out |
+| `codeExtensions`, `ignore` | What is code; files and folders to leave out, as globs from the repository root |
 | `decisions` | `file`, `id` (the prefix, such as `ADR-`), `landedSection` (the heading from which rows have a status and a landing; none: all), `citeExempt` |
 | `log` | Dated log file(s) of finished steps, each a file or a glob, and the name of a file that is there means that file only (K1 records; excluded from K3 description checks and gardening) |
 | `sections` | Citations of numbered sections in code: `cite`, `files`, `document`, `rowTables` |

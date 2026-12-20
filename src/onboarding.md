@@ -40,11 +40,11 @@ Set these in the profile before you move text. "The profile" in `GUIDE.md` has e
 
 Under `suggestions`, `onboard` gives values it works out from the repository for `codeExtensions`, `commands`, `pathPrefixes`, `history.base` and `entries`. Check each before you take it. For an `AGENTS.md` whose path the profile cannot hold, it asks you to rename the folder instead. They are narrow: commands only from the root's `package.json` scripts and make files, the base only from the remote's default branch as git recorded it, code endings only of common languages. So a short list does not mean the profile is complete. Under `enabled beyond the template` it lists what makes the check stricter than the template, such as rules, endings and path prefixes added, caps lowered, and garden exemptions taken away. Suggestions and enabled lines never fail, and they are not lines for a `docaxioms-allow` block. (A6, M2)
 
-`ignore` takes names and paths, not patterns, with no `/` at the start or end. (A6)
+`ignore` takes paths and globs from the repository root, with no `/` at the start or end and no `!` at the start. A folder leaves out everything in it. (A6)
 
-- A name without `/`, such as `vendor`, leaves out every file and folder of that name, at any depth.
-- A path, such as `spec/samples`, leaves out that one place.
-- So do not write `docs` to leave out a root `docs/` used for something else, such as a website: it leaves out every `docs/` folder. Name each thing in it by its path from the repository root.
+- `vendor` leaves out the root's `vendor` only; `**/vendor` leaves out every `vendor`, at any depth.
+- `spec/samples` leaves out that one place.
+- `[`, `*`, `?`, `{` and `(` are read as a pattern: for a folder named `app/[id]` alone, write `app/[[]id[]]`.
 
 A document that was once current goes into the history folder, not under `ignore`, even when it is out of date: old design notes, an old plan, an old README, old fix and review reports. Step 4 says where it goes. For `ignore`, examples are generated API documents and the output of runs. Notes in a subfolder for an item that is still open go into the research folder, linked from that item; the profile names one history folder and one research folder. (A3, A5)
 

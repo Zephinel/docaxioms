@@ -437,3 +437,10 @@ test("an existing direct project that weakens every floor keeps its exit codes: 
     assert.match(hidden.stdout, /FAIL a current document of the base/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("root ignore on the base leaves a nested document visible until a glob hides it", async () => {
+  const base = { ...PROFILE, ignore: ["build"] };
+  const files = { "docs/build/guide.md": "# Guide\n" };
+  const out = await run(() => ({ ...base, ignore: ["build", "**/build"] }), { base, files });
+  assert.deepEqual(out.hidden.codes, ["protected-ignored docs/build/guide.md"]);
+});
