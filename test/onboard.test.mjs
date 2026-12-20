@@ -490,7 +490,9 @@ inProject("a template upgrade keeps confirmations for unchanged settings, includ
     p.reachable = "^docs/";
     delete p.research;
   });
-  const old = (await run()).pending.map((line) => {
+  const { pending } = await run();
+  assert.deepEqual([...new Set(pending.map((line) => JSON.parse(line).set))].sort(), ["budgets", "card.maxLines", "reachable", "research"]);
+  const old = pending.map((line) => {
     const one = JSON.parse(line);
     return JSON.stringify({ ...one, template: {
       "card.maxLines": 40, budgets: { maxLines: 90 }, reachable: "^old/", research: { dir: "old" },
