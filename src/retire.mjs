@@ -342,9 +342,14 @@ function checkInputs(s, p, source, target, refuse) {
   for (const file of Object.keys(profile.core?.files ?? {})) {
     if (profile.core.dir && posix.join(profile.core.dir, file) === source) named("core.files");
   }
+  const absent = new Set(s.absent);
   for (const row of s.index) {
     const file = nameOf(row);
-    if (entries.get(file)?.type !== "submodule" && (/^S /i.test(row) || !entries.has(file))) refuse(file, 1, "restore the missing checkout first");
+    if (entries.get(file)?.type === "submodule") continue;
+    if (/^S /i.test(row)) refuse(file, 1, "clear the skip-worktree mark, then restore the file if it is missing");
+    else if (!entries.has(file)) refuse(file, 1, absent.has(file)
+      ? "stage this change if you moved or deleted the file; otherwise restore it"
+      : "check this path");
   }
   if (!target) return [];
   if (s.ignored || ignored(target) || target.split("/").some(part => part.toLowerCase() === ".git")) refuse(target, 1, "remove the ignore rule first");
