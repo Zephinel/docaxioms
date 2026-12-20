@@ -419,7 +419,8 @@ test("an existing direct project that weakens every floor keeps its exit codes: 
     git("add", "-A");
     git("commit", "-qm", "base");
     git("switch", "-qc", "work");
-    const weaker = { ...PROFILE, card: { file: "CURRENT.md", maxLines: 60 }, reachable: "^docs/a", ignore: ["docs/b.md"], codeExtensions: [".mjs"] };
+    put("docs/added.md", "# Added\n");
+    const weaker = { ...PROFILE, card: { file: "CURRENT.md", maxLines: 60 }, reachable: "^docs/a", ignore: ["docs/added.md"], codeExtensions: [".mjs"] };
     put("docaxioms.json", JSON.stringify(weaker));
     const results = await check(root, weaker);
     const named = results.filter((one) => Object.values(FLOORS).includes(one.name) && one.findings.length);
@@ -429,5 +430,10 @@ test("an existing direct project that weakens every floor keeps its exit codes: 
     assert.equal(cli("--strict-aids").status, 1);
     const { failing } = await onboard(root, weaker);
     assert.ok(!failing.some((one) => Object.values(FLOORS).some((name) => one.message.startsWith(name))), JSON.stringify(failing));
+    // Hiding a current document of the base also trips the retirement gate.
+    put("docaxioms.json", JSON.stringify({ ...weaker, ignore: ["docs/added.md", "docs/b.md"] }));
+    const hidden = cli();
+    assert.equal(hidden.status, 1);
+    assert.match(hidden.stdout, /FAIL a current document of the base/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

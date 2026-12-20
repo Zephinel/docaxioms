@@ -88,7 +88,7 @@ test("a project in order passes (gates and aids)", async () => {
   assert.deepEqual(await failing(() => {}, PROFILE, { includeAids: true }), []);
 });
 
-// No other test asserted a clean run with a folder at a tracked path: the invariant tests read three aids only.
+// No other test asserted a clean run with a folder at a tracked path: the invariant tests read three checks only.
 test("a tracked file whose path is a folder now, not staged, is not read as a file and no check errors", async () => {
   const folder = (file) => ({ drop, put }) => { drop(file); put(`${file}/inside.txt`, "x\n"); };
   const codes = async (file) => {

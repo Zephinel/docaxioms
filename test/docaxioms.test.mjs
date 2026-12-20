@@ -755,9 +755,9 @@ inProject("a decision number inside a longer name cites nothing, and a landing m
   assert.deepEqual(await failing(root, profile()), []);
   appendFileSync(at("docs/decisions.md"), "| D-1 | Size | Small | active | [here](README.md) |\n");
   appendFileSync(at("docs/README.md"), "\nSee foo-D-1.\n");
-  assert.deepEqual(await failing(root, profile()), ["a decision links to where it landed, and that passage mentions it"]);
+  assert.deepEqual(await failing(root, profile()), ["a decision links, while active or partly superseded, to a passage outside history that mentions it"]);
   appendFileSync(at("docs/README.md"), "\nSee D-1-beta.\n");
-  assert.deepEqual(await failing(root, profile()), ["a decision links to where it landed, and that passage mentions it"]);
+  assert.deepEqual(await failing(root, profile()), ["a decision links, while active or partly superseded, to a passage outside history that mentions it"]);
 });
 
 inProject("an agent file in other letters, or one that is a link, is measured by the budget for its name", async ({ root, at, profile }) => {
