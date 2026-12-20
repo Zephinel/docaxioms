@@ -16,7 +16,7 @@ const OWN = (path) => path[0] === "core" || path[0] === "codeExtensions";
 // What a setting not set stands for, as the checks take it: an exemption pattern not set is "^$", which exempts nothing.
 const DEFAULTS = { autonomy: "direct", reachable: "^docs/", pathExempt: "^$", codeDocExempt: "^$", "decisions.citeExempt": "^$", "history.base": "origin/main" };
 // The kinds of value the profile schema reads as a set of names: one name or a list, in any order, a name twice once.
-const NAMES = ["globs", "patterns", "files", "folders", "texts", "strings"];
+const NAMES = ["globs", "patterns", "files", "ignores", "folders", "texts", "strings"];
 
 /** A setting's kind in the profile schema: a kind's name, a list of rules (an array holding the rule's shape), or undefined. */
 const kindOf = (path) => {

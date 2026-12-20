@@ -64,11 +64,23 @@ export function baseDocuments(files, profile) {
   return files.filter((file) => file.endsWith(".md") && !under(profile.history?.dir)(file) && !under(profile.core?.dir)(file) && !ignoredPath(file));
 }
 
-/** Whether a path is left out by a profile's `ignore`, or is under `.git` or `node_modules`: a name or a path, at any depth. */
-export const ignoredFolders = profile => new Set([".git", "node_modules", ...(profile.ignore ?? [])]);
+export const ignoredFolders = ["**/.git", "**/node_modules"];
+
 export function ignoredBy(profile) {
-  const ignored = ignoredFolders(profile);
-  return (file) => file.split("/").some((part, index, parts) => ignored.has(part) || ignored.has(parts.slice(0, index + 1).join("/")));
+  return ignoreMatcher([...ignoredFolders, ...(profile.ignore ?? [])]);
+}
+
+// A match on a folder covers its contents. Check each shared parent just once.
+export function ignoreMatcher(patterns) {
+  const matches = makeMatcher(patterns);
+  const seen = new Map();
+  return function ignored(path) {
+    if (!seen.has(path)) {
+      const slash = path.lastIndexOf("/");
+      seen.set(path, (slash > 0 && ignored(path.slice(0, slash))) || matches(path));
+    }
+    return seen.get(path);
+  };
 }
 
 // The extensions of source files in common languages, in lower case: what the wiring aid takes for code, whatever
@@ -256,13 +268,12 @@ export function project(root, given) {
   if (!profile) throw new Error("docaxioms.json: the profile must be a JSON object");
   const files = diskFiles(root);
   const { at, inside, read, bytes, has, isFile, isFolder } = files;
-  const ignored = new Set([".git", "node_modules", ...(profile.ignore ?? [])]);
   const ignoredPath = ignoredBy(profile);
   const walked = [];
   const walk = (dir = "", out = []) => {
     for (const name of namesIn(dir)) {
       const path = dir ? `${dir}/${name}` : name;
-      if (ignored.has(name) || ignored.has(path) || name === ".DS_Store") continue;
+      if (ignoredPath(path) || name === ".DS_Store") continue;
       const stat = lstatOf(path);
       if (!stat) continue;
       if (stat.isSymbolicLink()) walked.push(path);

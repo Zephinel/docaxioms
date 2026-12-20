@@ -454,7 +454,7 @@ test("a row moved above the landed section with its status cell unchanged is rep
 });
 
 test("a log named by a file of the base stays that file when it is ignored and deleted", async () => {
-  const profile = { ...PROFILE, log: "docs/log[1].md", ignore: ["docs/log[1].md"] };
+  const profile = { ...PROFILE, log: "docs/log[1].md", ignore: ["docs/log[[]1[]].md"] };
   const files = { "docs/log[1].md": "# L\n\n## 2026-12-01\n\n- a\n", "docs/log1.md": "# L1\n\n## 2026-12-01\n\n- b\n" };
   const { log } = await guard(({ git, swap }) => { git("rm", "-q", "--", ":(literal)docs/log[1].md"); swap("docs/log1.md", "- b", "- c"); }, { files, profile });
   assert.deepEqual(log.codes, []);

@@ -1191,3 +1191,31 @@ test("a clean checkout counts tracked, new and re-included files before profile 
     assert.equal(app.inCheckout("local"), false);
   });
 });
+
+for (const git of [true, false]) {
+  const files = ["build/a.md", "docs/build/guide.md", "docs/tmp/x.md", "docs/a.md", "app/[id]/a.md", "app/i/a.md"];
+  for (const [entry, leftOut] of [
+    ["build", [0]], ["**/build", [0, 1]], ["build/**", [0]], ["docs/*", [1, 2, 3]],
+    ["docs/tmp", [2]], ["app/[[]id[]]", [4]],
+  ]) test(`root ignore ${entry} ${git ? "with" : "without"} git`, async t => {
+    const root = mkdtempSync(join(tmpdir(), "ignore-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    if (git) execFileSync("git", ["init", "-q", root]);
+    for (const file of [...files, ...(git ? [".git/x.md"] : []), "pkg/.git/x.md", "node_modules/a.md", "pkg/node_modules/b.md"]) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), file === files[1] ? "[bad](gone.md)\n" : "# A\n");
+    }
+    const profile = { ignore: [entry] };
+    const p = project(root, profile);
+    assert.deepEqual(p.all.sort(), files.filter((_, i) => !leftOut.includes(i)).sort());
+    if (entry === "build") {
+      const links = (await check(root, profile)).find(one => one.name.startsWith("links and anchors"));
+      assert.match(links.problems.join("\n"), /docs\/build\/guide\.md.*gone\.md/);
+    }
+  });
+}
+
+test("root ignore rejects a leading !", async () => {
+  const results = await runFixture(() => {}, { ignore: ["!build"] });
+  assert.match(results.find(one => one.name.startsWith("the profile")).problems.join("\n"), /ignore.*!/);
+});

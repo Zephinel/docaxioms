@@ -26,6 +26,8 @@ const KINDS = {
   texts: [(value) => Array.isArray(value) && Array.from(value).every(isText), "a list of strings, none of them empty"],
   dir: [isPath, "a folder path relative to the repository root, without a leading or trailing \"/\", \".\" or \"..\" (for example \"docs/old\")"],
   file: [isPath, "a file path relative to the repository root, without a leading \"/\", \".\" or \"..\" (for example \"docs/decisions.md\")"],
+  ignores: [(value) => Array.isArray(value) && Array.from(value).every(path => isPath(path) && !path.startsWith("!")),
+    'a list of paths or globs from the repository root, without a leading "!", a leading or trailing "/", or "." or ".." parts'],
   files: [(value) => Array.isArray(value) && Array.from(value).every(isPath), "a list of paths relative to the repository root, without a leading or trailing \"/\", \".\" or \"..\" (for example [\"README.md\"])"],
   // Gone paths may end in `/` to name a folder.
   folders: [(value) => Array.isArray(value) && Array.from(value).every((one) => isString(one) && isPath(one.replace(/\/$/, ""))), "a list of paths relative to the repository root, without a leading \"/\", \".\" or \"..\"; a folder may end in \"/\" (for example [\"src/legacy/\"])"],
@@ -50,7 +52,7 @@ export const SCHEMA = {
   entries: "files",
   reachable: "regex",
   codeExtensions: "texts",
-  ignore: "files",
+  ignore: "ignores",
   decisions: { file: "file!", id: "text!", landedSection: "text^", citeExempt: "regex^" },
   log: "globs",
   sections: [{ cite: "regex!", files: "regex!", document: "file!", rowTables: "headings" }],

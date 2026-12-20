@@ -391,6 +391,12 @@ test("same batch: an ignore entry reaches only what it names, and a budget reach
     edit(put);
     return profile;
   };
+  for (const [now, codes] of [["build", []], ["**/build", ["same-batch-relaxed"]]]) {
+    const file = "docs/build/guide.md";
+    const change = relax(JSON.stringify({ set: "ignore", now }), { ...PROFILE, ignore: [now] }, put => put(file, "# Changed\n"));
+    const result = await run(change, { files: { [file]: "# Guide\n" } });
+    assert.deepEqual(result.batch.codes, codes, now);
+  }
   const files = { "node_modules/x/README.md": "# X\n", "pkg/agents.md": "# Agents\n" };
   let out = await run(relax(JSON.stringify({ set: "ignore", now: "vendor" }), { ...PROFILE, ignore: ["vendor"] }, (put) => put("node_modules/x/README.md", "# X, changed\n")), { files });
   assert.deepEqual(out.batch.codes, []);
