@@ -65,8 +65,9 @@ export function baseDocuments(files, profile) {
 }
 
 /** Whether a path is left out by a profile's `ignore`, or is under `.git` or `node_modules`: a name or a path, at any depth. */
+export const ignoredFolders = profile => new Set([".git", "node_modules", ...(profile.ignore ?? [])]);
 export function ignoredBy(profile) {
-  const ignored = new Set([".git", "node_modules", ...(profile.ignore ?? [])]);
+  const ignored = ignoredFolders(profile);
   return (file) => file.split("/").some((part, index, parts) => ignored.has(part) || ignored.has(parts.slice(0, index + 1).join("/")));
 }
 
@@ -163,6 +164,39 @@ export function lineCount(text) {
   const trimmed = text.trimEnd();
   return trimmed ? trimmed.split("\n").length : 0;
 }
+
+export function pathsInCode(p, resolveFolder = path => path) {
+  const folders = new Set(p.all.filter((file) => file.endsWith(".md") && file.includes("/")).map((file) => dirname(file)));
+  const exempt = new RegExp(p.profile.codeDocExempt ?? "^$");
+  return p.code
+    .filter((file) => !exempt.test(file))
+    .flatMap((file) => {
+      const text = p.read(file);
+      return [...text.matchAll(/(?<![\w./-])((?:[\w.-]+\/)+[\w.-]+\.md)\b/g)]
+        .filter(([, path]) => folders.has(resolveFolder(dirname(path))))
+        .map((match) => ({ file, path: match[1], line: lineAt(text, match.index) }));
+    });
+}
+
+export function pathsInDocuments(p) {
+  const elsewhere = new RegExp(p.profile.pathExempt ?? "^$");
+  const prefixes = (p.profile.pathPrefixes ?? []).map(escape).join("|");
+  const named = new RegExp(`^(?:${prefixes})[^\\s]*$`);
+  const card = p.profile.card?.file;
+  const searched = prefixes ? [...descriptionDocs(p), ...(card && p.currentDocs.includes(card) ? [card] : [])] : [];
+  return searched
+    .filter((file) => !elsewhere.test(file))
+    .flatMap((file) => p.markdown(file).inlineCodes.flatMap(({ value: path, line }) => {
+      if (!named.test(path)) return [];
+      // A placeholder anywhere, even in `#<line>`, marks an example. A `#fragment` after a name is not part of the path.
+      if (/[*<>{}…()|$]|\.\.\./.test(path)) return [];
+      const literal = path.replace(/(?<=[^/])#.*$/, "").replace(/(:\d+)+(-\d+)?$/, "").replace(/\/$/, "");
+      const lexical = normalize(literal).replace(/\\/g, "/");
+      return [{ file, path, line, lexical, literal }];
+    }));
+}
+
+export const openStatus = /^Status: open \(.+\)$/m;
 
 // Open items end at the heading whose whole line is `openUntil`, outside any list item or quote.
 export function openItems(items, research) {
@@ -830,20 +864,10 @@ const CHECKS = [
     axioms: "A2, A7",
     level: "gate",
     run: (p) => {
-      const folders = new Set(p.all.filter((file) => file.endsWith(".md") && file.includes("/")).map((file) => dirname(file)));
-      const exempt = new RegExp(p.profile.codeDocExempt ?? "^$");
-      let checked = 0;
-      const findings = p.code
-        .filter((file) => !exempt.test(file))
-        .flatMap((file) => {
-          const text = p.read(file);
-          return [...text.matchAll(/(?<![\w./-])((?:[\w.-]+\/)+[\w.-]+\.md)\b/g)]
-            .filter(([, path]) => folders.has(dirname(path)))
-            .flatMap((match) => {
-              checked += 1;
-              return p.has(match[1]) ? [] : [found("named-doc-missing", `${file}: names ${match[1]}, which does not exist`, file, lineAt(text, match.index))];
-            });
-        });
+      const paths = pathsInCode(p);
+      const findings = paths.filter(({ path }) => !p.has(path))
+        .map(({ file, path, line }) => found("named-doc-missing", `${file}: names ${path}, which does not exist`, file, line));
+      const checked = paths.length;
       return { findings, checked };
     },
   },
@@ -854,33 +878,21 @@ const CHECKS = [
     axioms: "A2, A7",
     level: "gate",
     run: (p) => {
-      const prefixes = (p.profile.pathPrefixes ?? []).map(escape).join("|");
-      const named = new RegExp(`^(?:${prefixes})[^\\s]*$`);
       const gone = p.profile.gonePaths ?? [];
-      const elsewhere = new RegExp(p.profile.pathExempt ?? "^$");
       const back = gone
         .filter((path) => p.has(path.replace(/\/$/, "")))
         .map((path) => found("gone-path-exists", `${path} is listed in gonePaths in docaxioms.json, but it still exists`, path.replace(/\/$/, "")));
-      const card = p.profile.card?.file;
-      let checked = gone.length;
-      const searched = prefixes ? [...descriptionDocs(p), ...(card && p.currentDocs.includes(card) ? [card] : [])] : [];
-      const findings = searched
-        .filter((file) => !elsewhere.test(file))
-        .flatMap((file) => p.markdown(file).inlineCodes.flatMap(({ value: path, line }) => {
-          if (!named.test(path)) return [];
-          // A placeholder anywhere, even in `#<line>`, marks an example. A `#fragment` after a name is not part of the path.
-          if (/[*<>{}…()|$]|\.\.\./.test(path)) return [];
-          checked += 1;
-          const literal = path.replace(/(?<=[^/])#.*$/, "").replace(/(:\d+)+(-\d+)?$/, "").replace(/\/$/, "");
-          const lexical = normalize(literal).replace(/\\/g, "/");
-          if (lexical === ".." || lexical.startsWith("../") || isAbsolute(literal) || !p.inside(lexical)) {
-            return [found("path-outside", `${file}: \`${path}\` leads outside the repository`, file, line)];
-          }
-          return p.has(lexical)
-            || gone.some((one) => `${lexical}/`.startsWith(one.replace(/\/?$/, "/")))
-            ? []
-            : [found("path-missing", `${file}: \`${path}\` does not exist`, file, line)];
-        }));
+      const paths = pathsInDocuments(p);
+      const checked = gone.length + paths.length;
+      const findings = paths.flatMap(({ file, line, path, lexical, literal }) => {
+        if (lexical === ".." || lexical.startsWith("../") || isAbsolute(literal) || !p.inside(lexical)) {
+          return [found("path-outside", `${file}: \`${path}\` leads outside the repository`, file, line)];
+        }
+        return p.has(lexical)
+          || gone.some((one) => `${lexical}/`.startsWith(one.replace(/\/?$/, "/")))
+          ? []
+          : [found("path-missing", `${file}: \`${path}\` does not exist`, file, line)];
+      });
       return { findings: [...back, ...findings], checked };
     },
   },
@@ -960,7 +972,7 @@ const CHECKS = [
         // Only the folder's own index needs no status.
         for (const file of p.currentDocs.filter((name) => name.startsWith(`${research.dir}/`) && name !== `${research.dir}/README.md`)) {
           checked += 1;
-          if (!/^Status: open \(.+\)$/m.test(toLf(p.read(file)).replace(/^\uFEFF/, "").split("\n").slice(0, 12).join("\n"))) {
+          if (!openStatus.test(toLf(p.read(file)).replace(/^\uFEFF/, "").split("\n").slice(0, 12).join("\n"))) {
             findings.push(found("research-status", `${file}: open research must have \`Status: open (<item>)\` in its first lines; move done or dropped research to history`, file));
           } else if (!linked.has(file)) {
             findings.push(found("research-unlinked", `${file}: no open item in ${research.items} links to this research`, file));
@@ -1551,6 +1563,14 @@ async function runCheck(one, p, outcomeOf = (outcome) => outcome) {
   }
 }
 
+export function comparisonBases(historyRef, mappings = []) {
+  const named = new Map([[historyRef, ["history.base"]]]);
+  mappings.forEach(({ base }, index) => {
+    if (base !== undefined) named.set(base, [...(named.get(base) ?? []), `codeToDocs[${index}].base`]);
+  });
+  return named;
+}
+
 /**
  * With --require-base: each base that a check compares with, once per base ref, the history base first and then the
  * codeToDocs bases in the order written. One that is not found, or whose baseline profile cannot be told, fails; when
@@ -1562,12 +1582,8 @@ const BASES = {
   axioms: "A6",
   level: "gate",
   run: (p) => {
-    const named = new Map([[p.baseRef(), ["history.base"]]]);
     const mappingsUnknown = p.unknown(["codeToDocs"]).length > 0;
-    const mappings = mappingsUnknown ? [] : p.profile.codeToDocs ?? [];
-    mappings.forEach(({ base }, index) => {
-      if (base !== undefined) named.set(base, [...(named.get(base) ?? []), `codeToDocs[${index}].base`]);
-    });
+    const named = comparisonBases(p.baseRef(), mappingsUnknown ? [] : p.profile.codeToDocs);
     const findings = [];
     const notes = [];
     for (const [ref, settings] of named) {

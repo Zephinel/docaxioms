@@ -51,10 +51,14 @@ export function parseMarkdown(text) {
   // Lines are read as the text they hold, so the first one does not start with a byte order mark.
   const lines = text.slice(dropped(text)).split("\n");
 
+  const definitionOffsets = new Map();
   const definitions = new Map();
   visit(tree, "definition", (node) => {
     const id = node.identifier.toLowerCase();
-    if (!definitions.has(id)) definitions.set(id, node.url);
+    if (!definitions.has(id)) {
+      definitions.set(id, node.url);
+      definitionOffsets.set(id, node.position.start.offset);
+    }
   });
 
   // Headings with GitHub-identical anchors and section text slices. A section ends at the next heading of its level
@@ -84,13 +88,26 @@ export function parseMarkdown(text) {
 
   // Extract link and image targets from any AST subtree (inline + resolved references; footnotes excluded),
   // each with the line where it is written and whether it is an image.
-  const linkSitesIn = (subtree) => {
+  const linkSitesIn = (subtree, detailed = false) => {
+    const ranges = new Map();
+    if (detailed) rewriteDestinations(text, (_, start, end, owner) => {
+      ranges.set(owner, { start, end });
+    });
     const sites = [];
     visit(subtree, (node) => {
       const url = node.type === "link" || node.type === "image" ? node.url
         : node.type === "linkReference" || node.type === "imageReference" ? definitions.get(node.identifier.toLowerCase())
         : undefined;
-      if (url) sites.push({ url, line: node.position?.start.line, image: node.type.startsWith("image") });
+      const definition = node.type === "definition";
+      const target = detailed && definition ? node.url : url;
+      if (target === undefined || (!target && !detailed)) return;
+      const site = { url: target, line: node.position?.start.line, image: node.type.startsWith("image") };
+      if (!detailed) { sites.push(site); return; }
+      // GFM can generate an external autolink with no source position. It has no editable destination.
+      if (!node.position && isAddress(target)) return;
+      const at = node.position.start.offset;
+      const owner = node.type.endsWith("Reference") ? definitionOffsets.get(node.identifier.toLowerCase()) : at;
+      sites.push({ ...site, at, until: node.position.end.offset, owner, definition, ...ranges.get(owner) });
     });
     return sites;
   };
@@ -98,14 +115,17 @@ export function parseMarkdown(text) {
 
   // The `href` and `src` of each HTML element outside code, as written, with the line its tag starts on. A link
   // rewrite (rewriteDestinations) does not reach these.
-  const htmlLinkSites = () => {
+  const htmlLinkSites = (detailed = false) => {
     const sites = [];
     visit(tree, "html", (node) => {
       const base = node.position.start.offset;
       const held = withoutPrefixes(text.slice(base, node.position.end.offset), node.value);
       for (const element of htmlContent(held).elements) {
         for (const { name, value } of element.attrs) {
-          if ((name === "href" || name === "src") && value) sites.push({ url: value, line: node.position.start.line + element.sourceCodeLocation.startLine - 1 });
+          if ((name === "href" || name === "src") && value) sites.push({
+            url: value, line: node.position.start.line + element.sourceCodeLocation.startLine - 1,
+            ...(detailed && { at: base + element.sourceCodeLocation.attrs[name].startOffset, until: base + element.sourceCodeLocation.attrs[name].endOffset, html: name }),
+          });
         }
       }
     });
@@ -239,11 +259,12 @@ export function parseMarkdown(text) {
     definitions,
     sections,
     links: () => linksIn(tree),
-    linkSites: () => linkSitesIn(tree),
+    linkSites: (detailed) => linkSitesIn(tree, detailed),
     htmlLinkSites,
     linksIn,
     passage,
     place,
+    anchorName: (anchor) => named(anchor)[0]?.name,
     under,
     hasBlock: has,
     anchors,
@@ -452,9 +473,12 @@ const DESTINATION_STRINGS = new Set(["resourceDestinationString", "definitionDes
 export function rewriteDestinations(text, change) {
   let out = "";
   let cursor = 0;
+  const containers = [];
   for (const { type, start, end } of tokensOf(text)) {
+    while (containers.length && containers.at(-1).end <= start) containers.pop();
+    if (["link", "image", "definition"].includes(type)) containers.push({ start, end });
     if (!DESTINATION_STRINGS.has(type)) continue;
-    const next = change(text.slice(start, end));
+    const next = change(text.slice(start, end), start, end, containers.at(-1)?.start);
     if (next === undefined) continue;
     out += text.slice(cursor, start) + next;
     cursor = end;
