@@ -17,7 +17,7 @@ import { touchedFiles } from "./governance.mjs";
 import { AXIOMS, CORE_SOURCE } from "./manage.mjs";
 import { isAddress, parseMarkdown } from "./markdown.mjs";
 import { invalidSettings } from "./profile.mjs";
-import { canonical, differences, looserBudgets, looserCaps, notCompared, baseline as templateOf } from "./relaxations.mjs";
+import { canonical, confirmationKey, differences, looserBudgets, looserCaps, notCompared, baseline as templateOf } from "./relaxations.mjs";
 
 const PROFILE = "docaxioms.json";
 const DELEGATING = new Set(["balanced", "delegated"]);
@@ -528,7 +528,7 @@ export function sameBatchKept(p) {
   const { template } = templateOf(p);
   const before = new Set(differences(template, baseline.profile).map(canonical));
   const record = recordedIn(p);
-  const agents = (line) => (record.holders.get(canonical(line)) ?? []).filter((row) => row.byForm?.kind === "agent").map((row) => row.name);
+  const agents = (line) => (record.holders.get(confirmationKey(line)) ?? []).filter((row) => row.byForm?.kind === "agent").map((row) => row.name);
   const lines = differences(template, p.profile).filter((line) => line.set !== "gonePaths" && !before.has(canonical(line)) && agents(line).length);
   if (!lines.length) return { findings: [], notes, checked: 0 };
   const touched = touchedFiles(p, baseline).filter((file) => file !== PROFILE);

@@ -24,7 +24,7 @@ import { clash, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTarge
 import { pinGraph } from "./pin-graph.mjs";
 import { inspectPins, parsePinComment, pinFindings } from "./pins.mjs";
 import { invalidSettings, profileProblems, usableProfile } from "./profile.mjs";
-import { canonical, differences, notCompared, recorded, baseline as templateOf } from "./relaxations.mjs";
+import { canonical, confirmationKey, differences, notCompared, recorded, baseline as templateOf } from "./relaxations.mjs";
 import { documentView, markdownReader } from "./view.mjs";
 
 export { resolveTarget } from "./view.mjs";
@@ -1481,7 +1481,7 @@ const CHECKS = [
       const { template } = templateOf(p);
       const before = new Set(differences(template, baseline.profile).map(canonical));
       const now = differences(template, p.profile);
-      const findings = now.filter((one) => !before.has(canonical(one)) && !record.lines.has(canonical(one))).map((one) => found("difference-unrecorded",
+      const findings = now.filter((one) => !before.has(canonical(one)) && !record.lines.has(confirmationKey(one))).map((one) => found("difference-unrecorded",
         `docaxioms.json: ${JSON.stringify(one)} differs from the template and is new since the base's profile, and no active decision records it; show it to the owner, then record it with a new decision row of the owner (By: owner${one.set === "autonomy" ? "" : "; under delegated mode, a row of the agent under the delegation records it too"}) whose section copies this line into a docaxioms-allow block (onboard --guide, step 7), or undo it; recording it does not lift a floor's or the same-batch rule's own finding, which says its own way out`, "docaxioms.json"));
       return { findings, notes, checked: now.length };
     },

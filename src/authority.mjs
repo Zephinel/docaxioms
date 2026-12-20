@@ -4,13 +4,14 @@
 import { found, logFiles, recordedIn, settingName } from "./check.mjs";
 import { citing, decisionRows, pairs, rewrittenRows, statusForm } from "./decisions.mjs";
 import { invalidSettings } from "./profile.mjs";
-import { baseDelegations, canonical, notCompared } from "./relaxations.mjs";
+import { baseDelegations, canonical, confirmationKey, notCompared } from "./relaxations.mjs";
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const none = (notes = []) => ({ findings: [], notes, checked: 0 });
 const DELEGATING = new Set(["balanced", "delegated"]);
 const explicit = (row) => row.byForm?.kind === "owner" && row.byForm.explicit;
-const modeLine = (key) => JSON.parse(key).set === "autonomy";
+const fullLine = ({ line }) => canonical(line);
+const modeLine = ({ line }) => line.set === "autonomy";
 const sample = (names) => names.slice(0, 5).join(", ") + (names.length > 5 ? ` (+${names.length - 5})` : "");
 
 /** The decision rows, or undefined where there is no decisions file to read (the decision numbers check says so). */
@@ -117,17 +118,17 @@ export function byRules(p) {
   }
 
   // A mode line held by a row whose By is not written owner, and by no row whose By is: no row records it.
-  const owned = new Set(record.rows.filter(({ row }) => explicit(row)).flatMap(({ keys }) => keys));
-  for (const { row, keys } of record.rows) {
-    const lines = keys.filter((key) => modeLine(key) && !owned.has(key));
-    if (lines.length && !explicit(row)) say("decision-mode-unowned", row, `its landing holds ${lines.join(" ")}, a mode, which only the owner decides, and no row whose By is written owner records it: record it with a row of the owner, or take it out of this row's landing`);
+  const owned = new Set(record.rows.filter(({ row }) => explicit(row)).flatMap(({ allowed }) => allowed.map(({ key }) => key)));
+  for (const { row, allowed } of record.rows) {
+    const lines = allowed.filter((line) => modeLine(line) && !owned.has(line.key));
+    if (lines.length && !explicit(row)) say("decision-mode-unowned", row, `its landing holds ${lines.map(fullLine).join(" ")}, a mode, which only the owner decides, and no row whose By is written owner records it: record it with a row of the owner, or take it out of this row's landing`);
   }
-  const delegations = record.rows.filter(({ row, keys }) => explicit(row) && keys.some(modeLine)).map(({ row }) => row);
+  const delegations = record.rows.filter(({ row, allowed }) => explicit(row) && allowed.some(modeLine)).map(({ row }) => row);
   if (delegations.length > 1) say("decision-delegation-many", delegations[1], `${delegations.map((row) => row.name).join(", ")} are active and each records a mode; one delegation at most is active: supersede the others`);
   if (mode === "balanced") {
-    for (const { row, keys } of record.rows) {
-      if (row.byForm?.kind === "agent" && record.delegations.includes(row.byForm.ref) && keys.length) {
-        say("decision-agent-relaxes", row, `under balanced mode only the owner allows what the checks would not, and this row of the agent records ${keys.join(" ")}: record it with a row whose By is owner`);
+    for (const { row, allowed } of record.rows) {
+      if (row.byForm?.kind === "agent" && record.delegations.includes(row.byForm.ref) && allowed.length) {
+        say("decision-agent-relaxes", row, `under balanced mode only the owner allows what the checks would not, and this row of the agent records ${allowed.map(fullLine).join(" ")}: record it with a row whose By is owner`);
       }
     }
   }
@@ -182,15 +183,15 @@ export function modeAuthorized(p) {
   const invalid = unreadable(p);
   if (invalid.length) return none([`${invalid.map(settingName).join(", ")} is not valid, so whether the owner decided the mode was not checked`]);
   const record = recordedIn(p);
-  const line = canonical({ set: "autonomy", now: mode });
+  const modeLineValue = { set: "autonomy", now: mode };
   const file = p.profile.decisions?.file;
   const findings = [];
   if (!record.delegations.length) {
-    findings.push(found("mode-unauthorized", `docaxioms.json: autonomy is ${mode}, and no active decision row whose By is owner records ${line}; the mode holds only once the owner decides it: ${!p.profile.decisions ? "set decisions in docaxioms.json to a decisions file, then " : !p.isFile(p.profile.decisions.file) ? `make the decisions file ${p.profile.decisions.file}, then ` : ""}record it with a row of the owner (By: owner) whose landing copies that line into a docaxioms-allow block (onboard --guide), or, where this change set the mode, set it back (leaving a mode the base had takes the owner's new row that supersedes its delegation)`, "docaxioms.json"));
+    findings.push(found("mode-unauthorized", `docaxioms.json: autonomy is ${mode}, and no active decision row whose By is owner records ${canonical(modeLineValue)}; the mode holds only once the owner decides it: ${!p.profile.decisions ? "set decisions in docaxioms.json to a decisions file, then " : !p.isFile(p.profile.decisions.file) ? `make the decisions file ${p.profile.decisions.file}, then ` : ""}record it with a row of the owner (By: owner) whose landing copies that line into a docaxioms-allow block (onboard --guide), or, where this change set the mode, set it back (leaving a mode the base had takes the owner's new row that supersedes its delegation)`, "docaxioms.json"));
   }
-  for (const { row, keys } of record.rows.filter(({ row: one }) => explicit(one))) {
-    for (const key of keys.filter((one) => modeLine(one) && one !== line)) {
-      findings.push(found("mode-other", `${row.name}: its landing records ${key}, and the mode is ${mode}; one mode is decided at a time: supersede this row, or take that line out of its landing`, file, row.line));
+  for (const { row, allowed } of record.rows.filter(({ row: one }) => explicit(one))) {
+    for (const one of allowed.filter((entry) => modeLine(entry) && entry.key !== confirmationKey(modeLineValue))) {
+      findings.push(found("mode-other", `${row.name}: its landing records ${fullLine(one)}, and the mode is ${mode}; one mode is decided at a time: supersede this row, or take that line out of its landing`, file, row.line));
     }
   }
   return { findings, notes: [], checked: 1 + record.rows.length };
