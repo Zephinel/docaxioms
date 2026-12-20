@@ -844,3 +844,19 @@ test("a comparison with a base skips gaps under ignore", permissions, (t) => {
     assert.equal(changes.missed, null);
   } finally { chmodSync(join(root, "far"), 0o755); }
 });
+
+test("a clean checkout is not judged across gaps even under profile ignore", t => {
+  const made = fixture(t);
+  const { root, put } = made;
+  put(".gitignore", "skip/\n");
+  put("skip/a/b", "x");
+  put("skip/other", "x");
+  const warn = warningGit(t, made);
+  for (const line of ["skip: Permission denied", "skip/a: Permission denied", "skip/a/b: Permission denied", "warning: unknown"]) {
+    warn(line);
+    const p = api.project(root, { ignore: ["skip"] });
+    assert.equal(p.inCheckout("skip/a"), undefined, line);
+    if (line.startsWith("skip/a")) assert.equal(p.inCheckout("skip/other"), false);
+    assert.equal(p.inCheckout("."), true);
+  }
+});
