@@ -21,10 +21,12 @@ import { checkCommand, init, onboardingGuide, packageVersion, source, update } f
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
 import { MODES, refuseInvalid } from "../src/profile.mjs";
+import { retire } from "../src/retire.mjs";
 import { formatStart, start } from "../src/start.mjs";
 
 const USAGE = `usage:
   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
+  docaxioms retire <doc> (--successor <doc[#anchor]> | --note <text>) [--status <text>] [--apply <digest>] [--root <dir>]
   docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)...]
     --all fills only missing hashes; --file and --pin also refresh the pins they name
   docaxioms start  [--root <dir>] [--json]
@@ -327,7 +329,21 @@ try {
     process.exit(0);
   }
 
-  if (command === "start") {
+  if (command === "retire") {
+    const { positionals, values } = parseArgs({
+      args: rest, allowPositionals: true,
+      options: {
+        root: { type: "string", default: "." },
+        successor: { type: "string" },
+        note: { type: "string" },
+        status: { type: "string" },
+        apply: { type: "string" },
+      },
+    });
+    if (positionals.length !== 1) throw new Error(USAGE);
+    const { root, successor, note, status, apply } = values;
+    retire(resolve(root), { source: positionals[0], successor, note, status }, apply);
+  } else if (command === "start") {
     const { values } = parseArgs({
       args: rest,
       options: {

@@ -31,10 +31,11 @@ Each check cites its axioms in brackets. These do not go stale ([`core/AXIOMS.lo
 |---|---|
 | `check` | Runs every check; exits 1 on a failing gate. `--strict-aids` also fails on review aids; `--require-base` on a missing base; `--report` only on errors |
 | `pin` | Lists stale pins. `--relocate` fixes moves. `--write` refreshes named pins, `--all` fills missing hashes |
-| `start` | Shows uncommitted changes, the stage card, paused items and what to review. Read-only |
+| `retire <doc>` | Previews a move to history with `--successor` or `--note`. Only `--apply <digest>` writes |
+| `start` | Shows changes, stage card, paused items and review list. Read-only |
 | `impact` | Lists what to review in dependency order |
 | `garden` | Lists current descriptions, the stage card, their pins and mapped code, for the audit |
-| `init <dir>` | Sets up a project; never overwrites its files. At a terminal it asks the mode, then the docs folder; `--mode`, `--docs` answer, `-d` skips. `--core` names its folder |
+| `init <dir>` | Sets up without overwriting. Prompts for mode and docs folder unless given `--mode`, `--docs` or `-d`. `--core` names its folder |
 | `update <dir>` | Updates the pinned core. Changed axioms require `--accept-axioms`, which needs the owner's explicit word |
 | `onboard` | Read-only. Exits 1 for unfinished or failed mechanical steps. `--guide` prints [how to move](src/onboarding.md) |
 | `hooks` | Adds git hooks; [when](src/onboarding.md) |
@@ -92,7 +93,7 @@ npm run check
 |---|---|
 | [`core/`](core) | The specification projects pin: the axioms, [`GUIDE.md`](core/GUIDE.md), [`GARDEN.md`](core/GARDEN.md), and licence |
 | [`bin/docaxioms.mjs`](bin/docaxioms.mjs) | The CLI |
-| [`src/`](src) | The engine: checks, pins, gardening, hooks, `init`, `update`, `onboard` and its guide; the package's export |
+| [`src/`](src) | Engine and package exports |
 | [`templates/`](templates) | Starter documents, the `CLAUDE.md` bridge, and the profile |
 | [`test/`](test) | Tests, with seeded faults on a Python fixture |
 | [`docs/decisions.md`](docs/decisions.md) | What the owner decided about docaxioms; its ids, statuses and landings are in the check's report |

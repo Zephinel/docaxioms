@@ -1,7 +1,7 @@
 // onboard: whether a project's move to docaxioms passes mechanical acceptance. It writes nothing and keeps no
 // state: everything is read from the repository each time.
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { actualPath, agentName, check, isSourceFile, logFiles, makeMatcher, measures, there, project, reachableFrom, realPath, why } from "./check.mjs";
 import { modeTakesEffect } from "./authority.mjs";
 import { decisionRows } from "./decisions.mjs";
@@ -40,23 +40,26 @@ function fileAt(p, path) {
 
 /**
  * What one import of the file at `from` leads to: { written, path } for a file of the project, or { written, problem }.
+ * Keep the lexical project path too so a move can check its spelling and any intervening links.
  * A relative path is read from the importing file's folder. A path from a home folder (`~`, `~/`, `~user/`) leads out of
  * the project. An address (`https:`, `//`) is not a file. An `@word` that names no file is a name or a package, unless
  * it ends in `.md`.
  */
-function resolveImport(p, from, written) {
+export function resolveImport(p, from, written) {
   const markdown = /\.md$/i.test(written);
   if (/^~(?:$|[^/\\\s]*[/\\])/.test(written)) return { written, problem: "outside" };
   const target = isAbsolute(written) ? written : join(dirname(from), written);
+  const name = relative(p.root, resolve(p.root, target)).split(sep).join("/");
+  const lexical = isPath(name) ? name : undefined;
   const file = fileAt(p, target);
-  if (file !== undefined) return { written, path: file };
+  if (file !== undefined) return { written, lexical, path: file };
   // A file is a file first; then a scheme makes it an address (a drive is a path).
   if (isAddress(written)) return undefined;
   if (!markdown) return undefined;
   // Where the nearest part of it that is there really is: in the project, the file is missing; else it leads out.
   let probe = resolve(p.root, target);
   while (realPath(probe) === undefined && dirname(probe) !== probe) probe = dirname(probe);
-  return { written, problem: actual(p, probe) !== undefined ? "missing" : "outside" };
+  return { written, lexical, problem: actual(p, probe) !== undefined ? "missing" : "outside" };
 }
 
 // An import as written: `@` at the start of a line or after a space, the path up to the next space, an anchor dropped.
@@ -66,7 +69,7 @@ const WRITTEN = /(?:^|\s)@(\S+)/g;
  * Each import `file` writes, as { path, line }, each path once a line: read literally, with its code blocks and inline code
  * left out. Nothing is followed. Rows of the text that are records are the caller's to pass over, by their line.
  */
-function importSites(p, file) {
+export function importSites(p, file) {
   const sites = new Map();
   p.markdown(file).withoutAnyCode.split("\n").forEach((line, index) => {
     for (const match of line.matchAll(WRITTEN)) {
@@ -258,12 +261,11 @@ function importFailure(p, file, { written, path, problem }, fix = "remove the im
  * reads. The log, and the rows of decisions that no longer hold, are records, and are not read (A5).
  */
 function importFailures(p, replaced) {
-  const isLog = logFiles(p);
-  const isRecord = oldRows(p);
+  const isRecord = recordLines(p);
   const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
   // Also an agent file the check does not take for Markdown: a tool loads it all the same.
   const files = [...new Set([...p.currentDocs, ...p.all.filter((file) => isAgentFile(file) && !p.inHistory(file) && !p.inCore(file))])]
-    .filter((file) => !isRootBridge(file) && (isAgentFile(file) || !isLog(file)));
+    .filter((file) => !isRootBridge(file));
   return files.flatMap((file) => {
     const said = new Set();
     return importSites(p, file).filter((site) => !isRecord(file, site.line)).flatMap((site) => {
@@ -280,13 +282,20 @@ function importFailures(p, replaced) {
   });
 }
 
+export function recordLines(p) {
+  const isLog = logFiles(p);
+  const old = oldRows(p);
+  return (file, line) => p.inHistory(file) || (file === p.profile.decisions?.file
+    ? old(file, line) : !isAgentFile(file) && isLog(file));
+}
+
 /**
  * The rows of the decision table that are records: of a decision that no longer holds, or from before the table had a
  * status. What they say may name what was retired. Returns (file, line) -> whether that line is one.
  */
 function oldRows(p) {
   const { decisions } = p.profile;
-  if (!decisions || !p.isFile(decisions.file)) return () => false;
+  if (!decisions || !p.isFile(decisions.file) || (p.hasBytes && !p.hasBytes(decisions.file))) return () => false;
   const lines = new Set(decisionRows(p)
     .filter((row) => row.status === undefined || /^(superseded|withdrawn)\b/.test(row.status))
     .map((row) => row.line));
