@@ -106,6 +106,7 @@ test("each check of its own says how many objects it looked at", async () => {
     "cited sections exist": 1,
     "documents named in code exist": 1,
     "paths named in current documents exist": 1,
+    "paths named in documents and documents named in code are in a clean checkout": 2,
     "pins are valid and code pins match the current source": 2,
     "anchor pins match their passages": 0,
     "anchor pins form no cycles": 0,
