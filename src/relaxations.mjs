@@ -1,5 +1,5 @@
 // What a profile allows that the template it started from does not, and which of it the project's decisions record.
-// One difference is one line of JSON. A confirmation holds that line, so a value that changes is confirmed again.
+// One difference is one line of JSON. A change to the project's value needs a new confirmation.
 // This only reads what the repository says: it cannot tell who approved anything.
 import { baseDocuments, resolveTarget } from "./check.mjs";
 import { citing, decisionRows, pairs } from "./decisions.mjs";
@@ -14,6 +14,14 @@ const unique = (value) => [...new Set(list(value))].sort();
 export const canonical = (value) => JSON.stringify(value, (_, one) => (one && typeof one === "object" && !Array.isArray(one)
   ? Object.fromEntries(Object.entries(one).sort(([a], [b]) => (a < b ? -1 : 1)))
   : one));
+
+// A template upgrade leaves a confirmation in force (AD-16). Keep the field's presence so a malformed line cannot match.
+// For entries and pathPrefixes, now is null on removal and only template identifies the removed member.
+export function confirmationKey(line) {
+  if (!Object.hasOwn(line, "template") || line.set === "entries" || line.set === "pathPrefixes") return canonical(line);
+  return canonical({ ...line, template: null });
+}
+
 const same = (a, b) => canonical(a) === canonical(b);
 const difference = (set, template, now, files) => ({ set, ...(files !== undefined && { files }), template, now });
 const allowed = (set, now, files) => ({ set, ...(files !== undefined && { files }), now });
@@ -172,7 +180,7 @@ export function stricter(template, now) {
 
 /**
  * The lines of the `docaxioms-allow` blocks under the heading `anchor` of `document`, before the next heading, when
- * that stretch mentions the decision `name`: { lines: [{ key (canonical), written }], notes }. The notes say why
+ * that stretch mentions the decision `name`: { lines: [{ key (confirmationKey), line, written }], notes }. The notes say why
  * blocks there are not read.
  */
 function allowLines(document, anchor, name, target) {
@@ -187,7 +195,7 @@ function allowLines(document, anchor, name, target) {
   const notes = [];
   for (const written of section.blocks.flatMap((block) => block.split("\n")).map((one) => one.trim()).filter(Boolean)) {
     const line = parsed(written);
-    if (typeof line?.set === "string") lines.push({ key: canonical(line), written });
+    if (typeof line?.set === "string") lines.push({ key: confirmationKey(line), line, written });
     else notes.push(`${name}: in its ${BLOCK} block, this is not a line onboard prints: ${written}`);
   }
   return { lines, notes };
@@ -195,7 +203,7 @@ function allowLines(document, anchor, name, target) {
 
 /**
  * The lines a row of the base recorded in the base tree: those under its landing there, read as `allowLines` reads
- * them, from the base's decisions file; none when it was not active. A set of canonical lines. `inBase` tells whether
+ * them, from the base's decisions file; none when it was not active. A set of confirmation keys. `inBase` tells whether
  * a document is in the base tree, and `atBase` reads it.
  */
 function heldAtBase(p, baseline, row, atBase, inBase) {
@@ -225,7 +233,7 @@ export function baseDelegations(p, baseline, mode, rows) {
   const renamed = new Set(Object.values(was.init?.replaced ?? {}));
   const current = new Set(baseDocuments(baseline.files(), was).filter((file) => !renamed.has(file)));
   const inBase = (path) => current.has(path);
-  const line = canonical({ set: "autonomy", now: mode });
+  const line = confirmationKey({ set: "autonomy", now: mode });
   return rows.filter((row) => row.byForm?.kind === "owner" && row.byForm.explicit
     && heldAtBase(p, baseline, row, atBase, inBase).has(line));
 }
@@ -239,10 +247,11 @@ export function baseDelegations(p, baseline, mode, rows) {
  * does, but a mode line (`{"set":"autonomy",…}`) only from a row whose By is written `owner`; a row of the agent only
  * under delegated mode and when the decision it names is a delegation for that mode; a row whose By is of no form
  * records nothing. A delegation for a mode is an active row whose By is written `owner` and that records
- * `{"set":"autonomy","now":<mode>}`. Paths are compared as `identity` gives them. Returns { lines: canonical line ->
+ * `{"set":"autonomy","now":<mode>}`. Paths are compared as `identity` gives them. Returns { lines: confirmation key ->
  * ids, notes, rows, delegations, mode, holders }: `rows` is each active row with the lines it would record by its place
- * (`keys`, canonical) whoever made it, `delegations` the names of the delegations for the current mode (`mode`, the
- * profile's `autonomy`, direct when not set), `holders` each recorded line's rows.
+ * (`allowed`, one entry from `allowLines` per confirmation key) whoever made it, `delegations` the names of the
+ * delegations for the current mode (`mode`, the profile's `autonomy`, direct when not set),
+ * `holders` rows by confirmation key.
  */
 export function recorded(p, moving, identity) {
   const lines = new Map();
@@ -265,7 +274,7 @@ export function recorded(p, moving, identity) {
     const { name, status, landingTargets = [] } = row;
     if (status !== "active") continue;
     const held = paired.has(row) ? heldAtBase(p, baseline, paired.get(row), atBase, inBase) : undefined;
-    const keys = new Set();
+    const allowed = new Map();
     for (const target of landingTargets) {
       const where = p.targetOf(decisions.file, target);
       if (!where?.anchor || where.outside || !where.path.endsWith(".md") || !p.isFile(where.path)) continue;
@@ -274,22 +283,22 @@ export function recorded(p, moving, identity) {
       if (held) unheld.push({ name, target, lines: found.lines.filter(({ key }) => !held.has(key)) });
       if (!current.has(path) || moving.has(path)) continue;
       notes.push(...found.notes);
-      for (const { key } of found.lines) if (!held || held.has(key)) keys.add(key);
+      for (const line of found.lines) if (!held || held.has(line.key)) allowed.set(line.key, line);
     }
-    active.push({ row, keys: [...keys] });
+    active.push({ row, allowed: [...allowed.values()] });
   }
-  const modeLine = (key) => JSON.parse(key).set === "autonomy";
   const explicit = (row) => row.byForm?.kind === "owner" && row.byForm.explicit;
+  const modeKey = confirmationKey({ set: "autonomy", now: mode });
   const delegations = active
-    .filter(({ row, keys }) => explicit(row) && keys.includes(canonical({ set: "autonomy", now: mode })) && mode !== "direct")
+    .filter(({ row, allowed }) => explicit(row) && allowed.some(({ key }) => key === modeKey) && mode !== "direct")
     .map(({ row }) => row.name);
-  const records = ({ row }, key) => (row.byForm?.kind === "owner" && (explicit(row) || !modeLine(key)))
-    || (row.byForm?.kind === "agent" && !modeLine(key) && mode === "delegated" && delegations.includes(row.byForm.ref));
+  const records = ({ row }, line) => (row.byForm?.kind === "owner" && (explicit(row) || line.set !== "autonomy"))
+    || (row.byForm?.kind === "agent" && line.set !== "autonomy" && mode === "delegated" && delegations.includes(row.byForm.ref));
   // The rows that record each line, apart from their names, which two rows may share.
   const holders = new Map();
   for (const one of active) {
-    for (const key of one.keys) {
-      if (!records(one, key)) continue;
+    for (const { key, line } of one.allowed) {
+      if (!records(one, line)) continue;
       lines.set(key, (lines.get(key) ?? new Set()).add(one.row.name));
       holders.set(key, [...(holders.get(key) ?? []), one.row]);
     }
@@ -318,14 +327,15 @@ export function relaxations(p, moving, identity) {
   const by = new Set();
   let count = 0;
   for (const one of differences(template, p.profile)) {
-    const ids = found.lines.get(canonical(one));
+    const key = confirmationKey(one);
+    const ids = found.lines.get(key);
     if (!ids) {
       pending.push(JSON.stringify(one));
       continue;
     }
     count += 1;
     for (const id of ids) by.add(id);
-    const rows = found.holders.get(canonical(one));
+    const rows = found.holders.get(key);
     const decisions = rows.map((row) => ({ name: row.name, by: row.byText })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     recordedLines.push({ line: JSON.stringify(one), decisions, agent: rows.some((row) => row.byForm?.kind === "agent") });
   }

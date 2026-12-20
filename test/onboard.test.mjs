@@ -482,6 +482,27 @@ inProject("a template budget holds when one rule over the same files is at least
   assert.deepEqual(await after([two[1], two[0], two[2]]), one);
 });
 
+inProject("a template upgrade keeps confirmations for unchanged settings, including removed budgets and roles", async ({ root, read, write, run, set }) => {
+  init(root, null);
+  set((p) => {
+    p.card.maxLines = 60;
+    delete p.budgets;
+    p.reachable = "^docs/";
+    delete p.research;
+  });
+  const old = (await run()).pending.map((line) => {
+    const one = JSON.parse(line);
+    return JSON.stringify({ ...one, template: {
+      "card.maxLines": 40, budgets: { maxLines: 90 }, reachable: "^old/", research: { dir: "old" },
+    }[one.set] });
+  });
+  write("docs/decisions.md", `${read("docs/decisions.md").trimEnd()}\n| D-1 | Limits | Looser | active | [here](README.md#limits) | owner |\n`);
+  write("docs/README.md", `${read("docs/README.md")}\n## Limits\n\nD-1 allows these.\n\n\`\`\`docaxioms-allow\n${old.join("\n")}\n\`\`\`\n`);
+  assert.deepEqual((await run()).pending, []);
+  set((p) => { p.card.maxLines = 61; });
+  assert.deepEqual((await run()).pending.map(JSON.parse), [{ set: "card.maxLines", template: 45, now: 61 }]);
+});
+
 inProject("a confirmation is an active decision that links to a section holding the lines", async ({ root, read, write, run, set }) => {
   init(root, null);
   set((p) => { p.card.maxLines = 60; p.ignore = ["vendor"]; });
@@ -498,6 +519,9 @@ inProject("a confirmation is an active decision that links to a section holding 
     const { pending, recorded, failing } = await run();
     return { pending, recorded, failing: codes({ failing }) };
   };
+
+  decide("active", "allowed.md#limits", section(block('{"set":"card.maxLines","now":60}')));
+  assert.deepEqual((await left()).pending, [card, ignore]);
 
   // Keys in another order and spaces between them name the same thing.
   const respelt = `{ "now": 60, "template": 45, "set": "card.maxLines" }`;
