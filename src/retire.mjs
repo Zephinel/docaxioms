@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { basename, dirname, join, posix, relative as relativePath, resolve as absolute, sep } from "node:path";
+import { decodeString } from "micromark-util-decode-string";
 import { findBase, readBaseline } from "./baseline.mjs";
 import { agentName, comparisonBases, ignoredBy, ignoredFolders, logFiles, openItems, openStatus, pathsInCode, pathsInDocuments } from "./check.mjs";
 import { decisionRows, rowTargets, statusForm } from "./decisions.mjs";
@@ -18,6 +19,7 @@ const lineAt = (text, at) => text.slice(0, at).split("\n").length;
 const destination = (profile, source) => profile.history && posix.join(profile.history.dir, basename(source));
 const codeFile = (profile, file) => profile.codeExtensions?.some(ext => file.endsWith(ext));
 const folded = file => file.normalize("NFC").toLowerCase();
+const occupies = (file, wanted) => folded(file) === wanted || folded(file).startsWith(wanted + "/");
 const fields = output => output.split("\0").filter(Boolean);
 
 export function snapshot(root, { source, note, status }) {
@@ -82,8 +84,15 @@ export function snapshot(root, { source, note, status }) {
   }
   const revision = query("rev-parse", "--verify", "HEAD").trim();
   const skip = ignoredBy(profile);
-  const head = fields(query("ls-tree", "-r", "-z", "HEAD", "--", ".")).filter(row => !skip(nameOf(row)));
-  const index = fields(query("ls-files", "-v", "--stage", "-z")).filter(row => !skip(nameOf(row)));
+  const taken = new Set();
+  const wanted = target && folded(target);
+  function inScope(row) {
+    const file = nameOf(row);
+    if (wanted && occupies(file, wanted)) taken.add(file);
+    return !skip(file);
+  }
+  const head = fields(query("ls-tree", "-r", "-z", "HEAD", "--", ".")).filter(inScope);
+  const index = fields(query("ls-files", "-v", "--stage", "-z")).filter(inScope);
   for (const row of index) if (/^..160000 /.test(row)) modules.add(nameOf(row));
   const exclude = [...modules].map(file => `:(exclude,literal)${file}`);
   for (const name of ignoredFolders(profile)) {
@@ -160,7 +169,15 @@ export function snapshot(root, { source, note, status }) {
     }
     return file;
   }
+  const linkedEntries = new Set();
   for (const file of listed) if (entries.get(file)?.type === "link") resolve(file);
+  for (const row of index) {
+    const file = nameOf(row);
+    if (entries.get(file)?.type !== "link" || (!agentName(file) && !profile.entries?.includes(file))) continue;
+    const dest = resolve(file);
+    if (!listed.has(dest) || !load(dest)) errors.push(`${file}:1: cannot read the linked project entry`);
+    else linkedEntries.add(dest);
+  }
   const isLog = logFiles({ profile }, file => entries.has(file));
   const { targetOf } = documentView({ all: [], inside: () => true }, profile);
   function targets(file, text) {
@@ -191,9 +208,9 @@ export function snapshot(root, { source, note, status }) {
     } else if (codeFile(profile, file)) load(file);
   }
   if (target) targets(target, [profile.history.banner, note, status].join("\n\n"));
-  const s = { root, source, project, errors, raw, profile, entries, bytes, all, gitDir, dev, base, mappingBases, notes, revision, head, index, changes, ignored, blocked };
+  const s = { root, source, project, errors, raw, profile, entries, bytes, all, gitDir, dev, base, mappingBases, notes, revision, head, index, taken: [...taken], changes, ignored, blocked };
   const p = view({ ...s, aliases });
-  s.written = writtenPaths({ ...p, root }, resolve, source, read);
+  s.written = writtenPaths({ ...p, root }, resolve, source, read, linkedEntries);
   for (const { lexical } of s.written) resolve(lexical);
   s.aliases = [...aliases];
   s.absent = [...facts].filter(([, fact]) => fact.type === "missing").map(([file]) => file);
@@ -329,11 +346,9 @@ function checkInputs(s, p, source, target, refuse) {
   if (!target) return [];
   if (s.ignored || ignored(target) || target.split("/").some(part => part.toLowerCase() === ".git")) refuse(target, 1, "remove the ignore rule first");
   const dirs = [];
-  const names = new Set([...entries.keys(), ...s.index.map(nameOf), ...s.head.map(nameOf)]);
   const wanted = folded(target);
-  for (const name of names) {
-    const lower = folded(name);
-    if (lower === wanted || lower.startsWith(wanted + "/")) refuse(name, 1, `${target} is taken`);
+  for (const name of new Set([...entries.keys(), ...s.taken])) {
+    if (occupies(name, wanted)) refuse(name, 1, `${target} is taken`);
   }
   for (let dir = dirname(target); dir !== "."; dir = dirname(dir)) {
     const entry = entries.get(dir);
@@ -343,6 +358,8 @@ function checkInputs(s, p, source, target, refuse) {
   return dirs;
 }
 
+const addressOf = url => url.split(/[?#]/)[0];
+const suffix = url => url.slice(addressOf(url).length);
 const encode = path => path.split("/").map(part => encodeURIComponent(part).replaceAll("(", "%28").replaceAll(")", "%29")).join("/");
 const relative = (from, to) => posix.relative(posix.dirname(from), to) || ".";
 
@@ -433,7 +450,7 @@ function referenceEdits(p, refs, options, target, edit, kept, refuse) {
       else stop("remove or update this pin first");
       continue;
     }
-    if (!here && !p.inHistory(file) && !isLog(file) && !ref.used) {
+    if (!here && !p.inHistory(file) && (file === decisions?.file || !isLog(file)) && !ref.used) {
       const row = file === decisions?.file && rows.get(line);
       const kind = row && statusForm(row.status ?? "", decisions.id)?.kind;
       if (!row || (row.status && !["superseded", "withdrawn"].includes(kind))) {
@@ -442,7 +459,7 @@ function referenceEdits(p, refs, options, target, edit, kept, refuse) {
         continue;
       }
     }
-    const address = url.split(/[?#]/)[0];
+    const address = addressOf(url);
     if (html && here && path && address && !address.startsWith("/")) { stop("update this HTML target by hand"); continue; }
     if (valid === false) { keep("already broken"); continue; }
     if (here && (pin ? !/^\.\.?\//.test(pin.rawPath) : !path || !address || (address.startsWith("/") && !incoming))) {
@@ -450,10 +467,13 @@ function referenceEdits(p, refs, options, target, edit, kept, refuse) {
       continue;
     }
     if (html || start === undefined) { stop("update this target by hand"); continue; }
+    const written = p.read(file).slice(start, end);
+    const part = pin ? written : addressOf(written);
+    if (!pin && decodeString(part) !== address) { stop("update this target by hand"); continue; }
     const next = relative(here ? target : file, incoming ? target : path);
     const value = pin ? (/^\.\.?\//.test(next) ? next : "./" + next)
-      : (address.startsWith("/") ? "/" + encode(target) : encode(next)) + url.slice(address.length);
-    if (p.read(file).slice(start, end) !== value) edit(file, start, end, value);
+      : address.startsWith("/") ? "/" + encode(target) : encode(next);
+    if (part !== value) edit(file, start, end, value + written.slice(part.length));
     else keep("unchanged");
   }
   for (const { file, line, path, lexical } of p.written) {
@@ -463,11 +483,11 @@ function referenceEdits(p, refs, options, target, edit, kept, refuse) {
   }
 }
 
-function writtenPaths(p, resolve, source, read) {
+function writtenPaths(p, resolve, source, read, linkedEntries) {
   const paths = [...pathsInCode(p, resolve), ...pathsInDocuments(p)]
     .filter(site => site.file !== source)
     .map(site => ({ ...site, lexical: site.lexical ?? site.path }));
-  for (const file of p.all.filter(file => p.currentName(file) || agentName(file) || p.profile.entries?.includes(file))) {
+  for (const file of p.all.filter(file => linkedEntries.has(file) || p.currentName(file) || agentName(file) || p.profile.entries?.includes(file))) {
     for (const { path, line } of importSites(p, file)) {
       const one = read(file, () => resolveImport(p, file, path));
       if (!one || one.problem === "outside") continue;
@@ -479,7 +499,7 @@ function writtenPaths(p, resolve, source, read) {
 }
 
 // Pair both the use and its definition. A replacement consumes its old offsets, an insertion shifts them.
-function accept(before, after, refs, changes, source, target, successor, refuse) {
+function accept(before, after, refs, changes, source, target, successor, bannerEnd, refuse) {
   const moved = file => file === source ? target : file;
   function offset(file, at) {
     if (at === undefined) return;
@@ -504,20 +524,30 @@ function accept(before, after, refs, changes, source, target, successor, refuse)
         old.image !== now.image || offset(file, old.owner) !== now.owner ||
         (valid === undefined && file !== source && now.url !== url) ||
         (valid === false ? now.valid !== false || now.url !== url : now.valid !== valid || now.path !== moved(path) ||
-          old.anchor !== now.anchor || offset(old.doc, old.place) !== now.place ||
+          (!pin && suffix(url) !== suffix(now.url)) || offset(old.doc, old.place) !== now.place ||
           (pin && (pin.anchor !== now.pin.anchor || pin.hash !== now.pin.hash ||
             pin.startLine !== now.pin.startLine || pin.endLine !== now.pin.endLine)))) {
       refuse(file, line, `the move would change or lose this reference: ${url}`);
     }
   }
-  let linked = !successor;
+  const md = after.markdown(target);
+  md.lines.slice(0, 12).forEach((line, index) => {
+    if (openStatus.test(line)) refuse(target, index + 1, "remove the open status");
+  });
   for (const ref of remaining.values()) {
     const added = ref.file === target && changes.get(source)?.some(change => change.insert &&
       ref.at >= change.after && ref.at < change.after + change.value.length);
     if (!added || ref.issue || !ref.valid) refuse(ref.file, ref.line, ref.issue ?? `check the new reference: ${ref.url}`);
-    if (added && successor && ref.path === successor.split("#")[0] && !ref.pin && !ref.image && !ref.definition) linked = true;
   }
-  if (!linked) refuse(target, 1, "make sure the banner shows the successor link");
+  if (successor) {
+    const [path, anchor] = successor.split("#");
+    const at = bannerEnd + 1;
+    const link = remaining.get(key(target, at));
+    const place = anchor && before.currentDocs.includes(path) ? before.place(path, anchor) : undefined;
+    if (!link || link.pin || link.image || link.definition || link.path !== path || link.place !== offset(path, place)) {
+      refuse(target, lineAt(md.text, at), "make sure the banner shows the successor link to the requested passage");
+    }
+  }
   for (const file of before.all.filter(file => file.endsWith(".md"))) {
     const md = after.markdown(moved(file));
     for (const { name, line, at } of before.markdown(file).anchors) {
@@ -600,7 +630,7 @@ export function plan(s, options) {
   if (lineAt(created.next.toString(), bannerEnd) > 10) refuse(source, banner.line, "put the title earlier so the banner fits in ten lines");
   if (s.blocked) return result;
   const after = view(s, operations);
-  accept(p, after, refs, changes, source, target, successor, refuse);
+  accept(p, after, refs, changes, source, target, successor, bannerEnd, refuse);
   if (!refusals.length) {
     // Only existence and kind bind a path outside the project, except for the destination filesystem.
     const paths = [...entries].map(([file, entry]) => [file, s.project.has(file) ? entry : { type: entry.type }]);
