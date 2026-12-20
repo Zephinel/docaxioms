@@ -261,12 +261,11 @@ function importFailure(p, file, { written, path, problem }, fix = "remove the im
  * reads. The log, and the rows of decisions that no longer hold, are records, and are not read (A5).
  */
 function importFailures(p, replaced) {
-  const isLog = logFiles(p);
-  const isRecord = oldRows(p);
+  const isRecord = recordLines(p);
   const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
   // Also an agent file the check does not take for Markdown: a tool loads it all the same.
   const files = [...new Set([...p.currentDocs, ...p.all.filter((file) => isAgentFile(file) && !p.inHistory(file) && !p.inCore(file))])]
-    .filter((file) => !isRootBridge(file) && (isAgentFile(file) || !isLog(file)));
+    .filter((file) => !isRootBridge(file));
   return files.flatMap((file) => {
     const said = new Set();
     return importSites(p, file).filter((site) => !isRecord(file, site.line)).flatMap((site) => {
@@ -283,13 +282,20 @@ function importFailures(p, replaced) {
   });
 }
 
+export function recordLines(p) {
+  const isLog = logFiles(p);
+  const old = oldRows(p);
+  return (file, line) => p.inHistory(file) || (file === p.profile.decisions?.file
+    ? old(file, line) : !isAgentFile(file) && isLog(file));
+}
+
 /**
  * The rows of the decision table that are records: of a decision that no longer holds, or from before the table had a
  * status. What they say may name what was retired. Returns (file, line) -> whether that line is one.
  */
 function oldRows(p) {
   const { decisions } = p.profile;
-  if (!decisions || !p.isFile(decisions.file)) return () => false;
+  if (!decisions || !p.isFile(decisions.file) || (p.hasBytes && !p.hasBytes(decisions.file))) return () => false;
   const lines = new Set(decisionRows(p)
     .filter((row) => row.status === undefined || /^(superseded|withdrawn)\b/.test(row.status))
     .map((row) => row.line));
