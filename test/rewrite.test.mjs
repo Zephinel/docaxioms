@@ -12,7 +12,7 @@ import { parseMarkdown } from "../src/markdown.mjs";
 
 const DECISIONS = "a decision row of the base keeps what was asked and decided, and its status only moves forward";
 const LOG = "a log keeps its head and its earlier records, adding new ones after or before them";
-const LANDING = "a decision links to where it landed, and that passage mentions it";
+const LANDING = "a decision links, while active or partly superseded, to a passage outside history that mentions it";
 
 const PROFILE = {
   entries: ["README.md"],

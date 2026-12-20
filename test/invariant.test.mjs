@@ -1,5 +1,5 @@
 // Invariant A (mode-agreed §3): every current document of the base is still read, or retired into history; and the
-// core version of the base is kept and does not go down. Both are aids until `retire` lands.
+// core version of the base is kept and does not go down.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -50,7 +50,7 @@ async function run(change = () => {}, options = {}) {
     const pick = (name) => {
       const one = results.find((result) => result.name === name);
       assert.deepEqual(one.errors, []);
-      assert.equal(one.level, "aid");
+      assert.equal(one.level, name === KEPT || (name === VERSION && profile.autonomy && profile.autonomy !== "direct") ? "gate" : "aid");
       return { codes: one.findings.map((finding) => `${finding.code} ${finding.file}`), notes: one.notes, checked: one.checked };
     };
     const kept = pick(KEPT);
@@ -123,15 +123,26 @@ test("the base's own profile says which files were current documents", async () 
   assert.deepEqual(kept.codes, []);
 });
 
-test("in a first onboarding the current profile says which files were current documents, and a file init renamed is kept under its new name", async () => {
-  const profile = { ...PROFILE, init: { docs: "docs", replaced: { "docs/b.md": "docs/b.transition.md" } } };
+test("losing a current document fails in every mode", async () => {
+  for (const autonomy of ["direct", "balanced", "delegated"]) {
+    const { kept } = await run(({ drop }) => { drop("docs/a.md"); return { ...PROFILE, autonomy, ignore: ["docs/b.md"] }; });
+    assert.deepEqual(kept.codes, ["current-doc-deleted docs/a.md", "current-doc-unread docs/b.md"]);
+  }
+});
+
+test("a first onboarding cannot establish which documents were current", async () => {
+  const { kept } = await run(({ drop }) => { drop("docs/a.md"); return PROFILE; }, { base: undefined });
+  assert.deepEqual([kept.codes, kept.checked], [[], 0]);
+  assert.match(kept.notes.join("\n"), /first onboarding/);
+});
+
+test("a file init renamed is kept under its new name", async () => {
   const { kept } = await run(({ drop, put }) => {
     drop("docs/b.md");
     put("docs/b.transition.md", "# B\n");
-    drop("docs/a.md");
-    return profile;
-  }, { base: undefined });
-  assert.deepEqual(kept.codes, ["current-doc-deleted docs/a.md"]);
+    return { ...PROFILE, init: { docs: "docs", replaced: { "docs/b.md": "docs/b.transition.md" } } };
+  });
+  assert.deepEqual(kept.codes, []);
 });
 
 test("without a baseline nothing is compared, and the note says why", async () => {
@@ -238,9 +249,18 @@ test("a core version set to null, or a core set to null, is removed; a core that
   assert.equal((await run(() => base, { base })).version.checked, 1);
 });
 
-test("a base profile that is not usable: the current profile says which were current documents", async () => {
-  const { kept } = await run(({ drop }) => { drop("docs/a.md"); return PROFILE; }, { base: undefined, files: { "docaxioms.json": "{ broken" } });
-  assert.deepEqual(kept.codes, ["current-doc-deleted docs/a.md"]);
+test("an unusable base profile cannot prove a deletion, even with an older usable profile", async () => {
+  for (const older of [false, true]) {
+    const { kept } = await run(({ drop, put, git }) => {
+      put("docaxioms.json", "{ broken");
+      git("commit", "-qam", "broken profile");
+      git("branch", "-f", "main", "HEAD");
+      drop("docs/a.md");
+      return PROFILE;
+    }, { base: older ? PROFILE : { ignore: 1 } });
+    assert.deepEqual([kept.codes, kept.checked], [[], 0]);
+    assert.match(kept.notes.join("\n"), /not usable/);
+  }
 });
 
 test("notes about the base's decision rows are not this check's", async () => {
@@ -273,7 +293,6 @@ test("an agent file made into a link that a tool still loads is still read", asy
 test("a base profile that is not usable is said in the notes of both checks", async () => {
   const { kept, version } = await run(() => PROFILE, { base: undefined, files: { "docaxioms.json": "{ broken" } });
   for (const one of [kept, version]) assert.match(one.notes.join("\n"), /docaxioms\.json at the base is not usable/);
-  assert.match(kept.notes.join("\n"), /the base's docaxioms\.json is not usable, so the current profile says which of its files were current documents/);
 });
 
 test("a base that sets no core.version is said in the note", async () => {
@@ -320,9 +339,61 @@ test("a README.md retired as README.project.md, as the onboarding guide says, is
   assert.deepEqual(kept.codes, []);
 });
 
-test("a known limit, judged by name: one retired file of a name covers every document of that name", async () => {
-  const { kept } = await run(({ drop, put }) => { drop("api/README.md"); drop("cli/README.md"); put("docs/old/2026/README.md", "# API\n\nOLD\n"); }, { files: { "api/README.md": "# API\n", "cli/README.md": "# CLI\n" } });
-  assert.deepEqual(kept.codes, []);
+test("a sparse checkout leaves a note for the absent document and still checks ordinary deletions", async () => {
+  const { kept } = await run(({ git, drop }) => {
+    git("sparse-checkout", "set", "--cone", "docs");
+    drop("docs/a.md");
+  }, { files: { "api/design.md": "# API\n" } });
+  assert.deepEqual(kept.codes, ["current-doc-deleted docs/a.md"]);
+  assert.match(kept.notes.join("\n"), /api\/design\.md.*not checked out.*not compared/);
+  assert.equal(kept.checked, 5);
+});
+
+test("one retirement for two documents reports the shortfall without choosing a path", async () => {
+  const files = { "api/design.md": "# API\n", "cli/design.md": "# CLI\n" };
+  const change = ({ drop, put }) => {
+    drop("api/design.md");
+    drop("cli/design.md");
+    put("docs/old/api/design.md", "# API\n\nOLD\n");
+  };
+  const { kept, messages } = await run(change, { files });
+  assert.deepEqual(kept.codes, ["current-doc-deleted undefined"]);
+  assert.match(messages[0], /api\/design\.md.*cli\/design\.md.*short by 1.*not known which/);
+  const three = await run((project) => {
+    change(project);
+    project.drop("web/design.md");
+  }, { files: { ...files, "web/design.md": "# Web\n" } });
+  assert.deepEqual(three.kept.codes, ["current-doc-deleted undefined"]);
+  assert.match(three.messages[0], /api\/design\.md.*cli\/design\.md.*web\/design\.md.*short by 2/);
+  const both = await run((project) => {
+    change(project);
+    project.put("docs/old/cli/design.md", "# CLI\n\nOLD\n");
+  }, { files });
+  assert.deepEqual(both.kept.codes, []);
+});
+
+test("a README.project.md retirement can count under either name, once", async () => {
+  const files = { "cli/README.project.md": "# CLI\n" };
+  const change = ({ drop, put }) => {
+    drop("README.md");
+    drop("cli/README.project.md");
+    put("docs/old/README.project.md", "# CLI\n\nOLD\n");
+  };
+  const one = await run(change, { files });
+  assert.deepEqual(one.kept.codes, ["current-doc-deleted undefined"]);
+  assert.match(one.messages[0], /README\.md.*cli\/README\.project\.md/);
+  const original = await run(({ drop, put }) => {
+    drop("README.md");
+    drop("cli/README.project.md");
+    put("docs/old/README.md", "# P\n\nOLD\n");
+  }, { files });
+  assert.deepEqual(original.kept.codes, ["current-doc-deleted undefined"]);
+  assert.match(original.messages[0], /README\.md.*cli\/README\.project\.md.*short by 1.*with the banner, or put it back/);
+  const both = await run((project) => {
+    change(project);
+    project.put("docs/old/README.md", "# P\n\nOLD\n");
+  }, { files });
+  assert.deepEqual(both.kept.codes, []);
 });
 
 test("the root CLAUDE.md holds no document: deleted, or a folder or a link now, it is no finding", async () => {
@@ -343,7 +414,7 @@ test("the current ignore or core not valid is unknown, also when the base's prof
 
 test("a first onboarding says so in both checks", async () => {
   const { kept, version } = await run(() => PROFILE, { base: undefined });
-  assert.match(kept.notes.join("\n"), /the current profile says which of its files were current documents/);
+  assert.match(kept.notes.join("\n"), /first onboarding/);
   assert.deepEqual(version.notes, ["the base has no docaxioms.json, so there is no core version to keep"]);
 });
 
