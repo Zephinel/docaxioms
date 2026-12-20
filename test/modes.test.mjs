@@ -582,17 +582,20 @@ test("N accepts a base decision with an earlier template value even when its lan
 });
 
 test("a removed member and the presence of template are part of a confirmation", async () => {
-  const out = await run(() => ({ ...PROFILE, entries: ["AGENTS.md"], pathPrefixes: ["src/"] }), {
-    files: { "docs/design.md": design().replace(block(MODE("delegated")), block(
-      '{"set":"autonomy","template":null,"now":"delegated"}',
-      '{"set":"entries","template":"AGENTS.md","now":null}',
-      '{"set":"pathPrefixes","template":"src/","now":null}',
-    )) },
+  const removed = ['{"set":"entries","template":"README.md","now":null}', '{"set":"pathPrefixes","template":"docs/","now":null}'];
+  const pendingWith = (...lines) => run(() => ({ ...PROFILE, entries: ["AGENTS.md"], pathPrefixes: ["src/"] }), {
+    files: { "docs/design.md": design().replace(block(MODE("delegated")), block(...lines)) },
     withOnboard: true,
   });
+  const right = await pendingWith(MODE("delegated"), ...removed);
+  for (const line of removed) assert.ok(!right.onboard.pending.includes(line), line);
+  const out = await pendingWith(
+    '{"set":"autonomy","template":null,"now":"delegated"}',
+    '{"set":"entries","template":"AGENTS.md","now":null}',
+    '{"set":"pathPrefixes","template":"src/","now":null}',
+  );
   assert.ok(out.onboard.pending.includes(MODE("delegated")));
-  assert.ok(out.onboard.pending.includes('{"set":"entries","template":"README.md","now":null}'));
-  assert.ok(out.onboard.pending.includes('{"set":"pathPrefixes","template":"docs/","now":null}'));
+  for (const line of removed) assert.ok(out.onboard.pending.includes(line), line);
 });
 
 test("N under delegated: a row of the base does not record a line put under its landing in this change", async () => {
