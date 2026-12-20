@@ -212,14 +212,9 @@ function toRename(project, plan, targets) {
     .map(({ to }) => [to, aside(to)]));
   // The new names are places to write too: a link, or a name that differs only in case, stops it.
   preflight(project, [...targets, ...renames.values()]);
-  const repository = renames.size > 0 && inGitRepo(project);
   for (const [from, to] of renames) {
     if (!lstatSync(join(project, from)).isFile()) stop(`${from} is not a file, so it cannot make room for the template`);
     if (exists(join(project, to))) stop(`${to} already exists: move it first, so that ${from} can be renamed to it`);
-    // Renaming an ignored file would let it be committed; an ignored new name would take it out of git and the check.
-    for (const path of repository ? [from, to] : []) {
-      if (git(project, ["check-ignore", "-q", "--", path], [0, 1]).status === 0) stop(`${path} is ignored by git, so init would not rename ${from} to ${to}`);
-    }
   }
   return renames;
 }
@@ -391,7 +386,8 @@ export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0]
     }
   };
   list(join(HERE, "templates"), "", "", true);
-  const targets = [...plan.map((one) => one.to), ...[...CORE(), ATTRIBUTES_FILE].map((name) => `${dir}/${name}`), "docaxioms.json"];
+  const required = [...CORE(), ATTRIBUTES_FILE].map((name) => `${dir}/${name}`);
+  const targets = [...plan.map((one) => one.to), ...required, "docaxioms.json"];
   preflight(project, targets);
   const renames = toRename(project, plan, targets);
   // Everything to be written is worked out before anything is.
@@ -410,6 +406,16 @@ export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0]
     if (rel === "CLAUDE.md" && renames.has(to)) data += `@${renames.get(to)}\n`;
     return { to, data };
   });
+  if (inGitRepo(project)) {
+    // A template takes each old name. Check the new names too, but leave kept records alone.
+    const writes = [...templates.map(({ to }) => to), ...renames.values(), ...required, "docaxioms.json"];
+    const { out } = git(project, ["check-ignore", "--stdin", "-z"], [0, 1], writes.join("\0") + "\0");
+    const ignored = out.split("\0").filter(Boolean);
+    if (ignored.length) {
+      const more = ignored.length > 3 ? ` and ${ignored.length - 3} more` : "";
+      stop(`ignored by git: ${ignored.slice(0, 3).join(", ")}${more}. Change the ignore rules. Run git check-ignore -v <path> in the project's folder to find the rule. It may be global on this machine.`);
+    }
+  }
   const specification = CORE().map((name) => ({ name, data: readFileSync(join(HERE, "core", name)) }));
   const record = { docs: folder, ...(renames.size ? { replaced: Object.fromEntries(renames) } : {}) };
   // Only the mode is written: the decision that lets it take effect is the owner's to record. Direct is the default.
