@@ -16,7 +16,7 @@ npx --no-install docaxioms init . -d   # -d: defaults: direct, documents in docs
 npx --no-install docaxioms check
 ```
 
-`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and starter documents, among them `CLAUDE.md` importing `AGENTS.md`. Your own entry, card, index or plan becomes `.project.md`, read first; records stay. Documents default to `docs/` (`--docs <folder>` to change it). A new profile caps every `AGENTS.md` and `CLAUDE.md`, and wants reachable the documents of any `docs/` or folder named like yours, save the rest of a root `docs/`. `check` prints one line per check, for example after a broken link:
+`init` writes `docaxioms/` (the pinned specification, kept LF by its own `.gitattributes`), `docaxioms.json` (the profile) and starter documents, among them `CLAUDE.md` importing `AGENTS.md`. Your own entry, bridge, card, index or plan becomes `.project.md`, read first; records stay. Documents default to `docs/` (`--docs <folder>` to change it). A new profile caps every `AGENTS.md` and `CLAUDE.md`, and wants reachable the documents of any `docs/` or folder named like yours, save the rest of a root `docs/`. `check` prints one line per check, for example after a broken link:
 
 ```text
 ok   core files are the pinned version (A4, A6)
@@ -30,7 +30,7 @@ Each check cites its axioms in brackets. These do not go stale ([`core/AXIOMS.lo
 | Command | What it does |
 |---|---|
 | `check` | Runs every check; exits 1 on a failing gate. `--strict-aids` also fails on review aids; `--require-base` on a missing base; `--report` only on errors |
-| `pin` | Lists stale pins. `--relocate` fixes moves. `--write` refreshes named pins, `--all` fills missing hashes |
+| `pin` | Lists stale pins. `--relocate` fixes moves. `--write` refreshes named pins, `--write --all` fills missing hashes |
 | `retire <doc>` | Previews a move to history with `--successor` or `--note`. Only `--apply <digest>` writes |
 | `start` | Shows changes, stage card, paused items and review list. Read-only |
 | `impact` | Lists what to review in dependency order |
