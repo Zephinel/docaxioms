@@ -176,7 +176,9 @@ test("without git only regular files are listed: a named pipe is not read", { sk
     mkdirSync(join(root, "docs"));
     writeFileSync(join(root, "README.md"), "# p\n");
     execFileSync("mkfifo", [join(root, "docs/pipe.md")]);
-    assert.deepEqual(project(root, { entries: ["README.md"] }).all, ["README.md"]);
+    const p = project(root, { entries: ["README.md"] });
+    assert.deepEqual(p.all, ["README.md"]);
+    assert.equal(p.inCheckout("README.md"), undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1110,4 +1112,82 @@ test("without the heading that ends the open items, research linked from the pla
     .find((one) => one.name.startsWith("open research")).findings.map((one) => one.code);
   assert.deepEqual(await codes("## Done"), ["items-heading-missing", "research-unlinked"]);
   assert.deepEqual(await codes(undefined), []);
+});
+
+test("a clean checkout needs link and image targets, folders and the README used for a heading", async () => {
+  const results = await runFixture(({ at, root, add, put }) => {
+    put(".gitignore", "local/\nfull/*\nbook/README.md\n");
+    put("local/a.png", "x");
+    put("full/a", "x");
+    put("book/index", "x");
+    put("book/README.md", "# Here\n");
+    mkdirSync(at("empty"));
+    put("nested/a", "x");
+    execFileSync("git", ["-C", root, "init", "-q", "nested"]);
+    add("README.md", "\n[a](local/a.png) ![i](local/a.png) [l](local) [f](full) [e](empty) [b](book#here) [n](nested) [a](nested/a)\n");
+  });
+  const links = results.find(r => r.name === "links and anchors resolve");
+  assert.deepEqual(links.findings.map(f => f.code), Array(8).fill("link-unlisted"));
+  assert.match(links.problems.join("\n"), /book\/README.md/);
+});
+
+test("a clean checkout needs each symbolic link and what it leads to", { skip: process.platform === "win32" }, async () => {
+  const results = await runFixture(({ root, at, put, add }) => {
+    put(".gitignore", "hidden\nlocal\n");
+    put("local/a", "x");
+    symlinkSync("weather", at("hidden"));
+    symlinkSync("local", at("alias"));
+    symlinkSync("alias/a", at("through"));
+    symlinkSync("weather", at("ok"));
+    symlinkSync("loop/more", at("loop"));
+    assert.equal(project(root, PROFILE).inCheckout("loop"), undefined);
+    execFileSync("git", ["-C", root, "add", "alias", "through"]);
+    add("README.md", "\n[x](hidden/cli.py) [y](alias/a) [z](through) [ok](ok/cli.py)\n");
+  });
+  assert.deepEqual(results.find(r => r.name === "links and anchors resolve").findings.map(f => f.code), Array(3).fill("link-unlisted"));
+});
+
+test("a clean checkout needs decision landings", async () => {
+  const results = await runFixture(({ put, swap }) => {
+    put(".gitignore", "local.md\n");
+    put("docs/local.md", "# Here\n\nADR-2\n");
+    swap("docs/adr.md", "design.md#1-cache", "local.md#here");
+  });
+  assert.ok(results.flatMap(r => r.findings).some(f => f.code === "landing-unlisted"));
+});
+
+test("a clean checkout needs both kinds of pin target and pin --write leaves them alone", async () => {
+  await runFixture(({ root, at, put }) => {
+    put(".gitignore", "local.*\n");
+    put("local.py", "x");
+    put("local.md", "# Here\n\nx\n");
+    const text = "<!-- pin: local.py -->\n\n<!-- pin: local.md#here -->\n";
+    put("pins.md", text);
+    const pins = syncPins(project(root, PROFILE), { write: true, files: ["pins.md"] });
+    assert.deepEqual(pins.map(p => p.status), ["missing", "missing"]);
+    for (const pin of pins) {
+      assert.ok(!("path" in pin));
+      assert.match(pin.detail, /clean checkout/);
+    }
+    assert.equal(readFileSync(at("pins.md"), "utf8"), text);
+  });
+});
+
+test("a clean checkout counts tracked, new and re-included files before profile ignore", async () => {
+  await runFixture(({ root, put }) => {
+    put(".gitignore", "weather/cli.py\napp/*\n!app/new\n");
+    put("app/new", "x");
+    put("app/local", "x");
+    put("new", "x");
+    submodule(root, put, "skip/sub");
+    execFileSync("git", ["-C", root, "update-index", "--skip-worktree", "weather/cli.py"]);
+    const p = project(root, { ...PROFILE, ignore: ["skip", "app"] });
+    for (const file of [".", "weather/cli.py", "app", "app/new", "new"]) assert.equal(p.inCheckout(file), true, file);
+    for (const file of ["skip/sub", "skip/sub/inside.md", "NEW"]) assert.equal(p.inCheckout(file), undefined, file);
+    rmSync(join(root, "weather/cli.py"));
+    assert.equal(project(root, PROFILE).inCheckout("weather/cli.py"), true);
+    const app = project(join(root, "app"), {});
+    assert.equal(app.inCheckout("new"), true);
+    assert.equal(app.inCheckout("local"), false);
+  });
 });
