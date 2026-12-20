@@ -1,0 +1,5 @@
+- **P1 — `research/迭代方案.md:66,85`** Still schedules step 3 last, with its target selected in Dex, and places full layout in phase 5. Step 3 is postponed pending a real generated document. Full layout awaits a real project.
+- **P1 — `research/迭代方案.md:82`** Marks `start` as implemented including reading full-layout task pages. `src/start.mjs:76–77` reads only the configured plan. Remove the task-page claim from completed work.
+- **P1 — `docs/decisions.md:41`, `research/迭代方案.md:143`** AD-36 overstates that pending review cannot fail `check`. Changed code pins can appear under “Review now” and fail the gate (`core/GUIDE.md:78`, `src/impact.mjs:17`). Limit that claim to changed anchor hashes. Both records also omit the agreed recovery condition, “until it is read again or retired into history.”
+
+P0: 0 · P1: 3
