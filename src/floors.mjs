@@ -10,7 +10,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  agentName, baseDocuments, found, ignoredBy, logFiles, makeMatcher, measures, exists, recordedIn, resolveTarget, semver, semverOrder, settingName,
+  agentName, baseDocuments, found, ignoredBy, ignoreMatcher, logFiles, makeMatcher, measures, exists, recordedIn, resolveTarget, semver, semverOrder, settingName,
 } from "./check.mjs";
 import { commitOf, git, GitError, inGitRepo, scratchRepository } from "./git.mjs";
 import { touchedFiles } from "./governance.mjs";
@@ -495,8 +495,7 @@ function hidden(p) {
  * other setting reaches files that cannot be told from its value: undefined, taken to reach every file.
  */
 function reached(line, p, baseline) {
-  // The entry alone, as ignoredBy reads one: a name or a path, at any depth (not the .git and node_modules it adds).
-  if (line.set === "ignore") return (file) => file.split("/").some((part, index, parts) => part === line.now || parts.slice(0, index + 1).join("/") === line.now);
+  if (line.set === "ignore") return ignoreMatcher(line.now);
   if (line.set === "garden.exempt") return makeMatcher(line.now);
   // A budget measures a file by the name it has or the one it stands for (`measures`).
   const rule = (exempt) => ({ files: makeMatcher(line.files), exempt });
