@@ -138,6 +138,20 @@ test("check --hook: what goes back is the text that was measured and at most 20 
   assert.deepEqual(failures(await handedBack(root, { since: BEFORE })), listed(BROKEN, "twice", "it broke"));
 });
 
+test("check --hook: what the project's own checks print goes to stderr, and stdout holds the answer or nothing", (t) => {
+  const { root, put } = sample(t);
+  put("docs/page.md", "# Page\n");
+  const prints = (when) => `console.log("${when}: console.log"); process.stdout.write("${when}: write\\n");`;
+  const run = (found) => {
+    put("checks.mjs", `${prints("loading")}\nexport default [{ name: "own", axioms: "A1", run: () => { ${prints("running")} return ${JSON.stringify(found)}; } }];\n`);
+    const { stdout, stderr } = spawnSync(process.execPath, [BIN, "check", "--hook", "--root", root], { input: JSON.stringify({ since: BEFORE }), encoding: "utf8" });
+    return { stdout, stderr };
+  };
+  const stderr = "loading: console.log\nloading: write\nrunning: console.log\nrunning: write\n";
+  assert.deepEqual(run(["it broke"]), { stdout: `${JSON.stringify({ decision: "block", reason: `${REASON}\n\n- it broke` })}\n`, stderr });
+  assert.deepEqual(run([]), { stdout: "", stderr });
+});
+
 test("check --hook: a docaxioms.json that cannot be used is a failure, told once, and one that is not there is none", async (t) => {
   const { root, put } = sample(t);
   put("docaxioms.json", '{ "entries": ["README.md"] "reachable": "^docs/" }');
@@ -164,6 +178,10 @@ test("check --hook: a commit or a deletion of the session counts as a change, an
   assert.equal(await speaks({ since: BEFORE }), false, "written again as it is in the commit");
   git(["commit", "-q", "--allow-empty", "-m", "of the session"]);
   assert.deepEqual([await speaks({ since: BEFORE }), await speaks({ since: AFTER })], [true, false], "committed in the session, and before it");
+  // git keeps no part of a second.
+  const second = Math.ceil(AFTER / 1000);
+  git(["commit", "-q", "--allow-empty", "-m", "later"], { GIT_COMMITTER_DATE: `@${second} +0000` });
+  assert.deepEqual([await speaks({ since: 1000 * second + 999 }), await speaks({ since: 1000 * second + 1000 })], [true, false], "committed in the second in which the session began, and in the one before");
   const untimed = record(t, BEFORE);
   writeFileSync(untimed, '{"type":"user"}\n');
   assert.equal(await speaks({ transcript_path: untimed }), true, "a record without a time");
@@ -173,18 +191,35 @@ test("check --hook: a commit or a deletion of the session counts as a change, an
   assert.deepEqual([await speaks({ since: BEFORE }), await speaks({ since: AFTER })], [true, false], "a repository without a commit");
 });
 
-test("check --hook: a failure is known however the record escapes it, and only as a whole", async (t) => {
+/** A project in which `check` fails with `found` and nothing else. */
+function failing(t, found) {
   const { root, put } = sample(t);
-  const own = 'docs/a.md: "Release" <item> & \'b\' \\ "1"\nmore.';
   put("docs/page.md", "# Page\n");
-  put("checks.mjs", `export default [{ name: "own", axioms: "A1", run: () => [${JSON.stringify(own)}] }];\n`);
-  const xml = own.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
-  const go = (text) => JSON.stringify(text).replace(/[<>&]/g, (one) => `\\u00${one.charCodeAt().toString(16)}`);
-  const told = [own, JSON.stringify(own), JSON.stringify(xml), go(own), go(xml), JSON.stringify(JSON.stringify(own))];
-  assert.deepEqual(await Promise.all(told.map((text) => handedBack(root, { since: BEFORE, told: text }))), told.map(() => ""));
-  // Every part is there, but as parts of other texts.
-  const parts = own.replace("Release", "Contact") + " The agent wrote about the Release here.";
-  assert.equal((await handedBack(root, { since: BEFORE, told: parts })).reason, `${REASON}\n\n- ${own}`);
+  put("checks.mjs", `export default [{ name: "own", axioms: "A1", run: () => ${JSON.stringify(found)} }];\n`);
+  return root;
+}
+
+test("check --hook: a failure is known however the record writes it", async (t) => {
+  const json = JSON.stringify;
+  const xml = (text, apostrophe = "&apos;") => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", apostrophe);
+  const go = (text) => json(text).replace(/[<>&]/g, (one) => `\\u00${one.charCodeAt().toString(16)}`);
+  const writings = [(text) => text, json, (text) => json(json(text)), (text) => json(xml(text)), (text) => json(xml(text, "&#39;")), go, (text) => go(xml(text)), (text) => json(go(xml(text)))];
+  // As `check` prints a finding and an error, as the hook handed one back, and as `check --json` has it.
+  const lines = [(one) => `       ${one}\n`, (one) => `       error: ${one}\n`, (one) => `fails.\n\n- ${one}\n- the next`, (one) => json([one, "the next"], null, 2)];
+  const cases = writings.flatMap((write) => lines.map((line) => (one) => write(line(one))));
+  const found = cases.map((_, i) => `"Release" ${i} <item> & 'b' \\ &lt; C:\\new\\u.md "1"\nmore\tof ${i}.`);
+  const told = cases.map((write, i) => write(found[i])).join("\n");
+  const root = failing(t, found);
+  assert.deepEqual(await Promise.all([{ since: BEFORE, told }, { transcript_path: record(t, BEFORE, told) }].map((input) => handedBack(root, input))), ["", ""]);
+});
+
+test("check --hook: a failure is new when the record holds its words only in another text", async (t) => {
+  const told = ['Expected "new foo"', 'Expected "foo bar"', "docs/README.md: a.md leads nowhere", "docs/b.md: too long by 12"];
+  // The last one is what a missing record or a missing `told` would leave in a text.
+  const found = ['Expected "foo"', "Expected foo", 'Expected "new"', "README.md: a.md leads nowhere", "docs/b.md: too long by 1", "undefined"];
+  const root = failing(t, found);
+  const inputs = [{ since: BEFORE, told: told.join("\n") }, { transcript_path: record(t, BEFORE, ...told) }];
+  for (const back of await Promise.all(inputs.map((input) => handedBack(root, input)))) assert.deepEqual(failures(back), listed(...found));
 });
 
 test("check --hook: it checks the same project folder in the work tree that the agent is in", async (t) => {
@@ -214,15 +249,14 @@ test("check --hook: when it fails itself, it says so on stderr and exits with 0"
 });
 
 /** Runs a command of each agent as the agent does, in a project in a git repository. `script` is as in `install`. */
-function sessions(t, event, { script, installed = true, input = "", env } = {}) {
+function sessions(t, event, { script, installed = true, tells = {}, env } = {}) {
   const { root, put } = sample(t);
   for (const dir of ["sub", ".agents"]) mkdirSync(join(root, dir));
   put("docs/old/note.txt", "changed\n");
   if (installed) install(root, script);
-  const { claude, codex, agy } = hooks();
-  const sh = (hook, dir, own) => spawnSync("sh", ["-c", hook[event].command], { cwd: join(root, dir), env: { ...process.env, ...env, ...own }, input, encoding: "utf8" });
+  const sh = (agent, dir, own) => spawnSync("sh", ["-c", hooks()[agent][event].command], { cwd: join(root, dir), env: { ...process.env, ...env, ...own }, input: JSON.stringify(tells[agent]) ?? "", encoding: "utf8" });
   // Claude Code runs it in the folder that the session is in, which can be a subfolder.
-  return { root, claude: sh(claude, "sub", { CLAUDE_PROJECT_DIR: root }), codex: sh(codex, "sub"), agy: sh(agy, ".agents") };
+  return { root, claude: sh("claude", "sub", { CLAUDE_PROJECT_DIR: root }), codex: sh("codex", "sub"), agy: sh("agy", ".agents") };
 }
 
 /** The report that each agent is given. A run that fails gives none, and agy drops an output that has any other key. */
@@ -277,10 +311,17 @@ test("agent hooks: a start that fails gives no report", { skip: !POSIX }, (t) =>
 });
 
 test("agent hooks: at the end of a turn, each command runs the check in the project's folder on what the agent tells it", { skip: !POSIX }, (t) => {
-  const { root, ...echo } = sessions(t, "stop", { script: 'printf "%s\\n" "$PWD" "$@"; cat', input: "what the agent tells" });
-  for (const [agent, { status, stdout }] of Object.entries(echo)) assert.deepEqual([status, stdout], [0, `${root}\ncheck\n--hook\nwhat the agent tells`], agent);
-  const real = sessions(t, "stop", { input: JSON.stringify({ since: BEFORE }) });
-  for (const agent of ["claude", "codex", "agy"]) assert.deepEqual(JSON.parse(real[agent].stdout), { decision: "block", reason: `${REASON}\n\n- ${BROKEN}` }, agent);
+  // The fields are those of each agent's documentation.
+  const file = record(t, BEFORE);
+  const tells = {
+    claude: { transcript_path: file, hook_event_name: "Stop", stop_hook_active: false, background_tasks: [] },
+    codex: { transcript_path: file, hook_event_name: "Stop", stop_hook_active: false, turn_id: "1" },
+    agy: { transcriptPath: file, hookEventName: "Stop", executionNum: 0, terminationReason: "NO_TOOL_CALL", error: "", fullyIdle: true, continuationActive: false },
+  };
+  const { root, ...echo } = sessions(t, "stop", { script: 'printf "%s\\n" "$PWD" "$@"; cat', tells });
+  for (const [agent, { status, stdout }] of Object.entries(echo)) assert.deepEqual([status, stdout], [0, `${root}\ncheck\n--hook\n${JSON.stringify(tells[agent])}`], agent);
+  const real = sessions(t, "stop", { tells });
+  for (const [agent, decision] of Object.entries({ claude: "block", codex: "block", agy: "continue" })) assert.deepEqual(JSON.parse(real[agent].stdout), { decision, reason: `${REASON}\n\n- ${BROKEN}` }, agent);
 });
 
 test("agent hooks: without docaxioms, the end of a turn neither fails nor speaks in Claude Code and Codex", { skip: !POSIX }, (t) => {
@@ -303,6 +344,13 @@ async function withOptions(change, body) {
     childProcess.execFile = real;
     syncBuiltinESMExports();
   }
+}
+
+/** How many ms `body` takes. */
+async function time(body) {
+  const from = performance.now();
+  await body();
+  return performance.now() - from;
 }
 
 /** pi.js in a stand-in for Pi, for a session in the folder `cwd` whose record is `file`. */
@@ -382,11 +430,14 @@ test("agent hooks: pi.js warns once in a session when the check fails or takes t
   assert.match(said, /^docaxioms check failed: it broke/);
   assert.deepEqual([kind, more], ["warning", []]);
   let given;
-  const late = await ended("sleep 20", (options) => { given = options.timeout; return { ...options, timeout: 500 }; });
-  assert.deepEqual([given, late.length], [60_000, 1]);
+  const took = await time(async () => {
+    const late = await ended("sleep 20", (options) => { given = options.timeout; return { ...options, timeout: 500 }; });
+    assert.deepEqual([given, late.length], [60_000, 1]);
+  });
+  assert.ok(took > 900 && took < 10_000, `two runs, each ended after its 500 ms: ${took}`);
 });
 
-/** dsh.mjs in a stand-in for dsh. A session is one of `session`; what the plugin steers and logs is in `seen`. */
+/** dsh.mjs in a stand-in for dsh. A session is one of `session`, with its log in `events`; what the plugin steers and logs is in `seen`. */
 async function dsh(config) {
   const { apply, inject } = await import("../src/agent-hooks/dsh.mjs");
   const on = {};
@@ -398,13 +449,19 @@ async function dsh(config) {
   const live = () => new AbortController().signal;
   return {
     seen,
-    session: (folder, { origin, host } = {}) => ({ folder, host, header: { createdAt: BEFORE, origin } }),
+    session: (folder, { origin, host } = {}, events = []) => ({ folder, host, header: { createdAt: BEFORE, origin }, events, readEvents: async () => events }),
     /** The messages that enter a step, after the listener. */
     step: async (session, { step = 2, messages = ["asked"], kind = "enter", signal = live() } = {}) =>
       (await on["agent/pre-step"]({ agent: { session }, messages, turn: 1, step, signal }, async () => ({ kind, messages }))).messages,
     compacted: (session, error) => on["session/event"](session, { type: "compaction/end", data: { turn: 1, error } }),
-    stop: (session, turn, signal = live()) =>
-      on["agent/turn-stopping"]({ agent: { session, steer: ({ content }) => seen.steered.push(content[0].text) }, turn, signal }),
+    /** What is steered enters the session's log with the next step, and never when the user cancels before that. */
+    stop: (session, turn, { signal = live(), canceled = false } = {}) => {
+      const steer = (data) => {
+        seen.steered.push(data.content[0].text);
+        if (!canceled) session.events.push({ type: "user/message", data });
+      };
+      return on["agent/turn-stopping"]({ agent: { session, steer }, turn, signal });
+    },
   };
 }
 
@@ -478,6 +535,23 @@ test("agent hooks: dsh.mjs tells each failure of a listed project once, whatever
   assert.equal(seen.steered.length, 4, "another session");
 });
 
+test("agent hooks: dsh.mjs hands back only what the session's own log does not hold", async (t) => {
+  const { root, put } = sample(t);
+  mkdirSync(join(root, "node_modules"));
+  symlinkSync(REPO, join(root, "node_modules/docaxioms"), "junction");
+  put("docs/old/note.txt", "changed\n");
+  const { session, stop, seen } = await dsh({ projects: [root] });
+  // The agent ran the check itself, and left alone what the user's draft broke.
+  const ran = { type: "tool/result", data: { message: { role: "tool", content: [{ type: "text", text: `FAIL links (A1): 1\n       ${BROKEN}\n` }] } } };
+  await stop(session(root, {}, [ran]), 1);
+  assert.deepEqual(seen, { steered: [], warned: [] });
+  const one = session(root);
+  await stop(one, 1, { canceled: true });
+  await stop(one, 2);
+  await stop(one, 3);
+  assert.deepEqual(seen, { steered: Array(2).fill(`${REASON}\n\n- ${BROKEN}`), warned: [] }, "again after a cancel, and then not");
+});
+
 test("agent hooks: dsh.mjs runs the check only in a listed folder, only the docaxioms installed there, and throws nothing", { skip: !POSIX }, async (t) => {
   const top = temporary(t);
   const trace = join(top, "ran");
@@ -494,13 +568,13 @@ test("agent hooks: dsh.mjs runs the check only in a listed folder, only the doca
   const ended = async (projects, folder, { signal, ...other } = {}) => {
     rmSync(trace, { force: true });
     const { session, stop, seen } = await dsh(projects && { projects });
-    await stop(session(folder, other), 1, signal);
+    await stop(session(folder, other), 1, { signal });
     return { ran: existsSync(trace) && JSON.parse(readFileSync(trace, "utf8")), warned: seen.warned.length };
   };
   const nothing = { ran: false, warned: 0 };
   // One path instead of a list: the path of the folder above is a part of it.
   for (const projects of [[one], one]) {
-    assert.deepEqual(await ended(projects, one), { ran: [one, ["check", "--hook", "--root", one], JSON.stringify({ since: BEFORE, told: "" })], warned: 0 });
+    assert.deepEqual(await ended(projects, one), { ran: [one, ["check", "--hook", "--root", one], JSON.stringify({ since: BEFORE, told: "[]" })], warned: 0 });
     for (const folder of [above, below]) assert.deepEqual(await ended(projects, folder), nothing, folder);
   }
   for (const projects of [undefined, []]) assert.deepEqual(await ended(projects, one), nothing);
@@ -621,10 +695,12 @@ test("agent hooks: opencode.js hands a failing check back once for each prompt, 
   const back = (link) => ({ text: `${REASON}\n\n- docs/page.md: ${link} leads to a file that does not exist`, description: "docaxioms check" });
   page("gone.md");
   const one = session();
-  for (const kind of ["subagent", "codemode"]) assert.deepEqual(await idle(one, { kind: "shell" }, { kind }), [], kind);
+  const [shell, subagent, codemode] = ["shell", "subagent", "codemode"].map((kind) => ({ kind, sessionID: one }));
+  // The last one is an agent that a subagent left at work.
+  for (const work of [subagent, codemode, { ...subagent, sessionID: "ses_child" }]) assert.deepEqual(await idle(one, shell, work), [], JSON.stringify(work));
   const silent = { "a subagent": { parentID: one }, "nothing changed": { created: AFTER }, "told by an earlier process": { messages: [back("gone.md")] } };
   await forEach(silent, async ([reason, other]) => assert.deepEqual(await idle(session(other)), [], reason));
-  assert.deepEqual(await idle(one, { kind: "shell" }), [back("gone.md")]);
+  assert.deepEqual(await idle(one, shell), [back("gone.md")]);
   page("gone.md", "lost.md");
   await step(one);
   assert.deepEqual(await idle(one), [], "again for the same prompt");
@@ -662,8 +738,9 @@ test("agent hooks: no error leaves a hook of opencode.js", { skip: !POSIX }, asy
   assert.equal(said.calls.at(-1).arguments[0], "docaxioms: it broke");
   rmSync(join(root, "node_modules"), { recursive: true });
   install(root, "sleep 20");
-  await withOptions((options) => ({ ...options, timeout: 500 }), async () => {
+  const took = await time(() => withOptions((options) => ({ ...options, timeout: 500 }), async () => {
     const [{ description }, ...more] = await step(session(), true);
     assert.deepEqual([description, more, await idle(session())], ["docaxioms start failed", [], []]);
-  });
+  }));
+  assert.ok(took > 900 && took < 10_000, `two runs, each ended after its 500 ms: ${took}`);
 });

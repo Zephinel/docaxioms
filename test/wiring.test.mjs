@@ -104,7 +104,8 @@ test("agent files at any depth, init's transition files, roles, entries and gard
 });
 
 test("without any source code, descriptions are not looked at, and a note says so", async () => {
-  const { codes, notes } = await wiring({ "README.md": "# p\n", "docs/design.md": "# Design\n" }, { entries: ["README.md"] });
+  // A folder at the root whose name starts with a dot is a tool's own.
+  const { codes, notes } = await wiring({ "README.md": "# p\n", "docs/design.md": "# Design\n", ".pi/extensions/docaxioms.js": "export default () => {};\n" }, { entries: ["README.md"] });
   assert.deepEqual(codes, []);
   assert.ok(notes.some((one) => /no source code/.test(one)));
 });
