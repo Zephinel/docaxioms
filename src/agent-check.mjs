@@ -16,22 +16,12 @@ const MOST = 20;
 const AGENTS = ["subagent", "workflow", "teammate", "cloud session"];
 
 /**
- * Whether `told` holds `one`. Each product writes some characters in its own way, such as \", &lt; or \u003c, so this
- * looks for the parts between them, each close after the one before.
+ * `text` with a mark at both ends and for each run of characters that the products write in their own ways, such as ",
+ * &lt;, \u003c or the end of a line.
  */
-function holds(told, one) {
-  const parts = one.split(/[<>&"'\\\x00-\x1f]/).filter(Boolean);
-  for (let start = told.indexOf(parts[0]); start >= 0; start = told.indexOf(parts[0], start + 1)) {
-    let at = start;
-    const follows = (part) => {
-      const gap = told.slice(at, at + part.length + 30).indexOf(part);
-      at += gap + part.length;
-      return gap >= 0;
-    };
-    if (parts.every(follows)) return true;
-  }
-  return false;
-}
+const plain = (text) => `\n${text}\n`
+  .replace(/(?:&|\\u0026)(?:amp;)*(?:amp|lt|gt|quot|apos|#\w+);|\\(?:u[\da-f]{4}|[bfnrt])?|[<>&"'\x00-\x1f]/g, "\0")
+  .replace(/\0+/g, "\0");
 
 /** The project's folder at `root`, or the same one in another work tree of the repository, when the agent is in that. */
 function folderOf(root, cwd) {
@@ -51,7 +41,8 @@ function changed(root, began) {
     if (!checked) return true;
     const times = items.map(({ path }) => changedAt(join(root, path)));
     const head = commitOf(root, "HEAD");
-    if (head) times.push(1000 * git(root, ["show", "-s", "--no-show-signature", "--format=%ct", head]).out);
+    // git leaves out the part of the second, so this is the latest time that the commit can have.
+    if (head) times.push(1000 * git(root, ["show", "-s", "--no-show-signature", "--format=%ct", head]).out + 999);
     return !times.every((time) => time < began);
   } catch {
     return true;
@@ -78,8 +69,11 @@ async function handBack(start, input) {
   const began = input.since ?? Date.parse(record.match(/"(?:timestamp|created_at)":\s*"([^"]+)"/)?.[1]);
   const root = folderOf(start, input.cwd);
   if (!exists(join(root, "docaxioms.json")) || !changed(root, began)) return;
-  const known = [record, input.told].filter(Boolean);
-  const fresh = (await failures(root)).filter((one) => !known.some((told) => holds(told, one)));
+  const known = plain([record, input.told].filter(Boolean).join("\n"));
+  // As a whole, from a mark or a space to a mark: one failure can end like another, such as those of two pages with the
+  // same name in different folders.
+  const knows = (one) => ["\0", " "].some((before) => known.includes(before + plain(one).slice(1)));
+  const fresh = (await failures(root)).filter((one) => !knows(one));
   if (!fresh.length) return;
   const lines = fresh.slice(0, MOST).map((one) => `- ${one}`);
   if (fresh.length > MOST) lines.push(`… and ${fresh.length - MOST} more`);
@@ -88,10 +82,13 @@ async function handBack(start, input) {
 
 /** Reads on stdin what an agent tells its hook, and prints the answer. The turn ends all the same when this fails. */
 export async function agentCheck(root) {
+  // The project's own checks can print, and the agent reads stdout as the answer.
+  const answer = process.stdout.write.bind(process.stdout);
+  process.stdout.write = process.stderr.write.bind(process.stderr);
   try {
     const back = await handBack(root, JSON.parse(await text(process.stdin)));
     // The caller exits after this, and what a pipe does not hold yet would be lost.
-    if (back) await new Promise((done) => process.stdout.write(`${JSON.stringify(back)}\n`, done));
+    if (back) await new Promise((done) => answer(`${JSON.stringify(back)}\n`, done));
   } catch (error) {
     console.error(`docaxioms check --hook failed: ${why(error)}`);
   }

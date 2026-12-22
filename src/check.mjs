@@ -95,8 +95,8 @@ const SOURCE = new Set([
 /** A setting's path as a note names it; an empty key shows as "". */
 export const settingName = (path) => path.map((key) => key || '""').join(".");
 const extensionOf = (file) => /\.[^./]+$/.exec(file)?.[0].toLowerCase();
-/** Whether a file's ending is one of SOURCE, in any case of letters. */
-export const isSourceFile = (file) => SOURCE.has(extensionOf(file));
+/** Whether a file's ending is one of SOURCE, in any case of letters. What a root folder that starts with a dot holds is a tool's own. */
+export const isSourceFile = (file) => SOURCE.has(extensionOf(file)) && !/^\.[^/]+\//.test(file);
 
 const BASE_UNKNOWN = "the history setting is not valid, so which base to compare with is not known, and nothing was compared with one";
 

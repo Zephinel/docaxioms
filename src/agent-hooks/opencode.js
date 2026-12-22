@@ -49,6 +49,7 @@ export default {
 
     await on("experimental.idle", async ({ sessionID, background }) => {
       // Back once for what the user asked, and not while other agents of the session are at work: their report wakes it again.
+      // An agent that a subagent left at work wakes only that subagent, which then reports here once more.
       if (handed.has(sessionID) || background.some(({ kind }) => kind !== "shell")) return;
       const { parentID, time } = await ctx.session.get({ sessionID });
       if (parentID) return;

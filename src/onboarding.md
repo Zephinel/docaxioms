@@ -245,10 +245,10 @@ Git hooks can run the check too, before each commit and push. `npx --no-install 
   Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet. Under direct, write them in the log.
 - A hook is a reminder on this machine, not a gate. `--no-verify` skips it. A failed check stops the commit or push, and so does npx when it finds no docaxioms. npx can also run a global or cached copy instead of the project's. (A0, A6)
 
-Some agents can run a command at fixed moments of a session. `src/agent-hooks/` in the docaxioms package has two hooks for six of these agents:
+Some agents can run a command at fixed moments of a session. `src/agent-hooks/` in the docaxioms package has two hooks for six of these agents. They need docaxioms 0.1.0-alpha.4 or newer in the project and, for dsh, in the profile too. An older one has neither `--hook` nor the dsh plugin.
 
 - **When a session starts**, `docaxioms start` gives its report, even to an agent that overlooks the entry's line. The report comes again when a session is resumed or cleared, after its context was compacted, and in a fork.
-- **When the agent ends a turn**, `docaxioms check --hook` runs the check. If something fails that the session has not been told, the agent works on for one more round. It repairs what its own changes caused and leaves the rest. Nothing happens if no file changed and no commit was made since the session began.
+- **When the agent ends a turn**, `docaxioms check --hook` runs the check. If something fails that the session has not been told, the agent works on for one more round. It repairs what its own changes caused and leaves the rest. Nothing happens if git shows that no file changed and no commit was made since the session began.
 
 | Agent, version tried | File | Goes to | In an interactive session, a person must first |
 |---|---|---|---|
@@ -278,7 +278,7 @@ For dsh, a person runs `dsh plugin --profile <name> add docaxioms@alpha` for eac
 
 That file holds one YAML list. Add to it, and replace an empty `[]`.
 
-For another agent that can run a command when a session starts and read what it prints, set it to run `npx --no-install --offline docaxioms start` in the project's folder. Without `--offline`, npx can wait over a minute for a registry that it cannot reach, and the session waits with it. `docaxioms check --hook` reads and writes the JSON of the `Stop` hooks of Claude Code, Codex and agy.
+For another agent that can run a command when a session starts and read what it prints, set it to run `npx --no-install --offline docaxioms start` in the project's folder. Without `--offline`, npx can wait over a minute for a registry that it cannot reach, and the session waits with it. `docaxioms check --hook` reads on stdin what a `Stop` hook of Claude Code, Codex or agy is given, and prints the answer that such a hook gives.
 
 docaxioms installs none of this itself, and no check looks for it. The lines in the entry stay, because a hook can fail without the agent being told.
 

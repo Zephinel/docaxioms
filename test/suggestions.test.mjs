@@ -144,8 +144,9 @@ inProject("path prefixes: a prefix at a folder, inside it or a start of its name
   ]);
 });
 
-inProject("code endings: the core, history and what is ignored are left out, and an ending is offered as the files spell it", async ({ root, write, set, run }) => {
+inProject("code endings: the core, history, tools' own folders and what is ignored are left out, and an ending is offered as the files spell it", async ({ root, write, set, run }) => {
   write("docs/history/old.py", "x\n");
+  write(".opencode/plugins/docaxioms.js", "x\n");
   write("vendor/c.js", "c\n");
   write("src/A.PY", "x\n");
   write("src/b.py", "x\n");
