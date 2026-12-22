@@ -69,7 +69,7 @@ async function handBack(start, input) {
   const began = input.since ?? Date.parse(record.match(/"(?:timestamp|created_at)":\s*"([^"]+)"/)?.[1]);
   const root = folderOf(start, input.cwd);
   if (!exists(join(root, "docaxioms.json")) || !changed(root, began)) return;
-  const known = plain([record, input.told].filter(Boolean).join("\n"));
+  const known = plain([record, input.told].join("\n"));
   // As a whole, from a mark or a space to a mark: one failure can end like another, such as those of two pages with the
   // same name in different folders.
   const knows = (one) => ["\0", " "].some((before) => known.includes(before + plain(one).slice(1)));
