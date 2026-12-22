@@ -1,6 +1,6 @@
 // init, update and CLI: a project's own files are never overwritten, and the core comes whole, pinned, or not at all.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -507,14 +507,46 @@ inProject("init refuses a documents folder outside the project or in the core's 
   }
 });
 
+/** The CLI of a copy of the package outside git, in `base`: it pins a version and no commit. */
+const packagedCli = (base) => {
+  const pkg = join(base, "pkg");
+  for (const part of ["bin", "src", "core", "templates", "package.json"]) cpSync(new URL(`../${part}`, import.meta.url), join(pkg, part), { recursive: true });
+  symlinkSync(fileURLToPath(new URL("../node_modules", import.meta.url)), join(pkg, "node_modules"));
+  return join(pkg, "bin/docaxioms.mjs");
+};
+
+test("a command that a message names runs as written in the project's folder", () => {
+  const base = mkdtempSync(join(tmpdir(), "docaxioms-as-written-"));
+  try {
+    const cli = packagedCli(base);
+    const run = (cwd, ...args) => spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const one = join(base, "one");
+    mkdirSync(one);
+    assert.equal(run(base, "init", "one", "-d").status, 0);
+    // As after an upgrade of the package: the project pins another version than the one that runs.
+    const profile = JSON.parse(readFileSync(join(one, "docaxioms.json"), "utf8"));
+    writeFileSync(join(one, "docaxioms.json"), JSON.stringify({ ...profile, core: { ...profile.core, version: "0.0.1" } }));
+    const failed = run(one, "check");
+    assert.equal(failed.status, 1);
+    const named = /: run docaxioms ([a-z ]+), or run version 0\.0\.1/.exec(failed.stdout)[1].split(" ");
+    const updated = run(one, ...named);
+    assert.equal(updated.status, 0, updated.stderr);
+    assert.equal(run(one, "check").status, 0);
+    // In a folder that is no project it writes nothing, and says where it looked and what to name.
+    const elsewhere = run(base, ...named);
+    assert.equal(elsewhere.status, 1);
+    assert.equal(elsewhere.stderr, `${realpathSync(base)} has no docaxioms.json: name the project's folder, or set it up with docaxioms init <project>\n`);
+    // init makes files, so it still takes no folder for granted.
+    assert.match(run(base, "init").stderr, /^usage:/);
+    assert.deepEqual(readdirSync(base).sort(), ["one", "pkg"]);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
 test("the CLI asks for nothing with -d, takes --docs, and says what it chose when there is no terminal to ask", () => {
   const base = mkdtempSync(join(tmpdir(), "docaxioms-cli-init-"));
   try {
-    // A copy of the package outside git, so that the CLI pins a version and no commit.
-    const pkg = join(base, "pkg");
-    for (const part of ["bin", "src", "core", "templates", "package.json"]) cpSync(new URL(`../${part}`, import.meta.url), join(pkg, part), { recursive: true });
-    symlinkSync(fileURLToPath(new URL("../node_modules", import.meta.url)), join(pkg, "node_modules"));
-    const run = (...args) => execFileSync(process.execPath, [join(pkg, "bin/docaxioms.mjs"), ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const cli = packagedCli(base);
+    const run = (...args) => execFileSync(process.execPath, [cli, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     for (const name of ["one", "two", "three"]) mkdirSync(join(base, name));
     const quiet = run("init", join(base, "one"), "-d");
     assert.ok(existsSync(join(base, "one/docs/README.md")));
