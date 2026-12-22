@@ -17,7 +17,6 @@ const message = (kind, text) => ({ id: randomUUID(), role: "user", content: [{ t
 export function apply(ctx, config) {
   const given = new WeakSet();
   const handed = new WeakMap();
-  const told = new WeakMap();
 
   // None for a subagent, nor when the session's tools run on another host: the folder here is not the one it works in.
   const folderOf = (session) =>
@@ -62,14 +61,13 @@ export function apply(ctx, config) {
       const folder = folderOf(session);
       // A list, or one path. Either way whole paths are compared, never a part of one.
       if (handed.get(session) === turn || !folder || ![config?.projects].flat().includes(realpathSync.native(folder))) return;
-      const before = told.get(session) ?? "";
-      const input = JSON.stringify({ since: session.header.createdAt, told: before });
+      const told = JSON.stringify(await session.readEvents());
+      const input = JSON.stringify({ since: session.header.createdAt, told });
       const back = await run(join(folder, "node_modules/docaxioms/bin/docaxioms.mjs"), folder, ["check", "--hook"], { input, signal, timeout: 60_000 });
       if (!back || signal.aborted) return;
       const { reason } = JSON.parse(back);
       handed.set(session, turn);
       agent.steer(message("docaxioms-check", reason));
-      told.set(session, `${before}${reason}\n`);
     } catch (error) {
       if (!signal.aborted) ctx.logger.warn(`docaxioms check failed: ${error}`);
     }
