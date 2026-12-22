@@ -77,7 +77,7 @@ const READS = {
   "merge-base": only("--is-ancestor"),
   "rev-list": only("--count", "--no-merges", "--full-history"),
   "rev-parse": only("--verify", "--quiet", "--absolute-git-dir", "--show-prefix", "--show-toplevel", "--git-path", "--git-common-dir", "--path-format=absolute", "--show-object-format"),
-  show: only("-s", "--no-show-signature", "--format=%s"),
+  show: only("-s", "--no-show-signature", "--format=%s", "--format=%ct"),
   status: only("--porcelain=v1", "-z"),
   diff: only("--name-only", "--name-status", "--no-renames", "--relative", "--diff-filter=MD", "--cached", "-z"),
   config: (rest) => only("--null", "--get", "--list")(rest) && rest.some((one) => one === "--get" || one === "--list"),

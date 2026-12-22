@@ -1,0 +1,29 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$(git rev-parse --show-toplevel)\" && npx --no-install --offline docaxioms start --root \"$PWD\"",
+            "statusMessage": "docaxioms start",
+            "timeout": 30,
+            "additionalContextLimit": 5000
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$(git rev-parse --show-toplevel)\" && npx --no-install --offline docaxioms check --hook || true",
+            "statusMessage": "docaxioms check",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}
