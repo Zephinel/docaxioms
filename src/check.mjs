@@ -12,15 +12,16 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import picomatch from "picomatch";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { findBase, readBaseline } from "./baseline.mjs";
-import { citing, decisionRows, rewrittenRows, statusForm } from "./decisions.mjs";
+import { citing, decisionRows, landedOffset, rewrittenRows, statusForm } from "./decisions.mjs";
 import { agentFounded, byRules, byWritten, decisionsLogged, modeAuthorized, modeLeft } from "./authority.mjs";
 import { gardenDue } from "./garden.mjs";
 import {
-  baseRefSound, budgetsKept, codeKept, coreKept, coreVersionKept, coverageKept, exemptionsKept, floorLevel, protectedLevel,
+  baseRefSound, budgetsKept, codeKept, coreKept, coreVersionKept, coverageKept, delegating, exemptionsKept, floorLevel, protectedLevel,
   prepareHidden, protectedRead, rolesKept, sameBatchKept, unreadMarkdown,
 } from "./floors.mjs";
 import { changedFiles, commitOf, git, gitPartly, inGitRepo, missedPlaces } from "./git.mjs";
 import { clash, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
+import { bridgeFailures, coverageFailures, entryLinks, importFailures, initDocs, movingFiles, readsEntry, stepReads, toolFile } from "./onboard.mjs";
 import { pinGraph } from "./pin-graph.mjs";
 import { inspectPins, parsePinComment, pinFindings } from "./pins.mjs";
 import { invalidSettings, profileProblems, usableProfile } from "./profile.mjs";
@@ -592,8 +593,7 @@ const recordedOnce = new WeakMap();
 export function recordedIn(p) {
   if (!recordedOnce.has(p)) {
     const identity = (path) => actualPath(p.root, path) ?? path;
-    const moving = new Set(Object.values(p.profile.init?.replaced ?? {}).filter((to) => p.present(to) && !p.inHistory(to)).map(identity));
-    recordedOnce.set(p, recorded(p, moving, identity));
+    recordedOnce.set(p, recorded(p, movingFiles(p), identity));
   }
   return recordedOnce.get(p);
 }
@@ -1095,6 +1095,10 @@ const CHECKS = [
       // A missing decisions file is already reported by the decision numbers check.
       if (!p.profile.decisions || !p.isFile(p.profile.decisions.file)) return { findings: [], checked: 0 };
       const table = p.profile.decisions.file;
+      const { landedSection } = p.profile.decisions;
+      if (landedSection && landedOffset(p.markdown(table), landedSection) === Infinity) {
+        return { findings: [found("landed-heading-missing", `${table} has no heading "${landedSection}" (decisions.landedSection in docaxioms.json), so no row's status or landing is checked; set it to the heading's whole line, such as "## Decisions"`, table)], checked: 0 };
+      }
       const rows = decisionRows(p).filter((row) => row.landed);
       const findings = rows.flatMap(({ name, line, status, landingTargets }) => {
         const problems = [];
@@ -1325,16 +1329,19 @@ const CHECKS = [
         const before = logParts(baseline.read(file));
         const now = logParts(p.read(file));
         // Kept: the base's whole log with more after it, or its head with its records whole, first or last.
-        const kept = startsAt(now.whole, before.whole)
-          || (now.head === before.head && (startsAt(now.records, before.records) || endsAt(now.records, before.records)));
-        return kept ? [] : [found("log-rewritten", `${file}: its head or an earlier record changed since the base; put them back as they were, add new records after or before the earlier ones, and correct a mistake with a dated erratum at the end`, file)];
+        if (startsAt(now.whole, before.whole)) return [];
+        if (startsAt(now.records, before.records) || endsAt(now.records, before.records)) {
+          if (now.head === before.head) return [];
+          return [found("log-head-changed", `${file}: the part before its first dated heading changed since the base; the base's records are still there. Leave it if this is the unreleased part of a change list; otherwise put it back`, file)];
+        }
+        return [found("log-rewritten", `${file}: its head or an earlier record changed since the base; put them back as they were, add new records after or before the earlier ones, and correct a mistake with a dated erratum at the end`, file)];
       });
       return { findings, notes: baseline.degraded ? [baseline.degraded] : [], checked: compared.length };
     },
   },
 
   {
-    name: "a current document of the base is still read, or retired into history",
+    name: "a current document of the base is still read, or retired into history, or left out by a decision of the owner",
     axioms: "A3, A5, M2",
     level: "gate",
     run: (p) => {
@@ -1357,7 +1364,13 @@ const CHECKS = [
       }
       const all = baseline.files();
       const there = new Set(all);
-      const documents = baseDocuments(all, baseline.profile);
+      const wanted = new RegExp(baseline.profile.reachable ?? "^docs/");
+      const leftOut = ignoreMatcher((p.profile.ignore ?? []).filter((glob) =>
+        recordedIn(p).holders.get(confirmationKey({ set: "ignore", now: glob }))?.some((row) => row.byForm?.kind === "owner")));
+      // Under balanced or delegated, no decision leaves out what `reachable` matches; floor 6 sees it only while it is there.
+      const documents = baseDocuments(all, baseline.profile)
+        .filter((file) => !toolFile(file, wanted) && ((delegating(p) && wanted.test(file)) || !leftOut(file)));
+      const alternative = `; or, if it was never the project's documentation, list it in "ignore" and have a decision of the owner record that line (under balanced or delegated, not for a document that "reachable" matches)`;
       // A file init renamed is kept under its new name, until that is retired.
       const renamed = p.profile.init?.replaced ?? {};
       // Judge both original paths and retirements by what the checks read or the index skips.
@@ -1385,7 +1398,7 @@ const CHECKS = [
         let there;
         try { there = names.some(p.present); } catch (error) { notes.push(error.message); return []; }
         if (there) {
-          return [found("current-doc-unread", `${where}: a current document of the base is there, but not read by the checks at this path (ignored by docaxioms.json or git, under the core's folder, inside a submodule, a link, a folder, outside the repository, or spelled in other letters); keep it a current document, or retire it into ${p.profile.history.dir}`, file)];
+          return [found("current-doc-unread", `${where}: a current document of the base is there, but not read by the checks at this path (ignored by docaxioms.json or git, under the core's folder, inside a submodule, a link, a folder, outside the repository, or spelled in other letters); keep it a current document, or retire it into ${p.profile.history.dir}${alternative}`, file)];
         }
         if (names.some((name) => paths.has(name))) {
           notes.push(`${where}: not checked out (skip-worktree), so the document was not compared`);
@@ -1397,7 +1410,7 @@ const CHECKS = [
           missing.push({ name, where });
           return [];
         }
-        return [found("current-doc-deleted", `${where}: a current document of the base is no longer at this path, and no file of its name was added to ${p.profile.history.dir}; retire it there with the banner (also when it was only renamed: the old path is retired), or put it back`, file)];
+        return [found("current-doc-deleted", `${where}: a current document of the base is no longer at this path, and no file of its name was added to ${p.profile.history.dir}; retire it there with the banner (also when it was only renamed: the old path is retired), or put it back${alternative}`, file)];
       });
       for (const [name, candidates] of Map.groupBy(missing, (doc) => doc.name)) {
         const short = candidates.length - addedHistory.get(name).length;
@@ -1700,8 +1713,44 @@ const BASES = {
   },
 };
 
-export async function check(root, given, { requireBase = false } = {}) {
-  const asked = requireBase ? [BASES] : [];
+/** One step of onboard as a daily review aid. A setting it reads that is not valid is noted, and then nothing is compared. */
+function dailyAid(name, step, compare) {
+  return {
+    name, axioms: "A3, M4", level: "aid",
+    run: (p) => {
+      const reads = step === "entry" ? stepReads.entry : [...stepReads[step], ...stepReads.moved];
+      const unknown = [...new Set(reads.flatMap(p.unknown).filter((path) => !initDocs(path)).map(settingName))];
+      if (unknown.length) return { findings: [], notes: [`${unknown.join(", ")} is not valid, so nothing was compared`], checked: 0 };
+      // What may be imported and what the entry links to are docaxioms's own rules: they hold only in a project that sets
+      // its core and has an entry the check reads.
+      if (step !== "coverage" && !(p.profile.core?.dir && readsEntry(p))) return { findings: [], checked: 0 };
+      return compare(p);
+    },
+  };
+}
+
+// Onboard runs these steps itself, in order, and fails on their findings.
+const daily = [
+  dailyAid("each current document that reachable does not cover is led to by an entry, or has a role of its own", "coverage", (p) => coverageFailures(p)),
+  dailyAid("an import leads to a current file of the project; AGENTS.md imports none, the root CLAUDE.md only the entry and files still to retire, and another CLAUDE.md only an AGENTS.md", "imports", (p) => {
+    const moving = movingFiles(p);
+    const bridge = bridgeFailures(p, moving);
+    const imports = importFailures(p, moving);
+    return { findings: [...bridge.findings, ...imports.findings], checked: bridge.checked + imports.checked };
+  }),
+  dailyAid("the entry links to the axioms and the guide, and to each part of the guide once it links to one", "entry", (p) => ({ findings: entryLinks(p), checked: 1 })),
+];
+
+export function check(root, given, { requireBase = false } = {}) {
+  return runChecks(root, given, requireBase ? [...daily, BASES] : daily);
+}
+
+/** The checks onboard reads: not the daily aids, as it runs those steps itself, and their notes and errors would come twice. */
+export function checkForOnboard(root, given) {
+  return runChecks(root, given, []);
+}
+
+async function runChecks(root, given, asked) {
   // When docaxioms.json is not a JSON object, no check can run, so each one gets an error and even --report exits 1 (A6).
   const invalid = profileProblems(given);
   if (!usableProfile(given)) {
