@@ -114,7 +114,7 @@ test("onboard prints the questions to ask first in the change where balanced or 
   let out = await asks(({ put }) => { put("docs/decisions.md", table(DELEGATION)); put("docs/design.md", design()); return PROFILE; },
     { base: DIRECT, files: { "docs/decisions.md": table(), "docs/design.md": design("delegated").replace(/```docaxioms-allow[^`]*```\n/, "") } });
   assert.equal(out.askFirst?.mode, "delegated");
-  assert.match(out.askFirst.text, /stop and ask the owner/);
+  assert.match(out.askFirst.text, /Stop and ask the owner/);
   // The links name the project's core folder, as init writes them.
   assert.match(out.askFirst.text, /\(law\/GUIDE\.md#the-profile\)/);
   assert.doesNotMatch(out.askFirst.text, /docaxioms\//);
@@ -532,5 +532,5 @@ test("blame numbers the log's lines as the file has them, whatever text conversi
 
 test("the guide says that onboard prints the questions once, and only notes them without a base", () => {
   const guide = readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8");
-  assert.match(guide, /In the change where balanced or delegated mode takes effect, `docaxioms onboard` prints these questions once, as the entry asks them; without a base it cannot tell that change, and only notes where they are\./);
+  assert.match(guide, /In the change where balanced or delegated mode takes effect, `docaxioms onboard` prints these questions once, as the entry asks them\. Without a base it cannot tell which change that is, and only notes where the questions are\./);
 });
