@@ -55,6 +55,87 @@ inProject("a project just set up passes, with nothing replaced", async ({ root, 
   assert.deepEqual(snapshot(root), before);
 });
 
+const daily = [
+  "each current document that reachable does not cover is led to by an entry, or has a role of its own",
+  "an import leads to a current file of the project; AGENTS.md imports none, the root CLAUDE.md only the entry and files still to retire, and another CLAUDE.md only an AGENTS.md",
+  "the entry links to the axioms and the guide, and to each part of the guide once it links to one",
+];
+
+for (const [name, file, body, expected] of [
+  [daily[0], "design/notes.md", "# Notes\n", "uncovered"],
+  [daily[1], "AGENTS.md", "@docs/plan.md\n", "entry-import"],
+  [daily[1], "CLAUDE.md", "More\n@AGENTS.md\n@missing.md\n", "bridge-form"],
+  [daily[2], "AGENTS.md", "# Entry\n", "entry-specification"],
+]) {
+  inProject(`check advises and onboard fails for ${expected}`, async ({ root, profile, read, write, run }) => {
+    init(root, null);
+    const aid = async () => (await check(root, profile())).find((one) => one.name === name);
+    write(".claude/commands/release.md", "# Command\n");
+    write(".changeset/x.md", "# Change\n");
+    const clean = await aid();
+    assert.equal(clean.level, "aid");
+    assert.equal(clean.axioms, "A3, M4");
+    assert.deepEqual(clean.findings, []);
+    assert.ok(clean.checked > 0);
+    write(file, expected === "entry-import" ? read(file) + body : body);
+    const result = await aid();
+    assert.equal(result.findings[0].code, expected);
+    assert.deepEqual(result.findings, (await run()).failing);
+  });
+}
+
+inProject("each daily aid names an invalid setting and compares nothing", async ({ root, profile }) => {
+  init(root, null);
+  for (const [bad, affected, reason] of [
+    [{ ignore: "bad" }, daily, /ignore is not valid/],
+    [{ init: { replace: {} } }, daily.slice(0, 2), /init\.replace is not valid/],
+    [{ log: 5 }, daily.slice(0, 2), /log is not valid/],
+    [{ reachable: "[" }, [daily[0]], /reachable is not valid/],
+  ]) {
+    const results = await check(root, { ...profile(), ...bad });
+    for (const name of daily) {
+      const one = results.find((result) => result.name === name);
+      assert.deepEqual(one.errors, []);
+      if (!affected.includes(name)) {
+        assert.ok(one.checked > 0);
+        continue;
+      }
+      assert.deepEqual([one.checked, one.findings], [0, []]);
+      assert.equal(one.notes.length, 1);
+      assert.match(one.notes[0], reason);
+    }
+  }
+});
+
+const idle = async (root, settings) => {
+  const results = await check(root, settings);
+  for (const name of daily.slice(1)) {
+    const one = results.find((result) => result.name === name);
+    assert.deepEqual([one.checked, one.findings, one.notes, one.errors], [0, [], [], []], name);
+  }
+};
+
+inProject("the import and entry aids need core.dir and a readable entry", async ({ root, write, profile }) => {
+  init(root, null);
+  write("AGENTS.md", "# Entry\n");
+  for (const settings of [{}, { ...profile(), ignore: ["AGENTS.md"] }]) await idle(root, settings);
+});
+
+inProject("with a profile written by hand and no AGENTS.md, a CLAUDE.md that imports README.md is not reported", async ({ root, write }) => {
+  write("README.md", "# p\n");
+  write("CLAUDE.md", "@README.md\n");
+  await idle(root, { entries: ["README.md"] });
+});
+
+inProject("while the project's own CLAUDE.md is still to retire, check lets the root CLAUDE.md import it", async ({ root, read, write, profile }) => {
+  write("CLAUDE.md", "# Mine\n\nRun the tests.\n");
+  init(root, null);
+  assert.equal(read("CLAUDE.md"), "@AGENTS.md\n@CLAUDE.project.md\n");
+  const one = (await check(root, profile())).find((result) => result.name === daily[1]);
+  assert.ok(one.checked > 0);
+  assert.deepEqual([one.findings, one.notes, one.errors], [[], [], []]);
+});
+
 inProject("a file renamed at init must be retired into history, not left and not just deleted", async ({ root, at, read, write, run }) => {
   write("AGENTS.md", "# Ours\n\nRun the tests.\n");
   write("docs/plan.md", "# Plan\n");

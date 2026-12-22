@@ -23,7 +23,7 @@ const COMMANDS = {
   check: [1, /a\.md: code it describes changed \(src\/x\.js\)/],
   pin: [0, /a\.md:3\b.*src\/x\.js/],
   garden: [0, /- a\.md \(3 lines, 1 pins/],
-  onboard: [1, /FAIL a\.md: no check of what is reachable covers it/],
+  onboard: [1, /FAIL a\.md: no entry leads to it/],
 };
 
 function fixture(t) {

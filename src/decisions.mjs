@@ -111,6 +111,13 @@ function asTable(lines, md) {
 const cellTargets = new WeakMap();
 export const rowTargets = row => cellTargets.get(row);
 
+/** Where in `md` the first heading whose line starts with `landedSection` is: Infinity without one, -1 when it is not set. */
+export function landedOffset(md, landedSection) {
+  return landedSection
+    ? (md.sections.find((sec) => sec.line.startsWith(landedSection))?.node.position.start.offset ?? Infinity)
+    : -1;
+}
+
 /**
  * Decision rows of a parsed decisions document (`parseMarkdown`), read with the profile's `decisions` settings: the body
  * rows of top-level GFM tables whose first cell is a decision id; then the lines that scan did not read which start
@@ -127,9 +134,7 @@ export function parseDecisionRows(md, { id, landedSection }) {
   const idRegex = new RegExp(`^${escape(id)}(\\d+)$`);
   const lineIdRegex = new RegExp(`^\\| ${escape(id)}(\\d+) \\|`);
   // Rows are placed by where they start in the source, which both readings agree on whatever counts as a line ending.
-  const landedAt = landedSection
-    ? (md.sections.find((sec) => sec.line.startsWith(landedSection))?.node.position.start.offset ?? Infinity)
-    : -1;
+  const landedAt = landedOffset(md, landedSection);
   const rowsAt = new Map();
   const add = (offset, number, lineIndex, line, nodes, links, columns) => {
     const written = splitRow(line);
