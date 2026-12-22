@@ -38,7 +38,7 @@ Each check cites in brackets the [axioms](core/AXIOMS.lock.md) that it follows f
 | `init <dir>` | Sets up without overwriting. Asks for mode and documents folder unless given `--mode`, `--docs` or `-d`. `--core` names the core's folder |
 | `update [<dir>]` | Updates the pinned core. Changed axioms require `--accept-axioms`, which needs the owner's explicit word |
 | `onboard` | Read-only. Exits 1 for unfinished or failed mechanical steps. `--guide` prints [how to move](src/onboarding.md) |
-| `hooks` | Adds git hooks ([when](src/onboarding.md)) |
+| `hooks` | Adds git hooks ([when, and hooks for agents](src/onboarding.md)) |
 
 All but `init` and `update` take `--root <dir>`. `check`, `start`, `impact` and `garden` also take `--json`. With `--json`, each `check` finding has a `code`, a `message` and, where it has one place, a `file` and `line`. `checked` counts what a check looked at. A project pins the CLI version and the SHA-256 of each `core/` file. A local edit or another CLI version fails the check. A CLI run from a git checkout of docaxioms pins and compares its commit too. `update` restores LF in a core checked out with CRLF.
 
@@ -56,7 +56,7 @@ Every key is in [the profile](core/GUIDE.md#the-profile).
 
 ### Run the check
 
-`docaxioms check` exits 1 when a gate fails, so any tool can call it. Nothing calls it for you. Strongest first:
+Any tool can call `docaxioms check`. Nothing calls it for you. Strongest first:
 
 - **A required CI check.** Require it for merging. It covers the revision that CI tested. Fetch enough history for the base (`history.base`, `codeToDocs`). Without the base, the checks that need it only print a note, and `--require-base` fails. On the base branch the base is HEAD, so they compare nothing committed. They work on pull requests.
 - **The project's verify command.** Call it from the task that people and agents already run (`npm run check`, `make check`, …).

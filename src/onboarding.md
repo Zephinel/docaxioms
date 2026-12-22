@@ -248,7 +248,7 @@ Git hooks can run the check too, before each commit and push. `npx --no-install 
 Some agents can run a command at fixed moments of a session. `src/agent-hooks/` in the docaxioms package has two hooks for six of these agents:
 
 - **When a session starts**, `docaxioms start` gives its report, even to an agent that overlooks the entry's line. The report comes again when a session is resumed or cleared, after its context was compacted, and in a fork.
-- **When the agent ends a turn**, `docaxioms check --hook` runs the check. If something fails that the session has not been told, the agent works on for one more round. It repairs what its own changes caused and leaves the rest. Nothing happens if the session has changed no file and made no commit.
+- **When the agent ends a turn**, `docaxioms check --hook` runs the check. If something fails that the session has not been told, the agent works on for one more round. It repairs what its own changes caused and leaves the rest. Nothing happens if no file changed and no commit was made since the session began.
 
 | Agent, version tried | File | Goes to | In an interactive session, a person must first |
 |---|---|---|---|
@@ -259,15 +259,15 @@ Some agents can run a command at fixed moments of a session. `src/agent-hooks/` 
 | dsh 0.3.0-rc.4 | none: the docaxioms package is a plugin | that person's own profile | install the plugin |
 | opencode 2.6.7 | `opencode.js` | `.opencode/plugins/docaxioms.js` | do nothing: opencode does not ask |
 
-They were tried on macOS on 2026-12-22, opencode with scripted answers in place of a model. opencode must be 2.6 or newer: an older one gives no report and does not say so. agy gives the report only to a new session, because it has no event for the other cases. With `-p`, Claude Code and agy run a project's hooks without asking anyone.
+They were tried on macOS on 2026-12-22. opencode had scripted answers in place of a model. For Codex only the commands were run, not a session with approved hooks. opencode must be 2.6 or newer: an older one gives no report and does not say so. agy gives the report only to a new session, because it has no event for the other cases. With `-p`, Claude Code and agy run a project's hooks without asking anyone.
 
 - Under balanced or delegated, add the hooks for the agents in use once the owner's row records the mode. Under direct, ask the owner once: "Give each session the report of `docaxioms start`, and check the documents each time the agent ends a turn? For which of these agents?" The default answer is yes, for the agents in use. Add them only after a yes. The dsh plugin is part of a person's own configuration, so in every mode ask that person.
-- Before you ask, tell the owner what it costs. Once a session has changed something, every turn ends with a full check. `time npx --no-install docaxioms check` shows how long that takes.
+- Before you ask, tell the owner what it costs. Once something changed since the session began, every turn ends with a full check. `time npx --no-install docaxioms check` shows how long that takes.
 - Keep what is there. If the JSON file exists, add the entries to it, once. If `.codex/config.toml` holds hooks, write the entries there instead. If another Pi extension or opencode plugin has the name, choose a new one. Commit what goes into the project.
 - Put the file in the folder where sessions start, and for Codex at the root of the repository. The hooks expect the project there. If it is in a subfolder, change the folder after `cd`, `folder` in `pi.js`, or `ROOT` in `opencode.js`.
 - Then open a new session and ask it for a fact that only the stage card has, without running a command or reading a file.
 
-For dsh, a person runs `dsh plugin --profile <name> add docaxioms` for each profile in use. The report then comes in every folder with a `docaxioms.json`. The check at the end of a turn runs the project's own code, and dsh does not ask whether a folder is trusted. So that check runs only in the folders that the person lists in `cordis.patch.yml` of the same profile, each as `pwd -P` prints it:
+For dsh, a person runs `dsh plugin --profile <name> add docaxioms@alpha` for each profile in use. The report then comes in every folder with a `docaxioms.json`. The check at the end of a turn runs the project's own code, and dsh does not ask whether a folder is trusted. So that check runs only in the folders that the person lists in `~/.dsh/profiles/<name>/cordis.patch.yml`, each as `pwd -P` prints it:
 
 ```yaml
 - id: docaxioms
