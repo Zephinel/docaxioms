@@ -1,0 +1,11 @@
+{
+  "docaxioms": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "cd .. && npx --no-install --offline docaxioms start --root \"$PWD\" | node -e \"const s=require('fs').readFileSync(0,'utf8');if(s)console.log(JSON.stringify({injectSteps:[{systemMessage:{systemMessage:s}}]}))\"",
+        "timeout": 30
+      }
+    ]
+  }
+}
