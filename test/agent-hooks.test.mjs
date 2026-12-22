@@ -156,9 +156,11 @@ test("check --hook: a docaxioms.json that cannot be used is a failure, told once
   const { root, put } = sample(t);
   put("docaxioms.json", '{ "entries": ["README.md"] "reachable": "^docs/" }');
   const [one, ...rest] = failures(await handedBack(root, { since: BEFORE }));
-  assert.match(one, /^- docaxioms\.json: .+JSON/);
+  assert.match(one, /^- docaxioms\.json could not be read: .+JSON/);
   assert.deepEqual(rest, []);
-  assert.equal(await handedBack(root, { since: BEFORE, told: one }), "");
+  // Told by the hook, or seen by the agent that ran the check itself.
+  const { stderr } = spawnSync(process.execPath, [BIN, "check", "--root", root], { encoding: "utf8" });
+  assert.deepEqual([await handedBack(root, { since: BEFORE, told: one }), await handedBack(root, { since: BEFORE, told: stderr })], ["", ""]);
   put("docaxioms.json", "[]");
   assert.deepEqual(failures(await handedBack(root, { since: BEFORE })), listed("docaxioms.json: the profile must be a JSON object", "not run: docaxioms.json is not a JSON object"));
   rmSync(join(root, "docaxioms.json"));
