@@ -13,6 +13,6 @@ Open the part of [`docaxioms/GUIDE.md`](docaxioms/GUIDE.md) that the task reache
 - Adding a rule or a check: [A new rule or check](docaxioms/GUIDE.md#a-new-rule-or-check).
 - Changing `docaxioms.json`, or reading what one of its keys asks of a document: [The profile](docaxioms/GUIDE.md#the-profile).
 
-Keep this file short: it is a routing map, not a manual.
+Keep this file short: it is a routing map, not a manual. Link a document here; do not import it with `@`.
 Before you finish a change, before a documentation commit, and before a push: `npx --no-install docaxioms check`.
 For periodic fact-checking of current descriptions: `npx --no-install docaxioms garden` and [`docaxioms/GARDEN.md`](docaxioms/GARDEN.md).

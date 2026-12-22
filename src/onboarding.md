@@ -46,7 +46,7 @@ Under `suggestions`, `onboard` gives values it works out from the repository for
 - `spec/samples` leaves out that one place.
 - `[`, `*`, `?`, `{` and `(` are read as a pattern: for a folder named `app/[id]` alone, write `app/[[]id[]]`.
 
-A document that was once current goes into the history folder, not under `ignore`, even when it is out of date: old design notes, an old plan, an old README, old fix and review reports. Step 4 says where it goes. For `ignore`, examples are generated API documents and the output of runs. Notes in a subfolder for an item that is still open go into the research folder, linked from that item; the profile names one history folder and one research folder. (A3, A5)
+A document that was once current goes into the history folder, not under `ignore`, even when it is out of date: old design notes, an old plan, an old README, old fix and review reports. Step 4 says where it goes. Only files that were already in the history folder without a banner are also listed in `ignore`, as step 3 says. For `ignore`, examples are generated API documents and the output of runs. Notes in a subfolder for an item that is still open go into the research folder, linked from that item; the profile names one history folder and one research folder. (A3, A5)
 
 A change list matched by `reachable` must also be reachable from an entry, also in a nested documents folder. (A3)
 
@@ -64,7 +64,14 @@ Take each file that the first line of `onboard` names. Put every fact in the one
 - **Decisions** found in the old documents go into the decisions table only if the owner made them. A sentence in an old document that reads like a decision does not show that the owner made it: list it for the owner as a question. (A0)
 - **Links** that an old index or entry held to documents go into the new index, `<documents folder>/README.md`, or into the document that needs them. The check fails on a document that nothing leads to. (M4)
 
-Records that were there before stay as they are: a decisions file, a log, files in the history folder. Do not rewrite them. If the check cannot read old decision rows, or fails on old history files without a banner, stop and ask the owner. (A5, A0)
+Records that were there before stay as they are: old decisions, a log, files in the history folder. Do not rewrite them. (A5, A0)
+
+- **Old decisions with no id, or with ids that do not start with `decisions.id`**, in a table or one file each, are records in files of their own. When the old table is the file `decisions.file` names, move it to another name beside it and start a new file there with the header `| Id | What was asked | What was decided | Status | Landing | By |`. List the old files in `log`, each by its path or together by a glob such as `<documents folder>/adr/*.md`, not by their folder; link them from the documents index and above the new table, and show the owner the setting. New decisions go into the new table, numbered on from the last old one; one that overturns an old decision names it, and a dated line at the end of the old file says so.
+- **An old table whose ids start with `decisions.id`** belongs in the file `decisions.file` names, because the check looks there for each such id: if it is elsewhere, move its rows there and change nothing in them but where their relative links lead, and delete the old file when nothing else is left in it. After them, start a table with that header under a heading of its own, and set `decisions.landedSection` to the heading's whole line, such as `## Decisions since docaxioms`. The rows before it need no status and no landing, and the check keeps them as they are. Show the owner the setting.
+- **An old log** keeps its entries. Add each new one under a heading of its own with its date, after the others, or before them when the log keeps its newest first under headings that hold a date written YYYY-MM-DD.
+- **Old files in the history folder without a banner** stay as they are: the check fails on a banner added to one. List them in `ignore` and show the owner the setting; listed there, they are still held to what step 4 says of a history file. A `README.md` needs neither a banner nor that line.
+
+If the check still cannot read the old records, as with decisions kept one file each whose ids start with `decisions.id`, stop and ask the owner.
 
 `init` changed links only between the files it renamed. A link from another document to a replaced path now leads to the template `init` put at that path: check that it means that one. `init` also did not change `@` imports or HTML links in the renamed files. Until the file that was at a replaced path is retired, `onboard` lists under `suggestions` each line that has a Markdown or HTML link to that path as `init` recorded it, outside the templates, the log and old decision rows. A link that reaches the file another way, through a link or in other letters, is not listed. (A2)
 
