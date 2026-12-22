@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { check, semver, semverOrder } from "../src/check.mjs";
 
-const KEPT = "a current document of the base is still read, or retired into history";
+const KEPT = "a current document of the base is still read, or retired into history, or left out by a decision of the owner";
 const VERSION = "the core version of the base is kept and does not go down, and under balanced or delegated mode it is set";
 const LOG = "a log keeps its head and its earlier records, adding new ones after or before them";
 
@@ -54,7 +54,12 @@ async function run(change = () => {}, options = {}) {
       return { codes: one.findings.map((finding) => `${finding.code} ${finding.file}`), notes: one.notes, checked: one.checked };
     };
     const kept = pick(KEPT);
-    return { kept, version: pick(VERSION), log: pick(LOG), messages: results.find((result) => result.name === KEPT).findings.map((one) => one.message) };
+    return {
+      kept, version: pick(VERSION), log: pick(LOG),
+      messages: results.find((result) => result.name === KEPT).findings.map((one) => one.message),
+      protectedRead: results.find((one) => one.name.startsWith("no protected document")),
+      differences: results.find((one) => one.name.startsWith("a difference from the template")),
+    };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -88,6 +93,65 @@ test("a history file of that name the checks do not read is not a retirement", a
     put(".gitignore", "docs/old/a.md\n");
   });
   assert.deepEqual(kept.codes, ["current-doc-deleted docs/a.md"]);
+});
+
+function ignored(file, folder, by, autonomy = "direct", remove = false) {
+  return run(({ put, drop }) => {
+    if (remove) drop(file);
+    const decisions = { file: "decisions.md", id: "D-" };
+    const allow = (set, now) => `\`\`\`docaxioms-allow\n${JSON.stringify({ set, now })}\n\`\`\``;
+    put("README.md", `# p\n\n## Mode\n\nD-1\n\n${allow("autonomy", autonomy)}\n\n## Ignore\n\nD-2\n\n${allow("ignore", folder)}\n`);
+    put("decisions.md", [
+      "| Id | Asked | Decided | Status | Landing | By |",
+      "|---|---|---|---|---|---|",
+      `| D-1 | Mode | ${autonomy} | active | [mode](README.md#mode) | owner |`,
+      by ? `| D-2 | Samples | Ignore | active | [ignore](README.md#ignore) | ${by} |` : "",
+    ].join("\n"));
+    return { ...PROFILE, autonomy, decisions, ignore: [folder] };
+  }, { files: { [file]: "# Sample\n" } });
+}
+
+test("only an owner's decision can leave vendor out of the base comparison", async () => {
+  const file = "vendor/README.md";
+  const pending = await ignored(file, "vendor");
+  assert.deepEqual(pending.kept.codes, ["current-doc-unread vendor/README.md"]);
+  assert.match(pending.messages[0], /have a decision of the owner record that line/);
+  assert.deepEqual((await ignored(file, "vendor", "owner")).kept.codes, []);
+  const agent = await ignored(file, "vendor", "agent (D-1)", "delegated");
+  assert.ok(agent.differences.checked > 0);
+  assert.ok(!agent.differences.problems.some((message) => message.includes('"vendor"')));
+  assert.deepEqual(agent.kept.codes, pending.kept.codes);
+});
+
+test("deleting ignored samples needs the owner's decision too", async () => {
+  const samples = (by) => ignored("test/samples/a.md", "test/samples", by, "direct", true);
+  assert.deepEqual((await samples("owner")).kept.codes, []);
+  const pending = await samples();
+  assert.deepEqual(pending.kept.codes, ["current-doc-deleted test/samples/a.md"]);
+  assert.match(pending.messages[0], /have a decision of the owner record that line/);
+});
+
+test("under balanced or delegated, an owner can leave vendor out of the base comparison, but not what reachable matches", async () => {
+  const api = (autonomy, remove) => ignored("docs/api/README.md", "docs/api", "owner", autonomy, remove);
+  const { kept, protectedRead } = await api("balanced");
+  assert.deepEqual(kept.codes, ["current-doc-unread docs/api/README.md"]);
+  assert.equal(protectedRead.level, "gate");
+  assert.deepEqual(protectedRead.findings.map((one) => one.code), ["protected-ignored"]);
+  // Floor 6 looks only at what is still there, so this gate alone sees the document deleted in the same change.
+  for (const autonomy of ["balanced", "delegated"]) {
+    assert.deepEqual((await api(autonomy, true)).kept.codes, ["current-doc-deleted docs/api/README.md"]);
+  }
+  for (const remove of [false, true]) assert.deepEqual((await api("direct", remove)).kept.codes, []);
+  assert.deepEqual((await ignored("vendor/README.md", "vendor", "owner", "balanced")).kept.codes, []);
+});
+
+test("only root dot folders outside the base's reachable pattern are tools' own", async () => {
+  const files = { ".claude/commands/release.md": "", ".changeset/x.md": "", ".github/docs/setup.md": "", ".docs/a.md": "", ".root.md": "" };
+  const { kept } = await run(({ drop }) => {
+    Object.keys(files).forEach(drop);
+    return PROFILE;
+  }, { files, base: { ...PROFILE, init: { docs: ".docs" }, reachable: "^([.]github/docs|[.]docs)/" } });
+  assert.deepEqual(kept.codes, ["current-doc-deleted .docs/a.md", "current-doc-deleted .github/docs/setup.md", "current-doc-deleted .root.md"]);
 });
 
 test("a current document put under ignore, or untracked and ignored by git, is no longer read and is named", async () => {

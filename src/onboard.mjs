@@ -2,7 +2,7 @@
 // state: everything is read from the repository each time.
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { actualPath, agentName, check, isSourceFile, logFiles, makeMatcher, measures, there, project, reachableFrom, realPath, why } from "./check.mjs";
+import { actualPath, agentName, checkForOnboard, isSourceFile, logFiles, makeMatcher, measures, there, project, reachableFrom, realPath, why } from "./check.mjs";
 import { modeTakesEffect } from "./authority.mjs";
 import { decisionRows } from "./decisions.mjs";
 import { toLf } from "./eol.mjs";
@@ -167,54 +167,68 @@ const isRootBridge = (file) => !file.includes("/") && named(file, BRIDGE);
 
 const IMPORT_LINE = /^@[^#\s]\S*$/;
 
-/**
- * The entry leads to the specification. The root's CLAUDE.md, unless it is a link to the entry, holds only import
- * lines: one leads straight to the entry, and the others to files still to be retired. Nothing is followed.
- */
-function entryFailures(p, replaced) {
+const unread = "is not a document the check reads (a link, not a file, ignored by git, or under \"ignore\"), so the document checks do not see it";
+
+/** The files init renamed that are still to be retired, as `identity` gives them: there, and not in history. */
+export function movingFiles(p) {
+  return new Set(Object.values(p.profile.init?.replaced ?? {}).filter((to) => p.present(to) && !p.inHistory(to)).map((to) => identity(p, to)));
+}
+
+function entryFailures(p) {
+  if (!there(p.at(AGENTS))) return [failure("entry-missing", `${AGENTS}: does not exist: write the entry, with links to the specification`, AGENTS)];
+  if (!readsEntry(p)) return [failure("entry-unread", `${AGENTS}: ${unread}: make it a file of its own that is checked`, AGENTS)];
+  return entryLinks(p);
+}
+
+/** What is wrong with the entry's links to the axioms, the guide and its parts, once `readsEntry` holds. */
+export function entryLinks(p) {
   const failures = [];
-  const unread = "is not a document the check reads (a link, not a file, ignored by git, or under \"ignore\"), so the document checks do not see it";
-  if (!there(p.at(AGENTS))) {
-    failures.push(failure("entry-missing", `${AGENTS}: does not exist: write the entry, with links to the specification`, AGENTS));
-  } else if (!isRead(p, AGENTS)) {
-    failures.push(failure("entry-unread", `${AGENTS}: ${unread}: make it a file of its own that is checked`, AGENTS));
-  } else {
-    const core = p.profile.core?.dir;
-    const linked = new Set(p.links(AGENTS).filter((link) => !link.outside && !link.image).map((link) => identity(p, link.path)));
-    const missing = SPECIFICATION.map((name) => (core ? `${core}/${name}` : name)).filter((file) => !linked.has(identity(p, file)));
-    if (missing.length) failures.push(failure("entry-specification", `${AGENTS}: does not link to ${missing.join(" or ")}: link both`, AGENTS));
-    // An entry that links any part of the guide links every second-level part; one that links only the whole guide
-    // passes. A link names a part when its anchor, read as the link check reads it, names the place where that part
-    // starts. A guide that is not a file of the repository is not read here: the link check reports it.
-    const guide = core ? `${core}/GUIDE.md` : "GUIDE.md";
-    const reached = new Set(p.isFile(guide) ? p.links(AGENTS)
-      .filter((link) => !link.outside && !link.image && link.anchor && identity(p, link.path) === identity(p, guide))
-      .map((link) => p.place(guide, link.anchor)).filter((at) => at !== undefined) : []);
-    const unnamed = reached.size
-      ? p.sections(guide).filter((one) => one.top && one.level === 2 && !reached.has(one.node.position.start.offset)).map((one) => `#${one.anchor}`)
-      : [];
-    if (unnamed.length) {
-      failures.push(failure("entry-guide-parts", `${AGENTS}: links to parts of ${guide} but not to ${unnamed.join(", ")}: link each part by the task that reaches it, or link only the whole guide`, AGENTS));
-    }
-    // A target written with `//` is an address, so no check reads it as a link. In the entry, one that would name the
-    // axioms or the guide once the extra slashes are dropped is a slip for a path: say so, or a link to a part of the
-    // guide drops out in silence. Only these two files: a repository file named like a host is no proof of a slip.
-    const specification = new Set(SPECIFICATION.map((name) => identity(p, core ? `${core}/${name}` : name)));
-    const said = new Set();
-    for (const { url } of p.markdown(AGENTS).linkSites()) {
-      if (!url.startsWith("//") || said.has(url)) continue;
-      const rest = url.replace(/^\/+/, "");
-      const path = rest.split("#")[0].split("?")[0];
-      if (!path) continue;
-      const meant = p.locate(AGENTS, `/${path}`);
-      if (meant.outside || !p.isFile(meant.path) || !specification.has(identity(p, meant.path))) continue;
-      said.add(url);
-      // The fix is the path as the link check reads it, with the query and anchor as written.
-      failures.push(failure("entry-address", `${AGENTS}: ${url} is an address, not a path to ${meant.path}: drop the extra slashes, /${meant.path}${rest.slice(path.length)}`, AGENTS));
-    }
+  const core = p.profile.core?.dir;
+  const linked = new Set(p.links(AGENTS).filter((link) => !link.outside && !link.image).map((link) => identity(p, link.path)));
+  const missing = SPECIFICATION.map((name) => (core ? `${core}/${name}` : name)).filter((file) => !linked.has(identity(p, file)));
+  if (missing.length) failures.push(failure("entry-specification", `${AGENTS}: does not link to ${missing.join(" or ")}: link both`, AGENTS));
+  // An entry that links any part of the guide links every second-level part; one that links only the whole guide
+  // passes. A link names a part when its anchor, read as the link check reads it, names the place where that part
+  // starts. A guide that is not a file of the repository is not read here: the link check reports it.
+  const guide = core ? `${core}/GUIDE.md` : "GUIDE.md";
+  const reached = new Set(p.isFile(guide) ? p.links(AGENTS)
+    .filter((link) => !link.outside && !link.image && link.anchor && identity(p, link.path) === identity(p, guide))
+    .map((link) => p.place(guide, link.anchor)).filter((at) => at !== undefined) : []);
+  const unnamed = reached.size
+    ? p.sections(guide).filter((one) => one.top && one.level === 2 && !reached.has(one.node.position.start.offset)).map((one) => `#${one.anchor}`)
+    : [];
+  if (unnamed.length) {
+    failures.push(failure("entry-guide-parts", `${AGENTS}: links to parts of ${guide} but not to ${unnamed.join(", ")}: link each part by the task that reaches it, or link only the whole guide`, AGENTS));
   }
+  // A target written with `//` is an address, so no check reads it as a link. In the entry, one that would name the
+  // axioms or the guide once the extra slashes are dropped is a slip for a path: say so, or a link to a part of the
+  // guide drops out in silence. Only these two files: a repository file named like a host is no proof of a slip.
+  const specification = new Set(SPECIFICATION.map((name) => identity(p, core ? `${core}/${name}` : name)));
+  const said = new Set();
+  for (const { url } of p.markdown(AGENTS).linkSites()) {
+    if (!url.startsWith("//") || said.has(url)) continue;
+    const rest = url.replace(/^\/+/, "");
+    const path = rest.split("#")[0].split("?")[0];
+    if (!path) continue;
+    const meant = p.locate(AGENTS, `/${path}`);
+    if (meant.outside || !p.isFile(meant.path) || !specification.has(identity(p, meant.path))) continue;
+    said.add(url);
+    // The fix is the path as the link check reads it, with the query and anchor as written.
+    failures.push(failure("entry-address", `${AGENTS}: ${url} is an address, not a path to ${meant.path}: drop the extra slashes, /${meant.path}${rest.slice(path.length)}`, AGENTS));
+  }
+  return failures;
+}
+
+/** Whether the root's AGENTS.md is a file of its own that the check reads. */
+export function readsEntry(p) {
+  return isRead(p, AGENTS);
+}
+
+/** The root's CLAUDE.md imports the entry and only files still to be retired besides it. */
+export function bridgeFailures(p, moving) {
+  const failures = [];
+  let checked = 0;
   const entry = actual(p, AGENTS);
-  const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
   // A line that leads straight to the root's AGENTS.md; also when that is missing or unread, which entry-* says.
   const isEntry = (root, one) => (entry !== undefined && one.path === entry)
     || (entry === undefined && one.problem !== "other"
@@ -222,6 +236,7 @@ function entryFailures(p, replaced) {
   for (const root of rootBridges(p)) {
     // A CLAUDE.md that is a link to the entry is the entry.
     if (entry !== undefined && actual(p, root) === entry) continue;
+    checked += 1;
     if (!isRead(p, root)) failures.push(failure("bridge-unread", `${root}: ${unread}: make it a file of its own that is checked, or a link to ${AGENTS}`, root));
     const lines = fileAt(p, root) === undefined ? [] : text(p, root).split("\n").map((line) => line.trim()).filter(Boolean);
     const prose = lines.some((line) => !IMPORT_LINE.test(line));
@@ -240,7 +255,7 @@ function entryFailures(p, replaced) {
       else failures.push(importFailure(p, root, one, "remove the line") ?? bridgeTarget(root, one.written));
     }
   }
-  return failures;
+  return { findings: failures, checked };
 }
 
 const bridgeTarget = (file, written) => failure("bridge-target", `${file}: imports @${written}; a CLAUDE.md imports only an ${AGENTS} the check reads, so put the rule in ${AGENTS}, or link the document from it`, file);
@@ -260,13 +275,12 @@ function importFailure(p, file, { written, path, problem }, fix = "remove the im
  * into the entry, past its budget, so it links instead. A CLAUDE.md in a subfolder imports only an AGENTS.md the check
  * reads. The log, and the rows of decisions that no longer hold, are records, and are not read (A5).
  */
-function importFailures(p, replaced) {
+export function importFailures(p, moving) {
   const isRecord = recordLines(p);
-  const moving = new Set(replaced.filter((one) => one.state === "here").map((one) => identity(p, one.to)));
   // Also an agent file the check does not take for Markdown: a tool loads it all the same.
   const files = [...new Set([...p.currentDocs, ...p.all.filter((file) => isAgentFile(file) && !p.inHistory(file) && !p.inCore(file))])]
     .filter((file) => !isRootBridge(file));
-  return files.flatMap((file) => {
+  const findings = files.flatMap((file) => {
     const said = new Set();
     return importSites(p, file).filter((site) => !isRecord(file, site.line)).flatMap((site) => {
       const one = resolveImport(p, file, site.path);
@@ -280,6 +294,7 @@ function importFailures(p, replaced) {
       return [];
     });
   });
+  return { findings, checked: files.length };
 }
 
 export function recordLines(p) {
@@ -317,16 +332,22 @@ function archiveFailures(p, replaced) {
   });
 }
 
+/** Whether `file` is a tool's own: under a root folder that starts with a dot, and not what `reachable` (`wanted`) matches. */
+export function toolFile(file, wanted) {
+  return file.startsWith(".") && file.includes("/") && !wanted.test(file);
+}
+
 /** Documents that neither `reachable` covers nor an entry leads to, apart from those with a place of their own. */
-function coverageFailures(p, replaced) {
+export function coverageFailures(p) {
   const { reachable, card, decisions, research } = p.profile;
   const wanted = new RegExp(reachable ?? "^docs/");
   const isLog = logFiles(p);
-  const own = [card?.file, decisions?.file, research?.items, ...replaced.map((one) => one.to)].filter(Boolean);
+  const own = [card?.file, decisions?.file, research?.items, ...Object.values(p.profile.init?.replaced ?? {})].filter(Boolean);
   const placed = new Set([...reachableFrom(p), ...own].map((file) => identity(p, file)));
-  return p.currentDocs
-    .filter((file) => !wanted.test(file) && !placed.has(identity(p, file)) && !isLog(file) && !isAgentFile(file) && !file.startsWith(".github/"))
-    .map((file) => failure("uncovered", `${file}: no check of what is reachable covers it: link it from a document an entry leads to, or list it under "ignore"`, file));
+  const files = p.currentDocs.filter((file) => !toolFile(file, wanted) && !wanted.test(file) && !isLog(file) && !isAgentFile(file));
+  const findings = files.filter((file) => !placed.has(identity(p, file)))
+    .map((file) => failure("uncovered", `${file}: no entry leads to it: link it from a document an entry leads to, or retire it if it is out of date; list a change list in "log"; or, if it was never the project's documentation, list it in "ignore" and have a decision of the owner record that line`, file));
+  return { findings, checked: files.length };
 }
 
 /**
@@ -575,6 +596,17 @@ function changedChecks(p, allowances) {
   return { base: false, lines: [...lines.values()] };
 }
 
+const docs = [["ignore"], ["core", "dir"], ["history", "dir"]];
+const records = [...docs, ["log"], ["decisions", "file"], ["decisions", "id"], ["decisions", "landedSection"]];
+export const initDocs = (path) => path[0] === "init" && path[1] === "docs";
+/** The settings that the steps shared with check's daily aids read, as paths of keys; `moved`: to know what init renamed. */
+export const stepReads = {
+  moved: [["init"], ["ignore"], ["history", "dir"]],
+  entry: docs,
+  imports: records,
+  coverage: [...records, ["entries"], ["reachable"], ["card", "file"], ["research"]],
+};
+
 /**
  * { replaced, failing, pending, recorded, recordedLines, notes, inferred, governance, suggestions, enabled, askFirst,
  * changedChecks }: what init renamed and where it is
@@ -590,7 +622,7 @@ function changedChecks(p, allowances) {
  * why).
  */
 export async function onboard(root, given) {
-  const results = await check(root, given);
+  const results = await checkForOnboard(root, given);
   const errors = results.flatMap(({ name, errors: reasons = [] }) => reasons.map((one) => failure("check-not-run", `${name}: could not run: ${one.replace(/^not run: /, "")}`)));
   const gates = results
     .filter((result) => result.level !== "aid")
@@ -640,27 +672,24 @@ export async function onboard(root, given) {
     if (needsInit && replaced === null) return skip(name, "it needs what init replaced, which is not known");
     return step(name, work);
   };
-  // Documents: which files are current, and which of them are records.
-  const docs = [["ignore"], ["core", "dir"], ["history", "dir"]];
   // A profile with no record of init renamed nothing, whatever else is wrong in it. Any other wrong key of the record,
   // such as a misspelt `replaced`, leaves what it renamed unknown.
-  const moved = given?.init == null ? { replaced: [], moving: [] } : run("files replaced at init", [["init"], ["ignore"], ["history", "dir"]], () => {
+  const moved = given?.init == null ? { replaced: [], moving: new Set() } : run("files replaced at init", stepReads.moved, () => {
     const found = transitions(p);
-    return { replaced: found, moving: found.filter((one) => one.state === "here").map((one) => identity(p, one.to)) };
-  }, { unless: (path) => path[0] === "init" && path[1] === "docs" });
+    return { replaced: found, moving: movingFiles(p) };
+  }, { unless: initDocs });
   replaced = moved?.replaced ?? null;
   const allowances = run("settings looser than the template", [[]],
-    () => relaxations(p, new Set(moved.moving), (path) => identity(p, path)), { needsInit: true, unless: notCompared });
-  const records = [...docs, ["log"], ["decisions", "file"], ["decisions", "id"], ["decisions", "landedSection"]];
+    () => relaxations(p, moved.moving, (path) => identity(p, path)), { needsInit: true, unless: notCompared });
   const failing = [
     run("the specification", [["core", "dir"], ["core", "version"], ["core", "files"]], () => coreFailures(p)),
     // A role the checks dropped has no path to compare with the disk, and the profile check fails on it already.
     run("the roles of the profile", [], () => roleFailures(p)),
     run("files still to retire", [], () => transitionFailures(replaced), { needsInit: true }),
-    run("the entry", docs, () => entryFailures(p, replaced), { needsInit: true }),
-    run("imports", records, () => importFailures(p, replaced), { needsInit: true }),
+    run("the entry", stepReads.entry, () => [...entryFailures(p), ...bridgeFailures(p, moved.moving).findings], { needsInit: true }),
+    run("imports", stepReads.imports, () => importFailures(p, moved.moving).findings, { needsInit: true }),
     run("archives", records, () => archiveFailures(p, replaced), { needsInit: true }),
-    run("coverage", [...records, ["entries"], ["reachable"], ["card", "file"], ["research"]], () => coverageFailures(p, replaced), { needsInit: true }),
+    run("coverage", stepReads.coverage, () => coverageFailures(p).findings, { needsInit: true }),
     run("budgets", [...docs, ["budgets"]], () => budgetFailures(p)),
     run("files the base tracked", [["history", "base"]], () => untrackedFailures(p, unsure)),
   ].flatMap((one) => one ?? []);
