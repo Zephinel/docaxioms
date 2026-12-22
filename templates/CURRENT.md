@@ -1,6 +1,6 @@
 # Current
 
-A card: what is active, what is next, what is not verified. What was done is in the [log](docs/log.md), what is open in the [plan](docs/plan.md).
+This card says what is active, what is next and what is not verified. The [log](docs/log.md) says what was done, and the [plan](docs/plan.md) says what is open.
 
 ## Active
 
