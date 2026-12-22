@@ -1,5 +1,7 @@
 # 五个 agent 的会话开始事件：调研记录
 
+2026-12-22 补：何时运行、dsh 怎么放、“不在会话结束时跑 `check`”这三处，已由 [agent-hooks.md](agent-hooks.md) 取代。文件夹现在叫 `src/agent-hooks/`。
+
 这是记录，2026-12-22 由一个 subagent 写，写在方案之前。做法以[方案](session-settings.md)为准，配置以 `src/session-start/` 为准。调研时的配置原文和指南草稿已由它们取代，这里不留。其中 dsh 的那份不要照抄：它只看有没有 `docaxioms.json`，会在没有人同意的文件夹里运行程序。
 
 产品版本：Claude Code 2.1.355、Codex 0.179.0、agy（Antigravity CLI）1.6.1、Pi 1.11.0、dsh（DeepSeek Harness）0.3.0-rc.4。docaxioms 是 0.1.0-alpha.3，系统是 macOS。

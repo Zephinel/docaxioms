@@ -12,6 +12,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { agentCheck } from "../src/agent-check.mjs";
 import { initAnswers } from "../src/ask.mjs";
 import { check, exists, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
@@ -26,6 +27,7 @@ import { formatStart, start } from "../src/start.mjs";
 
 const USAGE = `usage:
   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
+  docaxioms check  --hook [--root <dir>]    for an agent's hook at the end of a turn
   docaxioms retire <doc> (--successor <doc[#anchor]> | --note <text>) [--status <text>] [--apply <digest>] [--root <dir>]
   docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)...]
     --all fills only missing hashes; --file and --pin also refresh the pins they name
@@ -63,9 +65,14 @@ try {
         "strict-aids": { type: "boolean", default: false },
         "require-base": { type: "boolean", default: false },
         json: { type: "boolean", default: false },
+        hook: { type: "boolean", default: false },
       },
     });
     const root = resolve(values.root);
+    if (values.hook) {
+      await agentCheck(root);
+      process.exit(0);
+    }
     const results = await check(root, loadProfile(root), { requireBase: values["require-base"] });
     if (values.json) {
       console.log(JSON.stringify(results, null, 2));
