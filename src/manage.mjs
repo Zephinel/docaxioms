@@ -438,7 +438,7 @@ export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0]
 
 export function update(project, commit, { acceptAxioms = false } = {}) {
   const file = join(project, "docaxioms.json");
-  if (!exists(file)) stop("the project has no docaxioms.json: run docaxioms init first");
+  if (!exists(file)) stop(`${project} has no docaxioms.json: name the project's folder, or set it up with docaxioms init <project>`);
   const profile = JSON.parse(readFileSync(file, "utf8"));
   const pinned = profile.core?.files ?? {};
   const where = folder(project, profile);
