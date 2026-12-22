@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { onboardingGuide } from "../src/manage.mjs";
 
@@ -237,7 +237,7 @@ test("agent hooks: the guide's table names each agent's file, and its example se
   const step = onboardingGuide().split("\n## 8. ")[1];
   const [, , ...rows] = step.match(/^\|.*\|$/gm).map((line) => line.split("|").map((cell) => cell.trim()));
   const files = rows.map(([, agent, file]) => [agent.split(" ")[0], ...(file.match(/(?<=`)[^`]+(?=`)/g) ?? [])]);
-  assert.deepEqual(files, [["Claude", "claude-code.json"], ["Codex", "codex.json"], ["agy", "agy.json"], ["Pi", "pi.js"], ["dsh"]]);
+  assert.deepEqual(files, [["Claude", "claude-code.json"], ["Codex", "codex.json"], ["agy", "agy.json"], ["Pi", "pi.js"], ["dsh"], ["opencode", "opencode.js"]]);
   // The other two files are the plugin, which package.json declares.
   assert.deepEqual([...files.flatMap(([, ...own]) => own), "dsh.mjs", "dsh.yml"].sort(), readdirSync(HOOKS).sort());
   const { dsh } = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8"));
@@ -293,11 +293,11 @@ test("agent hooks: without docaxioms, the end of a turn neither fails nor speaks
   }
 });
 
-/** Runs `body` while each `execFile` gets the options that `change` makes of its own. */
+/** Runs `body` while each `execFile` gets the options that `change` makes of its own, and of the command. */
 async function withOptions(change, body) {
   const real = childProcess.execFile;
   const custom = promisify.custom;
-  childProcess.execFile = Object.assign(() => assert.fail("execFile without promisify"), { [custom]: (file, args, options) => real[custom](file, args, change(options)) });
+  childProcess.execFile = Object.assign(() => assert.fail("execFile without promisify"), { [custom]: (file, args, options) => real[custom](file, args, change(options, [file, ...args])) });
   syncBuiltinESMExports();
   try { return await body(); } finally {
     childProcess.execFile = real;
@@ -514,4 +514,156 @@ test("agent hooks: dsh.mjs runs the check only in a listed folder, only the doca
   let given;
   assert.deepEqual(await withOptions((options) => { given = options; return { ...options, timeout: 500 }; }, () => ended([slow], slow)), { ...nothing, warned: 1 }, "too long");
   assert.deepEqual([given.timeout, Boolean(given.signal)], [60_000, true]);
+});
+
+/**
+ * opencode.js, put into the project at `root`, in a stand-in for opencode. `step` and `idle` return what the plugin
+ * added to the session. An error that leaves a hook ends the user's turn in opencode, and the test here.
+ */
+async function opencode(root) {
+  const file = join(root, ".opencode/plugins/docaxioms.js");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, read("opencode.js"));
+  const { default: plugin } = await import(pathToFileURL(file));
+  const on = {};
+  const sessions = new Map();
+  const of = ({ sessionID }) => sessions.get(sessionID);
+  await plugin.setup({
+    // A session can be in a folder below the one that holds .opencode/.
+    location: { directory: join(root, "docs") },
+    session: {
+      hook: async (name, run) => { on[name] = run; },
+      get: async (input) => structuredClone(of(input).info ?? assert.fail("Session not found")),
+      context: async (input) => of(input).messages,
+      synthetic: async ({ sessionID, ...message }) => { sessions.get(sessionID).messages.push(message); },
+    },
+  });
+  const added = async (name, sessionID, event) => {
+    const { messages } = sessions.get(sessionID);
+    const before = messages.length;
+    await on[name]({ sessionID, ...event });
+    messages.push(...(event.messages ?? []));
+    return messages.slice(before);
+  };
+  return {
+    /** A session in its second prompt: the first one ended at 1, and this one began at 2. */
+    session: ({ messages = [], created = BEFORE, ...other } = {}, info = { ...other, time: { created, idle: 1, busy: 2 } }) => {
+      sessions.set(`ses_${sessions.size}`, { messages, info });
+      return `ses_${sessions.size - 1}`;
+    },
+    times: (sessionID, time) => Object.assign(sessions.get(sessionID).info.time, time),
+    step: (sessionID, first = false) => added("experimental.step", sessionID, { first, messages: [] }),
+    idle: (sessionID, ...background) => added("experimental.idle", sessionID, { background }),
+    compact: async (sessionID) => {
+      await on.compaction({ sessionID });
+      sessions.get(sessionID).messages = [{ summary: "what was done" }];
+    },
+  };
+}
+/** What opencode does to a session's times when the user stops it, and then sends a prompt or takes back the last one. */
+const STOPS = { stopped: { idle: 3 }, "a new prompt runs": { idle: 3, busy: 4 }, "the prompt is taken back": { busy: 1 } };
+const NEXT = { idle: 5, busy: 6 };
+
+/** Runs `body` for all entries at once, and waits for each: one that is left running would disturb the next test. */
+async function forEach(entries, body) {
+  const failed = (await Promise.allSettled(Object.entries(entries).map(body))).find(({ status }) => status === "rejected");
+  if (failed) throw failed.reason;
+}
+
+test("agent hooks: opencode.js gives a session the report once, and again after a compaction", { skip: !POSIX }, async (t) => {
+  const { root } = sample(t);
+  install(root);
+  const { session, step, compact, times } = await opencode(root);
+  const gave = async (...args) => {
+    const added = await step(...args);
+    for (const { text, ...rest } of added) assert.ok(text.includes(CARD) && rest.description === "docaxioms start", JSON.stringify({ text, ...rest }));
+    return added.length;
+  };
+  const one = session();
+  assert.deepEqual([await gave(one, true), await gave(one), await gave(one, true)], [1, 0, 0], "this turn, and the next one");
+  await compact(one);
+  assert.deepEqual([await gave(one), await gave(one)], [1, 0], "in the middle of a turn");
+  assert.deepEqual([await gave(session({ parentID: one }), true), await gave(session(), true)], [0, 1], "a subagent, and another session");
+  await forEach(STOPS, async ([stop, time]) => {
+    const two = session();
+    const late = gave(two, true);
+    times(two, time);
+    assert.equal(await late, 0, stop);
+    times(two, NEXT);
+    assert.equal(await gave(two, true), 1, `${stop}, and then the next step`);
+  });
+});
+
+test("agent hooks: opencode.js runs both commands in the folder that holds .opencode, and says why a report is missing", { skip: !POSIX }, async (t) => {
+  const { root } = sample(t);
+  install(root, "echo it broke >&2; exit 1");
+  t.mock.method(console, "error", () => {});
+  const { session, step, idle } = await opencode(root);
+  const one = session();
+  const ran = [];
+  await withOptions((options, command) => { ran.push([command, options]); return options; }, async () => {
+    assert.deepEqual(await step(one, true), [{ text: "docaxioms start failed: it broke", description: "docaxioms start failed" }]);
+    assert.deepEqual([await step(one), await idle(one)], [[], []], "said once");
+  });
+  const folder = join(root, "/");
+  const npx = ["npx", "--no-install", "--offline", "docaxioms"];
+  assert.deepEqual(ran, [
+    [[...npx, "start", "--root", folder], { cwd: folder, timeout: 30_000 }],
+    [[...npx, "check", "--hook"], { cwd: folder, timeout: 60_000 }],
+  ]);
+});
+
+test("agent hooks: opencode.js hands a failing check back once for each prompt, and tells each failure once", { skip: !POSIX }, async (t) => {
+  const { root, put } = sample(t);
+  install(root);
+  const { session, step, idle, times } = await opencode(root);
+  const page = (...links) => put("docs/page.md", `# Page\n\n${links.map((link) => `[it](${link})`).join(" ")}\n`);
+  const back = (link) => ({ text: `${REASON}\n\n- docs/page.md: ${link} leads to a file that does not exist`, description: "docaxioms check" });
+  page("gone.md");
+  const one = session();
+  for (const kind of ["subagent", "codemode"]) assert.deepEqual(await idle(one, { kind: "shell" }, { kind }), [], kind);
+  const silent = { "a subagent": { parentID: one }, "nothing changed": { created: AFTER }, "told by an earlier process": { messages: [back("gone.md")] } };
+  await forEach(silent, async ([reason, other]) => assert.deepEqual(await idle(session(other)), [], reason));
+  assert.deepEqual(await idle(one, { kind: "shell" }), [back("gone.md")]);
+  page("gone.md", "lost.md");
+  await step(one);
+  assert.deepEqual(await idle(one), [], "again for the same prompt");
+  await step(one, true);
+  assert.deepEqual(await idle(one), [back("lost.md")], "the next prompt");
+  await step(one, true);
+  assert.deepEqual(await idle(one), [], "the session knows both");
+  // What the user asks for while a check runs belongs to the same prompt, so a check that finds nothing is not the last one.
+  const two = session();
+  page();
+  assert.deepEqual(await idle(two), [], "nothing fails");
+  page("gone.md");
+  assert.deepEqual(await idle(two), [back("gone.md")], "later for the same prompt");
+  await forEach(STOPS, async ([stop, time]) => {
+    const three = session();
+    const late = idle(three);
+    times(three, time);
+    assert.deepEqual(await late, [], stop);
+    times(three, NEXT);
+    assert.deepEqual(await idle(three), [back("gone.md")], `${stop}, and then the end of the next prompt`);
+  });
+});
+
+test("agent hooks: no error leaves a hook of opencode.js", { skip: !POSIX }, async (t) => {
+  const { root, put } = sample(t);
+  put("docs/old/note.txt", "changed\n");
+  const said = t.mock.method(console, "error", () => {}).mock;
+  const { session, step, idle } = await opencode(root);
+  const gone = session({}, null);
+  assert.deepEqual([await step(gone, true), await idle(gone)], [[], []]);
+  assert.deepEqual(said.calls.map(({ arguments: [text] }) => text), Array(2).fill("docaxioms: Session not found"));
+  // It ends without reading its stdin, which holds more than a pipe does.
+  install(root, "echo it broke >&2; exit 1");
+  assert.deepEqual(await idle(session({ messages: ["x".repeat(1 << 20)] })), []);
+  assert.equal(said.calls.at(-1).arguments[0], "docaxioms: it broke");
+  rmSync(join(root, "node_modules"), { recursive: true });
+  install(root, "sleep 20");
+  await withOptions((options) => ({ ...options, timeout: 500 }), async () => {
+    const [{ description }, ...more] = await step(session(), true);
+    assert.deepEqual([description, more, await idle(session())], ["docaxioms start failed", [], []]);
+  });
 });
