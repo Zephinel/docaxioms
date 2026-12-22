@@ -1,4 +1,4 @@
-# 会话开始时自动给出 `docaxioms start` 的报告：方案（Claude、codex、Pi，AD-45）
+# 会话开始时自动给出 `docaxioms start` 的报告：五个 agent 的方案（AD-45）
 
 owner 2026-12-22 要求支持 Claude Code、Codex、agy、Pi 和 dsh（DeepSeek Harness）。基于 `main` 的 6bd8652。标“实测”的，是当天在 macOS 上的临时项目里跑出来的。
 
@@ -36,7 +36,7 @@ owner 2026-12-22 要求支持 Claude Code、Codex、agy、Pi 和 dsh（DeepSeek 
 - **Codex 的 `additionalContextLimit`**：默认约 10,000 字节。阶段卡最多 4,000 字符，中文约 12,000 字节，会超。设成 5000（约 20,000 字节）。
 - **agy** 只认规定的 JSON，所以用一小段 `node -e` 包一下。没有报告时什么都不打印。
 - **Pi 用 `.js`**：Pi 两种都认。测试要能加载它，而 22.18 以前的 Node 22 不能直接加载 `.ts`。
-- **dsh 只在本人列出的文件夹里运行，也只运行那里装的 docaxioms**。没有找到 dsh 的项目级配置，也没有找到它的信任确认。插件放在个人配置里，对所有文件夹生效。如果只看有没有 `docaxioms.json`，打开一个恶意的克隆就会执行里面的程序（实测：列出的给报告，没列出的不给）。
+- **dsh 只在本人列出的文件夹里运行，也只运行那里装的 docaxioms**。没有找到 dsh 的项目级配置，也没有找到它的信任确认。插件放在个人配置里，对所有文件夹生效。如果只看有没有 `docaxioms.json`，打开一个恶意的克隆就会执行里面的程序（实测：列出的给报告，没列出的不给）。会话切到别的主机时也不运行：那时文件夹路径指的不是本机。
 
 ## 3. 实测
 
