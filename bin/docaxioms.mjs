@@ -5,7 +5,7 @@
 //   docaxioms start  [--root <dir>] [--json]
 //   docaxioms impact [--root <dir>] [--base <ref>] [--json]
 //   docaxioms garden [--root <dir>] [--json]
-//   docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
+//   docaxioms init   <project> [-d | [--mode <direct|balanced|delegated>] [--docs <folder>]] [--core <folder>]
 //   docaxioms update <project> [--accept-axioms]
 //   docaxioms onboard [--root <dir> | --guide]
 //   docaxioms hooks  [--root <dir>]
@@ -32,7 +32,7 @@ const USAGE = `usage:
   docaxioms start  [--root <dir>] [--json]
   docaxioms impact [--root <dir>] [--base <ref>] [--json]
   docaxioms garden [--root <dir>] [--json]
-  docaxioms init   <project> [--mode <direct|balanced|delegated>] [--docs <folder>] [--core <folder>] [-d]
+  docaxioms init   <project> [-d | [--mode <direct|balanced|delegated>] [--docs <folder>]] [--core <folder>]
   docaxioms update <project> [--accept-axioms]
   docaxioms onboard [--root <dir> | --guide]
   docaxioms hooks  [--root <dir>]`;
