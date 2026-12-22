@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { check, exists, why } from "./check.mjs";
 import { commitOf, git, inGitRepo, uncommitted } from "./git.mjs";
+import { readProfile } from "./profile.mjs";
 
 // Word for word what was measured in real sessions. Without its last sentence, the answer to the user was lost.
 const REASON = "This is docaxioms' hook, not the user. `docaxioms check` fails. Fix only what your own changes in this session caused. "
@@ -52,7 +53,7 @@ function changed(root, began) {
 /** Every text that makes `check` exit with 1, once: one cause can fail all checks. */
 async function failures(root) {
   let profile;
-  try { profile = JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")); } catch (error) { return [`docaxioms.json: ${why(error)}`]; }
+  try { profile = readProfile(root); } catch (error) { return [error.message]; }
   const results = await check(root, profile);
   return [...new Set(results.flatMap(({ level, problems, errors }) => [...errors, ...(level === "aid" ? [] : problems)]))];
 }

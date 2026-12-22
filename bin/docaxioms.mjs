@@ -9,7 +9,6 @@
 //   docaxioms update [<project>] [--accept-axioms]
 //   docaxioms onboard [--root <dir> | --guide]
 //   docaxioms hooks  [--root <dir>]
-import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { agentCheck } from "../src/agent-check.mjs";
@@ -21,7 +20,7 @@ import { HOOKS, installHooks } from "../src/hooks.mjs";
 import { checkCommand, init, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
-import { MODES, refuseInvalid } from "../src/profile.mjs";
+import { MODES, readProfile, refuseInvalid } from "../src/profile.mjs";
 import { retire } from "../src/retire.mjs";
 import { formatStart, start } from "../src/start.mjs";
 
@@ -42,7 +41,7 @@ const USAGE = `usage:
 function loadProfile(root, { strict = false } = {}) {
   const file = join(root, "docaxioms.json");
   if (!exists(file)) throw new Error(`${file} does not exist (run docaxioms init <project>, or pass --root <dir>)`);
-  const profile = JSON.parse(readFileSync(file, "utf8"));
+  const profile = readProfile(root);
   // check reports problems in the profile as findings; pin and hooks, which write by it, refuse to run.
   if (strict) refuseInvalid(profile);
   return profile;
@@ -362,7 +361,7 @@ try {
     const root = resolve(values.root);
     let profile;
     let unread = null;
-    try { profile = loadProfile(root); } catch (error) { unread = `docaxioms.json could not be read: ${error.message}`; }
+    try { profile = loadProfile(root); } catch (error) { unread = error.message; }
     const report = start(root, profile, unread);
     console.log(values.json ? JSON.stringify(report, null, 2) : formatStart(report));
   } else if (command === "impact") {

@@ -254,7 +254,7 @@ Some agents can run a command at fixed moments of a session. `src/agent-hooks/` 
 |---|---|---|---|
 | Claude Code 2.1.355 | `claude-code.json` | `.claude/settings.json` | trust the folder |
 | Codex 0.179.0 | `codex.json` | `.codex/hooks.json` | trust the project, then both hooks in `/hooks`, again after each change |
-| agy 1.6.1 | `agy.json` | `.agents/hooks.json` | trust the folder |
+| agy 1.6.2 | `agy.json` | `.agents/hooks.json` | trust the folder |
 | Pi 1.11.0 | `pi.js` | `.pi/extensions/docaxioms.js` | trust the project |
 | dsh 0.3.0-rc.4 | none: the docaxioms package is a plugin | that person's own profile | install the plugin |
 | opencode 2.6.7 | `opencode.js` | `.opencode/plugins/docaxioms.js` | do nothing: opencode does not ask |
@@ -276,7 +276,7 @@ For dsh, a person runs `dsh plugin --profile <name> add docaxioms@alpha` for eac
       - "/absolute/path/of/the/project"
 ```
 
-That file holds one YAML list. Add to it, and replace an empty `[]`.
+That file holds one YAML list. Add to it, and replace an empty `[]`. The check uses the docaxioms in the `node_modules` of the listed folder itself. If npm put it at the root of a workspace instead, no check runs and dsh logs a warning.
 
 For another agent that can run a command when a session starts and read what it prints, set it to run `npx --no-install --offline docaxioms start` in the project's folder. Without `--offline`, npx can wait over a minute for a registry that it cannot reach, and the session waits with it. `docaxioms check --hook` reads on stdin what a `Stop` hook of Claude Code, Codex or agy is given, and prints the answer that such a hook gives.
 
