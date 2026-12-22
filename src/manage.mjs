@@ -486,6 +486,6 @@ export function update(project, commit, { acceptAxioms = false } = {}) {
   if (!entries.some(mentionsStart)) {
     if (unread.length) return `${unread.join(", ")} could not be read, so whether an entry names docaxioms start is not known.`;
     return `No entry names docaxioms start, which shows uncommitted changes, the stage card and what to review when a session starts. Add this line near the top of ${entries[0]}:\n`
-      + "At the start of a session, run `npx --no-install docaxioms start`, unless you were already given its report: it shows uncommitted changes, the stage card and what to review.";
+      + "At the start of a session, run `npx --no-install docaxioms start`, unless you were already given its report. It shows uncommitted changes, the stage card and what to review.";
   }
 }
