@@ -110,7 +110,7 @@ codex 审方案时补充的两条（同一份官方文档 [X1]）：
 - 恢复、清空、压缩。只试了新开会话，其余按文档写。
 - Pi 信任项目之后的自动发现。试的是 `-e` 载入，和“没信任就不加载”。
 - dsh 的 `web`，只看了配置，没开会话。两个官方桥接包 [D6] 也没试：它们标为 experimental，要装进个人的 profile，一个进程只读一份钩子文件。
-- Windows 和 Linux。`$(…)`、`cd .. &&` 和引号在 Windows 上可能不行。Pi 和 dsh 那两份不经过 shell 直接调用 `npx`，也没在 Windows 上试。
+- Windows 和 Linux。`$(…)`、`cd .. &&` 和引号在 Windows 上可能不行。Pi 和 dsh 那两份不经过 shell 直接调用 `npx`，也没在 Windows 上试（最终的 dsh 改为直接运行项目里的 `node_modules/.bin/docaxioms`）。
 - 很长的报告。上限按文档和源码写，没有实际撑满。
 
 **没有把握的：**

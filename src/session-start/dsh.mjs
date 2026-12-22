@@ -15,6 +15,8 @@ export function apply(ctx, config) {
     // An error thrown here would keep the session from starting.
     try {
       if (!["startup", "resume", "clear"].includes(source) || agent.session.header.origin === "subagent") return;
+      // The session's tools run on another host: the folder here is not the one it works in.
+      if (ctx.workingDirectory.host(agent.session)) return;
       const folder = realpathSync(ctx.workingDirectory.get(agent.session));
       // A list, or one path. Either way whole paths are compared, never a part of one.
       if (![config?.projects].flat().includes(folder)) return;
