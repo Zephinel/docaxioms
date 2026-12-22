@@ -1,3 +1,3 @@
 # Log
 
-One short entry per finished step, each under a heading of its own with its date, `## YYYY-MM-DD`, the newest last: what was done, what was run, what was not.
+One short entry for each finished step, under a heading of its own with its date, `## YYYY-MM-DD`. The newest is last. An entry says what was done, what was run and what was not.
