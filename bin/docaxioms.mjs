@@ -6,7 +6,7 @@
 //   docaxioms impact [--root <dir>] [--base <ref>] [--json]
 //   docaxioms garden [--root <dir>] [--json]
 //   docaxioms init   <project> [-d | [--mode <direct|balanced|delegated>] [--docs <folder>]] [--core <folder>]
-//   docaxioms update <project> [--accept-axioms]
+//   docaxioms update [<project>] [--accept-axioms]
 //   docaxioms onboard [--root <dir> | --guide]
 //   docaxioms hooks  [--root <dir>]
 import { readFileSync } from "node:fs";
@@ -33,13 +33,13 @@ const USAGE = `usage:
   docaxioms impact [--root <dir>] [--base <ref>] [--json]
   docaxioms garden [--root <dir>] [--json]
   docaxioms init   <project> [-d | [--mode <direct|balanced|delegated>] [--docs <folder>]] [--core <folder>]
-  docaxioms update <project> [--accept-axioms]
+  docaxioms update [<project>] [--accept-axioms]
   docaxioms onboard [--root <dir> | --guide]
   docaxioms hooks  [--root <dir>]`;
 
 function loadProfile(root, { strict = false } = {}) {
   const file = join(root, "docaxioms.json");
-  if (!exists(file)) throw new Error(`${file} does not exist (run docaxioms init, or pass --root <dir>)`);
+  if (!exists(file)) throw new Error(`${file} does not exist (run docaxioms init <project>, or pass --root <dir>)`);
   const profile = JSON.parse(readFileSync(file, "utf8"));
   // check reports problems in the profile as findings; pin and hooks, which write by it, refuse to run.
   if (strict) refuseInvalid(profile);
@@ -295,7 +295,8 @@ try {
     if (command === "update" && (values.docs !== undefined || values.core !== undefined || values.mode !== undefined || values.defaults)) {
       throw new Error("--docs, --core, --mode and -d are only for init");
     }
-    const target = positionals[0];
+    // update needs a project that is there, so it takes the current folder, as the messages that name it do. init makes files.
+    const target = positionals[0] ?? (command === "update" ? "." : undefined);
     if (!target) throw new Error(USAGE);
     if (!exists(target)) throw new Error(`${target} does not exist`);
     const root = resolve(target);

@@ -36,7 +36,7 @@ Each check cites in brackets the [axioms](core/AXIOMS.lock.md) that it follows f
 | `impact` | Lists what to review in dependency order |
 | `garden` | Lists current descriptions, the stage card, pin counts and mapped code, for the audit |
 | `init <dir>` | Sets up without overwriting. Asks for mode and documents folder unless given `--mode`, `--docs` or `-d`. `--core` names the core's folder |
-| `update <dir>` | Updates the pinned core. Changed axioms require `--accept-axioms`, which needs the owner's explicit word |
+| `update [<dir>]` | Updates the pinned core. Changed axioms require `--accept-axioms`, which needs the owner's explicit word |
 | `onboard` | Read-only. Exits 1 for unfinished or failed mechanical steps. `--guide` prints [how to move](src/onboarding.md) |
 | `hooks` | Adds git hooks ([when](src/onboarding.md)) |
 
