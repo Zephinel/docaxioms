@@ -55,6 +55,47 @@ inProject("a project just set up passes, with nothing replaced", async ({ root, 
   assert.deepEqual(snapshot(root), before);
 });
 
+const newTable = (id) =>
+  "| Id | What was asked | What was decided | Status | Landing | By |\n|---|---|---|---|---|---|\n" +
+  `| ${id} | Format | Plain text | active | [Format](README.md#format) | owner |\n`;
+
+const checkOldDecisions = async ({ root, profile, run }, setting) => {
+  const results = await check(root, profile());
+  assert.deepEqual(results.flatMap((one) => one.errors), []);
+  assert.deepEqual(results.filter((one) => one.level !== "aid").flatMap((one) => one.findings), []);
+  const out = await run();
+  assert.deepEqual(out.failing, []);
+  assert.deepEqual(out.pending.map(JSON.parse), [setting]);
+};
+
+inProject("old ADR rows move beside the new table, which may start at D-7", async (project) => {
+  const { root, at, read, write, set } = project;
+  const rows = [1, 2, 3, 4, 5, 6].map((id) => `| ADR-${id} | Choice ${id} |`).join("\n");
+  const old = `# Decisions\n\n| Id | Choice |\n|---|---|\n${rows}\n`;
+  write("docs/decisions.md", old);
+  init(root, null);
+  assert.equal(read("docs/decisions.md"), old);
+  renameSync(at("docs/decisions.md"), at("docs/old.md"));
+  const log = ["docs/log.md", "docs/old.md"];
+  set((p) => { p.log = log; });
+  write("docs/README.md", read("docs/README.md") + "\n[Old decisions](old.md)\n\n## Format\n\nD-7: Use plain text.\n");
+  write("docs/decisions.md", "# Decisions\n\n[Old decisions](old.md)\n\n" + newTable("D-7"));
+  await checkOldDecisions(project, { set: "log", template: ["docs/log.md"], now: log });
+});
+
+inProject("old D- rows without status stay before decisions.landedSection", async (project) => {
+  const { root, read, write, set } = project;
+  const old = "# Decisions\n\n| Id | Choice |\n|---|---|\n| D-1 | First |\n| D-2 | Second |\n";
+  write("docs/decisions.md", old);
+  init(root, null);
+  assert.equal(read("docs/decisions.md"), old);
+  const heading = "## Decisions since docaxioms";
+  set((p) => { p.decisions.landedSection = heading; });
+  write("docs/README.md", read("docs/README.md") + "\n## Format\n\nD-3: Use plain text, in place of D-1.\n");
+  write("docs/decisions.md", read("docs/decisions.md") + `\n${heading}\n\n` + newTable("D-3"));
+  await checkOldDecisions(project, { set: "decisions.landedSection", now: heading });
+});
+
 const daily = [
   "each current document that reachable does not cover is led to by an entry, or has a role of its own",
   "an import leads to a current file of the project; AGENTS.md imports none, the root CLAUDE.md only the entry and files still to retire, and another CLAUDE.md only an AGENTS.md",
