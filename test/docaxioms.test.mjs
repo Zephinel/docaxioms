@@ -712,11 +712,11 @@ test("the template's decisions table and this repository's have a By column, in 
 
 test("the template entry asks the owner first under balanced or delegated mode, right after its first paragraph", () => {
   const entry = parseMarkdown(readFileSync(new URL("../templates/AGENTS.md", import.meta.url), "utf8"));
-  assert.deepEqual(entry.tree.children.slice(0, 3).map((node) => node.type), ["heading", "paragraph", "paragraph"]);
-  const second = toString(entry.tree.children[2]);
-  assert.match(second, /^If docaxioms\.json sets autonomy to balanced or delegated, stop and ask the owner, in plain words with a default answer, before you decide: /);
-  for (const topic of ["product intent", "where data is kept", "privacy", "cannot be undone", "licences", "the mode, the delegation or the floors"]) assert.ok(second.includes(topic), topic);
-  assert.match(second, /Under balanced, also ask before an architectural choice, and leave every looser setting to the owner\./);
+  assert.deepEqual(entry.tree.children.slice(0, 4).map((node) => node.type), ["heading", "paragraph", "paragraph", "list"]);
+  assert.match(toString(entry.tree.children[2]), /^If docaxioms\.json sets autonomy to balanced or delegated, read the passage of the decision that records the mode, because it can say what the owner knows\. Stop and ask the owner, in plain words with a default answer, before you decide:$/);
+  const topics = entry.tree.children[3].children.map((item) => toString(item));
+  for (const topic of ["product intent", "where data is kept", "privacy", "cannot be undone", "licences", "the mode, the delegation or the floors"]) assert.ok(topics.some((one) => one.includes(topic)), topic);
+  assert.equal(topics.at(-1), "under balanced, also an architectural choice. In that mode, only the owner confirms a setting looser than the template.");
 });
 
 // W19: the acceptance sheet. Other files send lines to it by number; the guide is where its lines are defined.
@@ -726,13 +726,15 @@ function acceptanceSheet() {
   assert.notEqual(at, -1, "the guide has a paragraph that starts with \"The acceptance sheet\"");
   const list = guide[at + 1];
   assert.ok(list?.type === "list" && list.ordered && list.start === 1, "a numbered list follows it");
-  return { intro: toString(guide[at]), lines: list.children.map((item) => toString(item)) };
+  // Before it, when to give a sheet: a sentence and a list of cases.
+  assert.ok(guide[at - 1]?.type === "list" && guide[at - 2]?.type === "paragraph", "the cases for a sheet come right before it");
+  return { when: toString(guide[at - 2]), lines: list.children.map((item) => toString(item)) };
 }
 
 test("the guide defines the acceptance sheet: six numbered lines, under balanced or delegated mode", () => {
-  const { intro, lines } = acceptanceSheet();
+  const { when, lines } = acceptanceSheet();
   assert.equal(lines.length, 6);
-  assert.match(intro, /^The acceptance sheet is how the agent reports to the owner under balanced or delegated mode, and only:/);
+  assert.match(when, /^Under balanced or delegated mode, the agent reports to the owner on the acceptance sheet, and only in these cases:$/);
   // What other places send to a line by number: hooks not installed to line 3, onboard's output to line 5.
   assert.match(lines[2], /hooks/);
   assert.match(lines[4], /docaxioms onboard/);
