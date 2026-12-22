@@ -245,7 +245,7 @@ Git hooks can run the check too, before each commit and push. `npx --no-install 
   Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet. Under direct, write them in the log.
 - A hook is a reminder on this machine, not a gate. `--no-verify` skips it. A failed check stops the commit or push, and so does npx when it finds no docaxioms. npx can also run a global or cached copy instead of the project's. (A0, A6)
 
-Some agents can run `docaxioms start` by themselves when a session starts. The report is then there even for an agent that overlooks the entry's line. `src/session-start/` in the docaxioms package has settings for five of them, tried on macOS on 2026-12-22. For Codex, only the command was tried, not a session. dsh was given its files with `--patch`, not from `~/.dsh`.
+Some agents can run `docaxioms start` by themselves when a session starts. The report is then there even for an agent that overlooks the entry's line. `src/session-start/` in the docaxioms package has settings for five of them, tried on macOS on 2026-12-22. For Codex, the command worked, but no session with an approved hook was tried. Pi was given its file with `-e` and dsh with `--patch`, not from the places in the table.
 
 | Agent, version tried | File | Goes to | In an interactive session, a person must first |
 |---|---|---|---|
@@ -258,9 +258,9 @@ Some agents can run `docaxioms start` by themselves when a session starts. The r
 With `-p`, Claude Code and agy run a project's settings without asking anyone.
 
 - Under balanced or delegated, add the settings for the agents in use once the owner's row records the mode. Under direct, ask the owner once: "Give each new session the report of `docaxioms start`, and for which of these agents?" The default answer is yes, for the agents in use. Add them only after a yes. The dsh files are a person's own configuration, so in every mode ask that person.
-- Keep what is there. If the JSON or YAML file exists, add the entry to it, once. If `.codex/config.toml` holds hooks, write the entry there instead. If another script has the name, choose a new one. Commit what goes into the project.
+- Keep what is there. If the JSON or YAML file exists, add the entry to it, once. If `.codex/config.toml` holds hooks, write the entry there instead. If another script has the name, choose a new one, for dsh also as `name` in the YAML entry. Commit what goes into the project.
 - Put the file in the folder where sessions start, and for Codex at the root of the repository. The settings expect the project there. If it is in a subfolder, change the folder after `cd`, or `folder` in `pi.js`. dsh gives the report only in a session that starts in a listed folder, and runs the docaxioms installed there.
-- Then open a new session and ask it for a line of the stage card, without running a command or reading a file.
+- Then open a new session and ask it for a fact that only the stage card has, without running a command or reading a file.
 
 For another agent that can run a command when a session starts and read what it prints, set it to run `npx --no-install --offline docaxioms start` in the project's folder. Without `--offline`, npx can wait over a minute for a registry that it cannot reach, and the session waits with it.
 
