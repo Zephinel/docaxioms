@@ -535,7 +535,7 @@ test("a command that a message names runs as written in the project's folder", (
     // In a folder that is no project it writes nothing, and says where it looked and what to name.
     const elsewhere = run(base, ...named);
     assert.equal(elsewhere.status, 1);
-    assert.match(elsewhere.stderr, /has no docaxioms\.json: name the project's folder/);
+    assert.equal(elsewhere.stderr, `${realpathSync(base)} has no docaxioms.json: name the project's folder, or set it up with docaxioms init <project>\n`);
     // init makes files, so it still takes no folder for granted.
     assert.match(run(base, "init").stderr, /^usage:/);
     assert.deepEqual(readdirSync(base).sort(), ["one", "pkg"]);
