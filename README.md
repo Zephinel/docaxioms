@@ -32,9 +32,9 @@ Each check cites its axioms in brackets. These do not go stale ([`core/AXIOMS.lo
 | `check` | Runs every check; exits 1 on a failing gate. `--strict-aids` also fails on review aids; `--require-base` on a missing base; `--report` only on errors |
 | `pin` | Lists stale pins. `--relocate` fixes moves. `--write` refreshes named pins, `--write --all` fills missing hashes |
 | `retire <doc>` | Previews a move to history with `--successor` or `--note`. Only `--apply <digest>` writes |
-| `start` | Shows changes, stage card, paused items and review list. Read-only |
+| `start` | Shows changes, stage card, paused and delivered items, review list. Read-only |
 | `impact` | Lists what to review in dependency order |
-| `garden` | Lists current descriptions, the stage card, their pins and mapped code, for the audit |
+| `garden` | Lists current descriptions, the stage card, pin counts and mapped code, for the audit |
 | `init <dir>` | Sets up without overwriting. Prompts for mode and docs folder unless given `--mode`, `--docs` or `-d`. `--core` names its folder |
 | `update <dir>` | Updates the pinned core. Changed axioms require `--accept-axioms`, which needs the owner's explicit word |
 | `onboard` | Read-only. Exits 1 for unfinished or failed mechanical steps. `--guide` prints [how to move](src/onboarding.md) |
@@ -73,7 +73,7 @@ Never enforce with `--report`. Without a local install, `npx --no-install` can r
 
 ### Protect the axioms
 
-`init` makes `AXIOMS.lock.md` read-only, and the check fails when it no longer matches its hash in `docaxioms.json`. That stops an accidental edit, not a deliberate one: changing the file and its hash together passes, and git does not keep the read-only mode. For a stronger hold, use your tools, and say in the project what they do not hold, for example:
+`init` makes `AXIOMS.lock.md` read-only, and the check fails when it no longer matches its hash in `docaxioms.json`. That stops an accidental edit, not a deliberate one: under direct, changing both passes, and git does not keep the read-only mode. For a stronger hold, use your tools, and say in the project what they do not hold, for example:
 
 - an owner review rule on `docaxioms/` and `docaxioms.json`, such as a code owners file on your host: it covers the file and its hash;
 - your agent's file permissions on the file itself, such as a Claude Code deny rule `Edit(**/AXIOMS.lock.md)` in `.claude/settings.json`; it does not stop shell commands or an edit of the hash.
