@@ -207,6 +207,15 @@ test("a status that is not valid, in a row with no landing cell, is the status c
   assert.ok(landing.codes.includes("decision-status"));
 });
 
+test("a missing landedSection heading fails even with no landed rows", async () => {
+  const compare = (landedSection) => guard(() => {}, {
+    profile: { ...PROFILE, decisions: { ...PROFILE.decisions, landedSection } },
+    files: { "docs/decisions.md": TABLE.replace("## Now", "## Decisions since docaxioms"), "docs/design.md": "## Cache\n\nD-2\n\n## Port\n\nD-3\n" },
+  });
+  assert.deepEqual((await compare("Decisions since docaxioms")).landing.codes, ["landed-heading-missing"]);
+  assert.deepEqual((await compare("## Decisions since docaxioms")).landing.codes, []);
+});
+
 test("rows now above the landed section are one finding, not a status move each", async () => {
   const { decisions } = await guard(({ swap }) => swap("docs/decisions.md", "## Now", "## Earlier\n\nText.\n\n## Now"), { profile: { ...PROFILE, decisions: { ...PROFILE.decisions, landedSection: "## Later" } }, notes: true });
   assert.deepEqual(decisions.codes, ["decision-unlanded"]);
@@ -267,13 +276,20 @@ for (const [name, edit, rewritten] of [
   ["an earlier record changed", (text) => text.replace("moved the port", "moved the port twice"), true],
   ["an earlier record deleted", (text) => text.replace("## 2026-12-02\n\n- moved the port\n", ""), true],
   ["a record put between earlier ones", (text) => text.replace("## 2026-12-02", "## 2026-12-03\n\n- squeezed in\n\n## 2026-12-02"), true],
-  ["the head changed", (text) => text.replace("One entry per finished step", "Entries"), true],
 ]) {
   test(`a log with ${name} ${rewritten ? "is reported" : "passes"}`, async () => {
     const { log } = await guard(({ put }) => put("docs/log.md", edit(LOGTEXT)));
     assert.deepEqual(log.codes, rewritten ? ["log-rewritten"] : []);
   });
 }
+
+test("a changed head is reported separately when the earlier records stay first or last", async () => {
+  const changed = LOGTEXT.replace("One entry per finished step", "Entries");
+  for (const text of [changed, changed.replace("## 2026-12-01", "## 2026-12-03\n\n- new\n\n## 2026-12-01"), `${changed}\n## 2026-12-03\n\n- new\n`]) {
+    const { log } = await guard(({ put }) => put("docs/log.md", text));
+    assert.deepEqual(log.codes, ["log-head-changed"]);
+  }
+});
 
 test("a log without a dated heading is all records, kept first or last; a first dated heading put after its title moves the title into the head", async () => {
   const files = { "docs/log.md": "# Log\n\n- 2026-12-01: built it\n" };
@@ -297,7 +313,12 @@ test("a date in a heading of a changelog counts, and its Unreleased section is i
   assert.deepEqual(released.log.codes, []);
   assert.equal(released.log.checked, 2);
   const unreleased = await guard(({ put }) => put("CHANGELOG.md", changelog.replace("- a fix", "- a fix\n- another")), { files: { "CHANGELOG.md": changelog }, profile });
-  assert.deepEqual(unreleased.log.codes, ["log-rewritten"]);
+  assert.deepEqual(unreleased.log.codes, ["log-head-changed"]);
+  // A line added to the last released record too: the base's text is still there, but that record did change.
+  const late = await guard(({ put }) => put("CHANGELOG.md", `${changelog.replace("- a fix", "- a fix\n- another")}- late\n`), { files: { "CHANGELOG.md": changelog }, profile });
+  assert.deepEqual(late.log.codes, ["log-head-changed"]);
+  assert.match(late.log.messages[0], /; the base's records are still there\. Leave it if/);
+  assert.doesNotMatch(late.log.messages[0], /did not/);
 });
 
 test("a dated heading inside a code block is not where records start", async () => {

@@ -22,7 +22,7 @@ import { canonical, confirmationKey, differences, looserBudgets, looserCaps, not
 const PROFILE = "docaxioms.json";
 const DELEGATING = new Set(["balanced", "delegated"]);
 /** The mode now, when it is balanced or delegated; undefined under direct mode (a value not valid is read as direct). */
-const delegating = (p) => (DELEGATING.has(p.profile.autonomy) ? p.profile.autonomy : undefined);
+export const delegating = (p) => (DELEGATING.has(p.profile.autonomy) ? p.profile.autonomy : undefined);
 /** A floor's level: a gate under balanced or delegated mode, an aid under direct mode. */
 export const floorLevel = (p) => (delegating(p) ? "gate" : "aid");
 /** Floor 6 compares a first onboarding with the template in every mode, and then only reports (mode-agreed §3). */

@@ -320,7 +320,7 @@ try {
       console.log("Nothing runs the check for you yet: call `docaxioms check` from the project's verify command, require it");
       console.log("in CI, and optionally from git hooks: docaxioms hooks installs them, once the owner agrees (onboard --guide, step 8).");
       console.log("\"Run the check\" in the docaxioms README says what each holds.");
-      console.log(`To move the project's own documents to docaxioms, read and follow: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
+      console.log(`To move the project's own documents to docaxioms, put this and the move on a branch, merge it once the move is done, and follow: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
     } else {
       const note = update(root, commit, { acceptAxioms: values["accept-axioms"] });
       console.log(`${loadProfile(root).core.dir}/ is pinned to ${label}; run: ${run}`);
