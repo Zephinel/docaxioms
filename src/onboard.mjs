@@ -418,18 +418,19 @@ function untrackedFailures(p, unsure) {
   };
   const tracked = git(p.root, ["ls-files", "-z", "--stage"]).out.split("\0").filter(Boolean).map((line) => entry(line, 1));
   const paths = new Set(tracked.map(({ path }) => path));
-  const before = new Set();
+  const before = new Map();
   // The same text may have been at more than one path.
   const gone = new Map();
   for (const line of git(p.root, ["ls-tree", "-r", "-z", base, "--", "."]).out.split("\0")) {
     const { head, blob, path } = entry(line, 2);
-    before.add(path);
+    before.set(path, blob);
     if (!/^100(?:644|755) blob /.test(`${head} `)) continue;
     if (!paths.has(path)) gone.set(blob, [...(gone.get(blob) ?? []), path]);
   }
-  // A file moved by git is tracked at a new path. An ignored copy of it, as in an installed package, is not where it went.
+  // A file moved by git is tracked where the base did not have its text. An ignored copy of it, as in an installed package,
+  // is not where it went.
   for (const { blob, path } of tracked) {
-    const from = before.has(path) ? undefined : gone.get(blob);
+    const from = before.get(path) === blob ? undefined : gone.get(blob);
     const at = from?.findIndex((was) => basename(was) === basename(path)) ?? -1;
     if (at >= 0) from.splice(at, 1);
   }
