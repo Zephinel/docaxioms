@@ -1,5 +1,7 @@
 # 会话开始时自动给出 `docaxioms start` 的报告：五个 agent 的方案（AD-45）
 
+2026-12-22 补：何时运行、dsh 怎么放、“不在会话结束时跑 `check`”这三处，已由 [agent-hooks.md](agent-hooks.md) 取代。文件夹现在叫 `src/agent-hooks/`。
+
 owner 2026-12-22 要求支持 Claude Code、Codex、agy、Pi 和 dsh（DeepSeek Harness）。基于 `main` 的 6bd8652。标“实测”的，是当天在 macOS 上的临时项目里跑出来的。
 
 ## 1. 要解决什么

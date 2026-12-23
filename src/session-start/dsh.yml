@@ -1,6 +1,0 @@
-- insert:
-    - id: docaxioms-start
-      name: ./docaxioms-start.mjs
-      config:
-        projects:
-          - "/absolute/path/of/the/project"

@@ -18,6 +18,11 @@
   "exports": {
     ".": "./src/index.mjs"
   },
+  "dsh": {
+    "bundle": {
+      "patch": "./src/agent-hooks/dsh.yml"
+    }
+  },
   "files": [
     "bin/",
     "core/",
