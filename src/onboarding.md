@@ -259,7 +259,7 @@ Some agents can run a command at fixed moments of a session. `src/agent-hooks/` 
 | dsh 0.3.0-rc.4 | none: the docaxioms package is a plugin | that person's own profile | install the plugin |
 | opencode 2.6.7 | `opencode.js` | `.opencode/plugins/docaxioms.js` | do nothing: opencode does not ask |
 
-They were tried on macOS on 2026-12-22. opencode had scripted answers in place of a model. For Codex only the commands were run, not a session with approved hooks. opencode must be 2.6 or newer: an older one gives no report and does not say so. agy gives the report only to a new session, because it has no event for the other cases. With `-p`, Claude Code and agy run a project's hooks without asking anyone.
+They were tried on macOS on 2026-12-22. opencode had scripted answers in place of a model. opencode must be 2.6 or newer: an older one gives no report and does not say so. agy gives the report only to a new session, because it has no event for the other cases. With `-p`, Claude Code and agy run a project's hooks without asking anyone.
 
 - Under balanced or delegated, add the hooks for the agents in use once the owner's row records the mode. Under direct, ask the owner once: "Give each session the report of `docaxioms start`, and check the documents each time the agent ends a turn? For which of these agents?" The default answer is yes, for the agents in use. Add them only after a yes. The dsh plugin is part of a person's own configuration, so in every mode ask that person.
 - Before you ask, tell the owner what it costs. Once something changed since the session began, every turn ends with a full check. `time npx --no-install docaxioms check` shows how long that takes.
