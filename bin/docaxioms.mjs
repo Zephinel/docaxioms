@@ -9,9 +9,9 @@
 //   docaxioms update [<project>] [--accept-axioms]
 //   docaxioms onboard [--root <dir> | --guide]
 //   docaxioms hooks  [--root <dir>]
-import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { agentCheck } from "../src/agent-check.mjs";
 import { initAnswers } from "../src/ask.mjs";
 import { check, exists, project } from "../src/check.mjs";
 import { gardenManifest } from "../src/garden.mjs";
@@ -20,12 +20,13 @@ import { HOOKS, installHooks } from "../src/hooks.mjs";
 import { checkCommand, init, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
-import { MODES, refuseInvalid } from "../src/profile.mjs";
+import { MODES, readProfile, refuseInvalid } from "../src/profile.mjs";
 import { retire } from "../src/retire.mjs";
 import { formatStart, start } from "../src/start.mjs";
 
 const USAGE = `usage:
   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
+  docaxioms check  --hook [--root <dir>]    for an agent's hook at the end of a turn
   docaxioms retire <doc> (--successor <doc[#anchor]> | --note <text>) [--status <text>] [--apply <digest>] [--root <dir>]
   docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)...]
     --all fills only missing hashes; --file and --pin also refresh the pins they name
@@ -40,7 +41,7 @@ const USAGE = `usage:
 function loadProfile(root, { strict = false } = {}) {
   const file = join(root, "docaxioms.json");
   if (!exists(file)) throw new Error(`${file} does not exist (run docaxioms init <project>, or pass --root <dir>)`);
-  const profile = JSON.parse(readFileSync(file, "utf8"));
+  const profile = readProfile(root);
   // check reports problems in the profile as findings; pin and hooks, which write by it, refuse to run.
   if (strict) refuseInvalid(profile);
   return profile;
@@ -63,9 +64,14 @@ try {
         "strict-aids": { type: "boolean", default: false },
         "require-base": { type: "boolean", default: false },
         json: { type: "boolean", default: false },
+        hook: { type: "boolean", default: false },
       },
     });
     const root = resolve(values.root);
+    if (values.hook) {
+      await agentCheck(root);
+      process.exit(0);
+    }
     const results = await check(root, loadProfile(root), { requireBase: values["require-base"] });
     if (values.json) {
       console.log(JSON.stringify(results, null, 2));
@@ -355,7 +361,7 @@ try {
     const root = resolve(values.root);
     let profile;
     let unread = null;
-    try { profile = loadProfile(root); } catch (error) { unread = `docaxioms.json could not be read: ${error.message}`; }
+    try { profile = loadProfile(root); } catch (error) { unread = error.message; }
     const report = start(root, profile, unread);
     console.log(values.json ? JSON.stringify(report, null, 2) : formatStart(report));
   } else if (command === "impact") {

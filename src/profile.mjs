@@ -1,6 +1,8 @@
 // The keys docaxioms.json may have, and the type of value each one takes.
 // Without this, a misspelt key or a value of the wrong type would switch its check off without a word (A6).
 // A project's own keys, read by its project checks, start with `x-`.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 /** The values of `autonomy`, in the order init offers them; a profile without the key is direct. */
 export const MODES = ["direct", "balanced", "delegated"];
@@ -136,6 +138,11 @@ export function invalidSettings(profile) {
 /** One message, starting with "docaxioms.json:", for each problem in `profile`. */
 export function profileProblems(profile) {
   return problemsOf(profile).map(({ text }) => `docaxioms.json: ${text}`);
+}
+
+/** The profile of the project at `root`. `check` and its hook both read it here, so that they give the same reason when it cannot be read. */
+export function readProfile(root) {
+  try { return JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")); } catch (error) { throw new Error(`docaxioms.json could not be read: ${error.message}`); }
 }
 
 /** For a reader that has no way to say which setting it left out: a profile with a mistake in it is refused. */
