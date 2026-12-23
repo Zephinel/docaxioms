@@ -9,7 +9,7 @@ Mechanical acceptance passes when `npx --no-install docaxioms onboard` exits 0. 
 ## Rules
 
 - Do not make a setting looser to get a pass. `onboard` lists looser settings for the owner. (A0, A6)
-- Do not lose text. `init` renamed files so that you can move what they contain. Retire them, and do not delete them. If you move a tracked file to a place that `.gitignore` matches, git can stop tracking it. After you stage the move, `onboard` fails on each file that was lost this way. Such a file is ignored and untracked. Its name and text are those of a file that the base tracked, at a path that the index no longer has. `onboard` does not find a copy that you renamed or edited, or a file that the base did not track. Check those yourself. (A5)
+- Do not lose text. `init` renamed files so that you can move what they contain. Retire them, and do not delete them. If you move a tracked file to a place that `.gitignore` matches, git can stop tracking it. After you stage the move, `onboard` fails on each file that was lost this way. Such a file is ignored and untracked. Its name and text are those of a file that the base tracked, at a path that the index no longer has. A file that git tracks at its new path is not lost, even if an ignored folder holds a copy of it. `onboard` does not find a copy that you renamed or edited, or a file that the base did not track. Check those yourself. (A5)
 - Record as the owner's only what the owner decided. If you are not sure, ask. (A0)
 - Do not change the pinned specification. (A4)
 - Write as current only what you checked against code, tests or a run. (A0, A1)
