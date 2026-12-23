@@ -30,8 +30,9 @@ function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "reads-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (file, text) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
+  // Without maintenance.auto=false a commit starts git's maintenance, which goes on in the background and changes git's folder.
   const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com",
-    "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   const run = (...args) => spawnSync(process.execPath, ["bin/docaxioms.mjs", ...args, "--root", root], { encoding: "utf8" });
   git("init", "-q", "-b", "main");
   for (const [file, text] of [["docaxioms.json", JSON.stringify(PROFILE)], ["a.md", "# A\n\n<!-- pin: src/x.js@000000000000 -->\n"], ["src/x.js", "1\n"], ["part/c", "1\n"]]) put(file, text);
