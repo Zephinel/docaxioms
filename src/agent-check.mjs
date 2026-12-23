@@ -63,6 +63,8 @@ async function handBack(start, input) {
   const agy = "terminationReason" in input;
   if (input.stop_hook_active || input.continuationActive) return;
   if (agy && input.terminationReason !== "NO_TOOL_CALL") return;
+  // agy runs this for a subagent too. The main agent answers for its work.
+  if (input.rootConversationId && input.rootConversationId !== input.conversationId) return;
   if (input.background_tasks?.some(({ type }) => AGENTS.includes(type))) return;
   const file = input.transcript_path || input.transcriptPath;
   const record = file && exists(file) ? readFileSync(file, "utf8") : undefined;

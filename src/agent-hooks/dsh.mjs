@@ -18,9 +18,10 @@ export function apply(ctx, config) {
   const given = new WeakSet();
   const handed = new WeakMap();
 
-  // None for a subagent, nor when the session's tools run on another host: the folder here is not the one it works in.
+  // None for a subagent or a side conversation, nor when the session's tools run on another host: the folder here is
+  // not the one it works in.
   const folderOf = (session) =>
-    session.header.origin === "subagent" || ctx.workingDirectory.host(session) ? undefined : ctx.workingDirectory.get(session);
+    ["subagent", "side"].includes(session.header.origin) || ctx.workingDirectory.host(session) ? undefined : ctx.workingDirectory.get(session);
 
   const run = async (program, folder, args, { input, ...options }) => {
     const running = promisify(execFile)(process.execPath, [program, ...args, "--root", folder], { cwd: folder, ...options });
@@ -61,6 +62,9 @@ export function apply(ctx, config) {
       const folder = folderOf(session);
       // A list, or one path. Either way whole paths are compared, never a part of one.
       if (handed.get(session) === turn || !folder || ![config?.projects].flat().includes(realpathSync.native(folder))) return;
+      // A subagent still at work wakes this session when it is done, and that turn ends here again.
+      const active = await ctx.waterfall("workspace/session-activity", { sessionId: session.id }, async () => []);
+      if (active.some(({ kind }) => kind === "subagent")) return;
       const told = JSON.stringify(await session.readEvents());
       const input = JSON.stringify({ since: session.header.createdAt, told });
       const back = await run(join(folder, "node_modules/docaxioms/bin/docaxioms.mjs"), folder, ["check", "--hook"], { input, signal, timeout: 60_000 });
