@@ -1387,6 +1387,43 @@ inProject("a file the base tracked, now on disk where git ignores it, fails onbo
   assert.deepEqual(await lost(), []);
 });
 
+// The first real project (2026-12-23) moved its pinned core to another folder, and the installed package holds the same files.
+inProject("a file that git moved is not lost because an ignored folder holds a copy of it, and one of two that were alike still is", async ({ root, at, write, run, set }) => {
+  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+  init(root, null);
+  set((p) => { p.history.base = "base"; });
+  write(".gitignore", "node_modules/\n");
+  write("old/LICENSE", "terms\n");
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  git("branch", "base");
+  const lost = async () => (await run()).failing.filter((one) => one.code === "untracked" || one.code === "check-not-run").map((one) => one.file);
+  write("node_modules/pkg/LICENSE", "terms\n");
+  mkdirSync(at("new"));
+  git("mv", "old/LICENSE", "new/LICENSE");
+  assert.deepEqual(await lost(), []);
+  // Two alike in the base, and git tracks a new place of only one. A place that the base had already is no new one.
+  git("mv", "new/LICENSE", "old/LICENSE");
+  write("other/LICENSE", "terms\n");
+  write("kept/LICENSE", "terms\n");
+  git("add", "-A");
+  git("commit", "-qm", "two more");
+  git("branch", "-f", "base");
+  mkdirSync(at("new"), { recursive: true });
+  git("mv", "old/LICENSE", "new/LICENSE");
+  git("rm", "-q", "other/LICENSE");
+  assert.deepEqual(await lost(), ["node_modules/pkg/LICENSE"]);
+  // Moved to a path where the base had another text: that is a new place too.
+  git("reset", "-q", "--hard");
+  write("other/LICENSE", "other terms\n");
+  git("add", "-A");
+  git("commit", "-qm", "another text");
+  git("branch", "-f", "base");
+  git("mv", "-f", "old/LICENSE", "other/LICENSE");
+  assert.deepEqual(await lost(), []);
+});
+
 // The same, for a project in a folder of its repository: paths are the project's, and a file of the same name at the
 // top of the repository, with other text, is not read in its place.
 test("a file the base tracked, now ignored on disk, fails onboard in a project inside a repository", async () => {
