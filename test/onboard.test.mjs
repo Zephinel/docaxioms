@@ -1414,6 +1414,14 @@ inProject("a file that git moved is not lost because an ignored folder holds a c
   git("mv", "old/LICENSE", "new/LICENSE");
   git("rm", "-q", "other/LICENSE");
   assert.deepEqual(await lost(), ["node_modules/pkg/LICENSE"]);
+  // Moved to a path where the base had another text: that is a new place too.
+  git("reset", "-q", "--hard");
+  write("other/LICENSE", "other terms\n");
+  git("add", "-A");
+  git("commit", "-qm", "another text");
+  git("branch", "-f", "base");
+  git("mv", "-f", "old/LICENSE", "other/LICENSE");
+  assert.deepEqual(await lost(), []);
 });
 
 // The same, for a project in a folder of its repository: paths are the project's, and a file of the same name at the
