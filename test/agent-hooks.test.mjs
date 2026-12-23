@@ -4,6 +4,7 @@
 // Whether an agent still takes its format is not tested here.
 import assert from "node:assert/strict";
 import childProcess, { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -99,12 +100,12 @@ async function handedBack(root, input) {
 const failures = (back) => (back === "" ? [] : back.reason.slice(`${REASON}\n\n`.length).split("\n"));
 const listed = (...problems) => problems.map((one) => `- ${one}`);
 
-test("check --hook: each of five reasons keeps it silent, and the same case without it speaks", async (t) => {
+test("check --hook: each of six reasons keeps it silent, and the same case without it speaks", async (t) => {
   const { root, put } = sample(t);
   put("docs/old/note.txt", "changed, and not committed\n");
   // A server in the background can run for the whole session: a shell in Claude Code, and what keeps `fullyIdle` false in agy.
   const claude = { transcript_path: record(t, BEFORE), stop_hook_active: false, background_tasks: [{ type: "shell" }, { type: "monitor" }] };
-  const agy = { transcriptPath: record(t, BEFORE), continuationActive: false, terminationReason: "NO_TOOL_CALL", fullyIdle: false };
+  const agy = { transcriptPath: record(t, BEFORE), continuationActive: false, terminationReason: "NO_TOOL_CALL", fullyIdle: false, conversationId: "one", rootConversationId: "one" };
   const program = { since: BEFORE, told: "" };
   const all = (inputs) => Promise.all(inputs.map((input) => handedBack(root, input)));
   for (const back of await all([claude, agy, program])) assert.deepEqual(failures(back), listed(BROKEN));
@@ -114,6 +115,7 @@ test("check --hook: each of five reasons keeps it silent, and the same case with
       ...["USER_CANCELED", "MAX_INVOCATIONS", ""].map((terminationReason) => ({ ...agy, terminationReason })),
       ...["subagent", "workflow", "teammate", "cloud session"].map((type) => ({ ...claude, background_tasks: [{ type: "shell" }, { type }] })),
     ],
+    "it is a subagent's turn": [{ ...agy, conversationId: "two" }],
     "there is no record of the session": [undefined, null, "", join(root, "gone.jsonl")].map((transcript_path) => ({ ...claude, transcript_path })),
     "nothing changed since the session began": [{ ...claude, transcript_path: record(t, AFTER) }, { ...program, since: AFTER }],
     "the session knows the failure": [{ ...claude, transcript_path: record(t, BEFORE, BROKEN) }, { ...program, told: listed(BROKEN)[0] }],
@@ -444,14 +446,17 @@ async function dsh(config) {
   const { apply, inject } = await import("../src/agent-hooks/dsh.mjs");
   const on = {};
   const seen = { steered: [], warned: [] };
+  const busy = {};
   const services = { workingDirectory: { get: ({ folder }) => folder, host: ({ host }) => host } };
   // As in dsh, a plugin has only the services that its `inject` names.
   const named = Object.fromEntries(inject.map((service) => [service, services[service]]));
-  apply({ on: (event, run) => { on[event] = run; }, logger: { warn: (said) => seen.warned.push(said) }, ...named }, config);
+  // What still runs for a session, as dsh tells: the session's own turn is always in it.
+  const waterfall = async (event, { sessionId }, last) => (assert.equal(event, "workspace/session-activity"), [{ kind: "turn" }, ...busy[sessionId] ?? [], ...await last()]);
+  apply({ waterfall, on: (event, run) => { on[event] = run; }, logger: { warn: (said) => seen.warned.push(said) }, ...named }, config);
   const live = () => new AbortController().signal;
   return {
     seen,
-    session: (folder, { origin, host } = {}, events = []) => ({ folder, host, header: { createdAt: BEFORE, origin }, events, readEvents: async () => events }),
+    session: (folder, { origin, host, running } = {}, events = [], id = randomUUID()) => (busy[id] = running, { id, folder, host, header: { createdAt: BEFORE, origin }, events, readEvents: async () => events }),
     /** The messages that enter a step, after the listener. */
     step: async (session, { step = 2, messages = ["asked"], kind = "enter", signal = live() } = {}) =>
       (await on["agent/pre-step"]({ agent: { session }, messages, turn: 1, step, signal }, async () => ({ kind, messages }))).messages,
@@ -495,7 +500,7 @@ test("agent hooks: dsh.mjs adds the report to a step once in a session, and agai
 test("agent hooks: dsh.mjs gives no report to a subagent, on another host or without docaxioms.json, and keeps it after an abort", async (t) => {
   const { root } = sample(t);
   const { session, step, seen } = await dsh();
-  for (const other of [session(root, { origin: "subagent" }), session(root, { host: { id: "other" } }), session(dirname(root))]) assert.deepEqual(await step(other), ["asked"]);
+  for (const other of [session(root, { origin: "subagent" }), session(root, { origin: "side" }), session(root, { host: { id: "other" } }), session(dirname(root))]) assert.deepEqual(await step(other), ["asked"]);
   const one = session(root);
   const stopped = new AbortController();
   const aborted = step(one, { signal: stopped.signal });
@@ -552,6 +557,14 @@ test("agent hooks: dsh.mjs hands back only what the session's own log does not h
   await stop(one, 2);
   await stop(one, 3);
   assert.deepEqual(seen, { steered: Array(2).fill(`${REASON}\n\n- ${BROKEN}`), warned: [] }, "again after a cancel, and then not");
+  // While a subagent is at work the check waits, and it comes when the session stops after that.
+  const running = [{ kind: "subagent", items: [{ id: "child" }] }];
+  const two = session(root, { running });
+  await stop(two, 1);
+  assert.equal(seen.steered.length, 2);
+  running.length = 0;
+  await stop(two, 2);
+  assert.equal(seen.steered.length, 3);
 });
 
 test("agent hooks: dsh.mjs runs the check only in a listed folder, only the docaxioms installed there, and throws nothing", { skip: !POSIX }, async (t) => {
@@ -580,7 +593,10 @@ test("agent hooks: dsh.mjs runs the check only in a listed folder, only the doca
     for (const folder of [above, below]) assert.deepEqual(await ended(projects, folder), nothing, folder);
   }
   for (const projects of [undefined, []]) assert.deepEqual(await ended(projects, one), nothing);
-  for (const other of [{ origin: "subagent" }, { host: { id: "other", cwd: one } }]) assert.deepEqual(await ended([one], one, other), nothing, JSON.stringify(other));
+  const subagent = [{ kind: "subagent", items: [{ id: "child" }] }];
+  for (const other of [{ origin: "subagent" }, { origin: "side" }, { running: subagent }, { host: { id: "other", cwd: one } }]) assert.deepEqual(await ended([one], one, other), nothing, JSON.stringify(other));
+  // A job can be a server that never ends, and a rewound session takes the place of the one it came from.
+  for (const other of [{ origin: "rewind" }, { running: [{ kind: "job", items: [{ id: "server" }] }] }]) assert.ok((await ended([one], one, other)).ran, JSON.stringify(other));
   // `bare` has no docaxioms, and the folder above it has one.
   for (const folder of [bare, broken, gone]) assert.deepEqual(await ended([folder], folder), { ...nothing, warned: 1 }, folder);
   const stopped = new AbortController();
