@@ -32,6 +32,8 @@ npx --no-install docaxioms init . -d   # -d: mode direct, documents in docs/
 npx --no-install docaxioms check
 ```
 
+To install directly from `main` instead of npm, run `npm install --save-dev github:Zephinel/docaxioms`.
+
 Without `-d`, `init` asks for [the mode](#who-decides) and the documents folder. It overwrites nothing: an `AGENTS.md`, `CLAUDE.md`, `CURRENT.md`, plan or documents index of your own is renamed to `*.project.md`, and the new `AGENTS.md` says to read it first. To move what these files say, follow the [onboarding guide](src/onboarding.md).
 
 | `init` adds | What it is |
@@ -82,7 +84,7 @@ The check fails under `balanced` and `delegated` until a decision of yours recor
 
 ## Coding agents
 
-Hooks for Claude Code, Codex, agy, Pi, dsh and opencode give each new session the report of `docaxioms start`. When the agent ends a turn after a change, they run the check, and can give it one more round to repair what it broke. No command installs them: [step 8 of the onboarding guide](src/onboarding.md#8-report-to-the-owner) says where each file goes and what it costs.
+Hooks for Claude Code, Codex, agy, Pi, dsh and opencode give each new session the report of `docaxioms start`. When the agent ends a turn after a change, they run the check, and can give it one more round to repair what it broke. No command installs them: [the onboarding guide](src/onboarding.md#coding-agent-hooks) says where each file goes and what it costs.
 
 ## Run the check
 
@@ -90,14 +92,14 @@ Hooks for Claude Code, Codex, agy, Pi, dsh and opencode give each new session th
 
 - **A required CI check.** Require it for merging. Fetch enough history for the base, the commit that the check compares with. Add `--require-base` to fail without one. It compares pull requests: on the base branch itself, there is nothing committed to compare.
 - **The project's verify command.** Call it from the task that people and agents already run (`npm run check`, `make check`, …).
-- **A local hook, optional.** `docaxioms hooks` adds `pre-commit` and `pre-push` to git's hooks folder if nothing is in the way ([step 8](src/onboarding.md#8-report-to-the-owner)). By hand (`.git/hooks/pre-commit`, root project):
+- **A local hook, optional.** `docaxioms hooks` adds `pre-commit` and `pre-push` to git's hooks folder if nothing is in the way ([the onboarding guide](src/onboarding.md#git-hooks)). By hand (`.git/hooks/pre-commit`, root project):
 
   ```sh
   #!/bin/sh
   npx --no-install docaxioms check
   ```
 
-  It is a reminder, not a gate, because `--no-verify` skips it. Install it in each clone. It checks the working tree, not the index.
+  Make it executable (`chmod +x .git/hooks/pre-commit`). It is a reminder, not a gate, because `--no-verify` skips it. Install it in each clone. It checks the working tree, not the index.
 
 Never enforce with `--report`, which does not fail on findings.
 
@@ -110,16 +112,16 @@ npm ci
 npm run check
 ```
 
-`npm run check` runs the tests, then docaxioms on this repository as a report. CI must pass to merge. [A release](.agents/skills/release/SKILL.md) is staged by npm's trusted publishing and approved at npm (AD-29). A change to `core/AXIOMS.lock.md` follows its "Changing this file" and updates its pin in `docaxioms.json` in the same commit.
+`npm run check` runs the tests, which include this repository's blocking checks: links, paths, commands and the axiom pin. Then it runs all of docaxioms' checks here as a report. CI must pass to merge. [A release](https://github.com/Zephinel/docaxioms/blob/main/.agents/skills/release/SKILL.md) is staged by npm's trusted publishing and approved at npm (AD-29). A change to `core/AXIOMS.lock.md` follows its "Changing this file" and updates its pin in `docaxioms.json` in the same commit.
 
 | Part | What it is |
 |---|---|
-| [`AGENTS.md`](AGENTS.md) | The rules for work on this repository |
-| [`docs/decisions.md`](docs/decisions.md) | What was decided about docaxioms, and why |
+| [`AGENTS.md`](https://github.com/Zephinel/docaxioms/blob/main/AGENTS.md) | The rules for work on this repository |
+| [`docs/decisions.md`](https://github.com/Zephinel/docaxioms/blob/main/docs/decisions.md) | What was decided about docaxioms, and why |
 | [`core/`](core) | The rules that projects pin |
-| [`src/`](src), [`bin/`](bin) | The engine with the package's exports, and the command line |
+| [`src/`](src), [`bin/`](bin) | The engine, whose JavaScript exports can still change, and the command line |
 | [`templates/`](templates) | What `init` copies into a project |
-| [`test/`](test) | Tests, with seeded faults |
+| [`test/`](https://github.com/Zephinel/docaxioms/tree/main/test) | Tests, with seeded faults |
 
 ## Licence
 

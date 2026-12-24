@@ -287,7 +287,7 @@ export function rewrittenRows(before, after, id, idAfter = id) {
 }
 
 const rowsOnce = new WeakMap();
-/** The rows of the project's decisions file (`profile.decisions.file`), read once per project; not to be changed. */
+/** Returns the parsed decision rows of `profile.decisions.file`, cached per project. Treat the returned array as read-only. */
 export function decisionRows(p) {
   if (!rowsOnce.has(p)) rowsOnce.set(p, parseDecisionRows(p.markdown(p.profile.decisions.file), p.profile.decisions));
   return rowsOnce.get(p);

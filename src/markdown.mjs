@@ -45,7 +45,7 @@ function tokensOf(text) {
     .map(([, token]) => ({ type: token.type, start: token.start.offset + by, end: token.end.offset + by }));
 }
 
-/** Parse a Markdown document once and expose AST-derived queries. */
+/** Parses a Markdown document once and returns AST-derived queries for headings, anchors, links, inline code and HTML comments. */
 export function parseMarkdown(text) {
   const tree = treeOf(text);
   // Lines are read as the text they hold, so the first one does not start with a byte order mark.
@@ -486,14 +486,14 @@ export function rewriteDestinations(text, change) {
   return out + text.slice(cursor);
 }
 
-/** Blank ONLY fenced code blocks (``` / ~~~) from arbitrary text while preserving line numbers and indented code. */
+/** Blanks fenced code blocks (``` or ~~~) in `text` while preserving line numbers and indented code. */
 export function withoutFences(text) {
   // A byte order mark at the start is not text: a fence on the first line still opens there.
   const mark = text.startsWith("\uFEFF") ? "\uFEFF" : "";
   return mark + text.slice(mark.length).replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, (block) => block.replace(/[^\n]/g, ""));
 }
 
-/** Extract markdown link and image targets from a snippet using the same AST rules. */
+/** Extracts Markdown link and image target URLs from `snippet` using the same AST rules as the link checker. */
 export function extractLinkTargets(snippet, extraDefinitions = new Map()) {
   const parsed = parseMarkdown(snippet);
   const targets = [];
