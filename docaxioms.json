@@ -52,6 +52,24 @@
       ]
     },
     {
+      "code": "src/check.mjs",
+      "docs": [
+        "docs/checks.md"
+      ]
+    },
+    {
+      "code": "bin/docaxioms.mjs",
+      "docs": [
+        "docs/commands.md"
+      ]
+    },
+    {
+      "code": "src/manage.mjs",
+      "docs": [
+        "docs/concepts.md"
+      ]
+    },
+    {
       "code": ".github/workflows/release.yml",
       "docs": [
         ".agents/skills/release/SKILL.md"
