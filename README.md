@@ -87,7 +87,7 @@ npm ci
 npm run check
 ```
 
-`npm run check` runs the tests, then its own check as a report. CI must pass to merge. The `release` workflow stages a release by npm's trusted publishing, and the maintainer approves it at npm (AD-29). Agents start from [`AGENTS.md`](AGENTS.md). A change to `core/AXIOMS.lock.md` follows its "Changing this file" and updates its pin in `docaxioms.json` in the same commit.
+`npm run check` runs the tests, then its own check as a report. CI must pass to merge. [A release](.agents/skills/release/SKILL.md) is staged by npm's trusted publishing and approved at npm (AD-29). Agents start from [`AGENTS.md`](AGENTS.md). A change to `core/AXIOMS.lock.md` follows its "Changing this file" and updates its pin in `docaxioms.json` in the same commit.
 
 | Part | What it is |
 |---|---|

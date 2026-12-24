@@ -50,6 +50,12 @@
         "core/GUIDE.md",
         "README.md"
       ]
+    },
+    {
+      "code": ".github/workflows/release.yml",
+      "docs": [
+        ".agents/skills/release/SKILL.md"
+      ]
     }
   ],
   "codeDocExempt": "^test/",
