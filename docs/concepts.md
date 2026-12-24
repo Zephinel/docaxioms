@@ -33,7 +33,7 @@ docs/
 
 The project pins the rules: the profile records the docaxioms version and the SHA-256 of each of these files. A local edit of them, or another docaxioms version, fails the check. `docaxioms update` moves the project to a new version. A docaxioms that runs from a git checkout also records its commit, and compares it.
 
-By default, an entry must lead to every current document, so not to history, in the documents folder and in any nested folder of that name. With `--docs <folder>`, the rest of a `docs/` folder at the root is not covered. The profile's `reachable` changes this.
+By default, an entry must lead to every current document (not history) in the documents folder and in any nested folder of that name. With `--docs <folder>`, an entry covers `<folder>/` and any nested `<folder>/` or `docs/` outside a root `docs/` folder. The profile's `reachable` changes this.
 
 ## Four kinds of text
 
@@ -88,7 +88,7 @@ The rules of `balanced` and `delegated` apply as soon as the profile names the m
 5. Record a decision if one was made, and write what you ran in the log.
 6. `docaxioms check` passes before the commit and the push.
 
-[Hooks for six coding agents](../src/onboarding.md#8-report-to-the-owner) give the report of step 1, and run the check when the agent ends a turn. They do not stop a commit or a push. Git hooks and CI do that.
+[Hooks for six coding agents](../src/onboarding.md#coding-agent-hooks) give the report of step 1, and run the check when the agent ends a turn. They do not stop a commit or a push. Git hooks and CI do that.
 
 ## What it cannot tell
 

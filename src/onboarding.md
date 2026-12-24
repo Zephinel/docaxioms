@@ -11,7 +11,7 @@ Mechanical acceptance passes when `npx --no-install docaxioms onboard` exits 0. 
 - Do not make a setting looser to get a pass. `onboard` lists looser settings for the owner. (A0, A6)
 - Do not lose text. `init` renamed files so that you can move what they contain. Retire them, and do not delete them. If you move a tracked file to a place that `.gitignore` matches, git can stop tracking it. After you stage the move, `onboard` fails on each file that was lost this way. Such a file is ignored and untracked. Its name and text are those of a file that the base tracked, at a path that the index no longer has. A file that git tracks at its new path is not lost, even if an ignored folder holds a copy of it. `onboard` does not find a copy that you renamed or edited, or a file that the base did not track. Check those yourself. (A5)
 - Record as the owner's only what the owner decided. If you are not sure, ask. (A0)
-- Do not change the pinned specification. (A4)
+- Do not change the pinned rules. (A4)
 - Write as current only what you checked against code, tests or a run. (A0, A1)
 
 ## 1. Read, then look
@@ -126,7 +126,7 @@ An agent file is an `AGENTS.md` or a `CLAUDE.md`.
 - `onboard` looks for imports in every current document except the root `CLAUDE.md`. An import is `@` and a path, outside code, at the start of a line or after a space. The path is read from the folder of the importing file, without any `#` fragment. (A6)
   - An import must not lead to a missing file, out of the project, into history, or to a file still to retire.
   - A path from a home folder (`@~`, `@~/…`, `@~user/…`) leads out of the project and is always reported.
-  - Another `@` word that names no file of the project is not an import if it is an address: `//`, or a scheme of two or more characters such as `https:`.
+  - Another `@` word that names no project file is not an import if it is an address: `//`, or a scheme of two or more characters such as `https:`.
   - Such a word is also not an import if it does not end in `.md`. It is a name, a package, or a path with its `.md` left off, and `onboard` does not report it.
   - To name a file without importing it, write it as code.
 - The log, and the rows of decisions that are no longer in force, are records, so `onboard` does not look for imports in them. A tool that reads imports in another way can load files that `onboard` does not name. (A5, A6)
@@ -198,7 +198,7 @@ Once the base has a usable profile, `check` also names what weakens the checks s
 - A code extension is removed, or the base's code is now ignored.
 - A document is newly hidden from the checks, because `ignore` or `.gitignore` now leaves it out, or because it was in the base and is now a log. This is about an entry, a role file (such as the stage card), an agent file, a file that `init` renamed, or a document that `reachable` matches. One line names any other Markdown files that the checks newly do not read. What the base's own `.gitignore` files ignored does not count. The exclude files of this machine are not read, so write a folder to leave out into `.gitignore`.
 
-`check` also judges `history.base`, with or without a usable profile at the base. It names a value that is counted from `HEAD` or `@`, and a value other than the default `origin/main` that does not resolve (under direct, only once the repository has commits). Under direct this is a review aid. Under balanced or delegated it fails. (A6)
+`check` also judges `history.base`, with or without a usable profile at the base. It names a value that is counted from `HEAD` or `@`, and a value other than the default `origin/main` that does not resolve. Under direct, that second check runs only once the repository has commits. Under direct this is a review aid. Under balanced or delegated it fails. (A6)
 
 `check` also names a legitimate change, such as a folder that moved or a source that was retired. Show it to the owner with the reason.
 
@@ -230,7 +230,11 @@ A pass shows that structure and settings are as expected. It does not show that 
 
 Under balanced or delegated, give them on the acceptance sheet that "Accept a change" in `GUIDE.md` describes. Do that at the end of this step, once hooks are installed or refused. What was renamed goes on its line 1, and what to check by sample on its line 2. What you did not move and what you deleted go on its line 3. What you were not sure of goes on its line 6, as a question with a default answer.
 
+### Run the check automatically
+
 Make the check run by itself, in the project's verify command and in CI. Under balanced or delegated, CI runs `docaxioms check --require-base`, as "Accept a change" in `GUIDE.md` says. "Run the check" in the README of the docaxioms package says what each of these can and cannot stop.
+
+### Git hooks
 
 Git hooks can run the check too, before each commit and push. `npx --no-install docaxioms hooks` writes `pre-commit` and `pre-push` into git's own hooks folder of the repository, which git does not track, and changes no git setting. There is nothing to commit. In each new clone, run the command again. Work trees of the repository that use that folder share the hooks. A work tree whose `core.hooksPath` names another folder runs none of them. Each hook runs the check of the project folder that the command was run for. It skips a work tree where that folder or its `docaxioms.json` is missing, or where the folder leads out of the work tree.
 
@@ -244,6 +248,8 @@ Git hooks can run the check too, before each commit and push. `npx --no-install 
 
   Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet. Under direct, write them in the log.
 - A hook is a reminder on this machine, not a gate. `--no-verify` skips it. A failed check stops the commit or push, and so does npx when it finds no docaxioms. npx can also run a global or cached copy instead of the project's. (A0, A6)
+
+### Coding-agent hooks
 
 Some agents can run a command at fixed moments of a session. `src/agent-hooks/` in the docaxioms package has two hooks for six of these agents. They need docaxioms 0.1.0-alpha.4 or newer in the project and, for dsh, in the profile too. An older one has neither `--hook` nor the dsh plugin.
 

@@ -617,18 +617,23 @@ export const stepReads = {
 };
 
 /**
- * { replaced, failing, pending, recorded, recordedLines, notes, inferred, governance, suggestions, enabled, askFirst,
- * changedChecks }: what init renamed and where it is
- * now (undefined when there is no record of init; null when it could not be read, so that it is not known; `pending`,
- * `recorded` and `recordedLines` are null in the same way), everything that does not pass, what is looser than the
- * template (relaxations.mjs), and what could not be compared. Mechanical acceptance passes when `failing` is empty;
- * the rest does not change that, and neither does `governance`, the governance report (governance.mjs), there when the
- * profile could be read. Nor do `suggestions` (values worked out from the repository that the profile does not have,
- * and links to check) and `enabled` (what the profile turns on beyond the template; null when not known). It does not
- * show that what was moved is still right. Nor do `askFirst`, the questions to ask the owner first, given in the change
- * where balanced or delegated mode takes effect (null otherwise), and `changedChecks`, line 5 of the acceptance sheet
- * (null when what is looser than the template is not known, or when line 5 itself could not be worked out: a note says
- * why).
+ * Works out how far the onboarding of the project at `root` is. Resolves to { replaced, failing, pending, recorded,
+ * recordedLines, notes, inferred, governance, suggestions, enabled, askFirst, changedChecks }.
+ *
+ * Mechanical acceptance passes when `failing`, everything that does not pass, is empty. The rest does not change that,
+ * and a pass does not show that what was moved is still right.
+ * - `replaced`: what init renamed and where it is now. Undefined when there is no record of init, and null when it could
+ *   not be read, so that it is not known.
+ * - `pending`, `recorded`, `recordedLines`: what is looser than the template (relaxations.mjs). Null when not known.
+ * - `notes`: what could not be compared.
+ * - `inferred`: the documents folder worked out from the profile, there only when init did not record it.
+ * - `governance`: the governance report (governance.mjs), there when the project could be read.
+ * - `suggestions`: values worked out from the repository that the profile does not have, and links to check.
+ * - `enabled`: what the profile turns on beyond the template. Null when not known.
+ * - `askFirst`: the questions to ask the owner first, given in the change where balanced or delegated mode takes effect.
+ *   Null otherwise.
+ * - `changedChecks`: line 5 of the acceptance sheet. Null when what is looser than the template is not known, or when
+ *   line 5 itself could not be worked out. A note then says why.
  */
 export async function onboard(root, given) {
   const results = await checkForOnboard(root, given);

@@ -26,6 +26,10 @@ const LINE_RANGE = /^L\d+(?:-L?\d+)?$/;
 const SHORT_HASH_LENGTH = 12;
 const MAX_PREVIEW_LINES = 12;
 
+/**
+ * Parses an HTML comment object into a code or anchor pin descriptor, or returns null when the comment is not a pin attempt.
+ * Sets `malformed: true` on invalid pin syntax.
+ */
 export function parsePinComment(comment) {
   if (!PIN_ATTEMPT.test(comment.body)) return null;
   const match = PIN_PATTERN.exec(comment.body);
@@ -85,6 +89,10 @@ function previewSlice(content, first, last) {
   return { lines: shown, truncated: Math.max(0, slice.length - shown.length) };
 }
 
+/**
+ * Computes full and 12-character SHA-256 digests of `content` (or lines `startLine` through `endLine`, 1-based inclusive) with CRLF normalised to LF.
+ * Returns `{ error }` if the line range is out of bounds.
+ */
 export function hashSourceSlice(content, startLine, endLine) {
   const { normalized, lines, lineCount } = splitSourceLines(content);
   if (startLine === undefined) {
@@ -99,7 +107,7 @@ export function hashSourceSlice(content, startLine, endLine) {
   return { full, short: full.slice(0, SHORT_HASH_LENGTH) };
 }
 
-/** Find all contiguous windows of length `windowLen` whose SHA-256 matches `expectedHash`. */
+/** Returns all 1-based inclusive `[start, end]` line windows of length `windowLen` in `content` whose SHA-256 digest starts with `expectedHash`. */
 export function findRelocatedWindows(content, windowLen, expectedHash) {
   const { lines, lineCount } = splitSourceLines(content);
   if (windowLen < 1 || windowLen > lineCount) return [];
@@ -113,6 +121,7 @@ export function findRelocatedWindows(content, windowLen, expectedHash) {
   return matches;
 }
 
+/** Formats a canonical code pin HTML comment string for `rawPath`, an optional 1-based line range, and `shortHash`. */
 export function formatPinComment(rawPath, startLine, endLine, shortHash) {
   const range = startLine === undefined
     ? ""
@@ -169,7 +178,7 @@ function inspectAnchor(p, path, pin, relocate) {
   return { status, actual: full.slice(0, SHORT_HASH_LENGTH), path, preview };
 }
 
-/** Inspect every pin comment across current documents and classify its exact state. */
+/** Inspects pin comments across current documents in `p` and classifies each pin's status. */
 export function inspectPins(p, wanted = () => true, wantedDoc = () => true, relocate = false) {
   return inspect(p, p.currentDocs.filter(wantedDoc), wanted, relocate);
 }
@@ -331,16 +340,17 @@ export function pinFindings({ records: all, component }, aid = false) {
   return { findings, checked: records.length };
 }
 
-/** Hard gate (A2, A6): require valid pins and matching code hashes. */
+/** Runs the hard-gate pin check on `p` and returns finding message strings for invalid or mismatched code pins. */
 export function verifyPins(p) {
   return pinFindings(pinGraph(p, inspectPins(p))).findings.map((one) => one.message);
 }
 
 /**
- * Inspect or update pin comments in current documents.
- * - `relocate: true`: safely updates ONLY `moved` pins (line shifts or passage renames, hash preserved).
- * - `write: true`: updates `unpinned`/`changed` hashes ONLY for pins scoped by `files` / `pins` (`all` also fills new pins),
- *   and also relocates shifted code pins in scope without altering their hashes.
+ * Inspects or updates pin comments in current documents of `p` and returns a list of change records.
+ * With `relocate: true`, updates only moved pins while keeping hashes unchanged.
+ * With `write: true`, refreshes the hashes of pins in scope (`files`, `pins`) and fills in missing ones (`all`). It also
+ * corrects pins in scope that only moved, without changing their hashes. An anchor pin that waits for an unsettled
+ * upstream pin does not get its hash written.
  */
 export function syncPins(p, { write = false, relocate = false, files = [], pins = [], all = false } = {}) {
   // --file and --pin take a path relative to the repository root, with or without a leading `/`, or a full path

@@ -1,4 +1,4 @@
-// Brings docaxioms's pinned specification core into a project, and keeps it up to date.
+// Brings docaxioms's pinned rules into a project, and keeps them up to date.
 // A project holds a copy of core/ (pure-text axioms, guide, gardening protocol, licence),
 // pinned in its docaxioms.json by package version (and commit when from git) plus each file's SHA-256 (A4).
 // Nothing of a project's own is ever overwritten: init renames aside a file whose place a template takes.
@@ -27,13 +27,17 @@ const aside = (file) => file.replace(/\.md$/, ".project.md");
 const hash = (file) => sha256(readFileSync(file));
 const stop = (why) => { throw new Error(why); };
 
+/** Returns the version string from `package.json` in `from`. Throws if `package.json` does not exist. */
 export function packageVersion(from = HERE) {
   const pkgPath = join(from, "package.json");
   if (!exists(pkgPath)) stop("package.json of this docaxioms checkout does not exist");
   return JSON.parse(readFileSync(pkgPath, "utf8")).version;
 }
 
-/** Clean git checkout commit SHA, or undefined when installed as an npm package (no .git). */
+/**
+ * Returns the HEAD commit SHA when `from` is a clean git checkout, or undefined when installed from npm without `.git`.
+ * Throws on uncommitted changes or an empty repository.
+ */
 export function source(from = HERE) {
   if (!exists(join(from, ".git"))) return undefined;
   const { checked, reason, items } = uncommitted(from);
@@ -133,12 +137,12 @@ const within = (dir, outer) => `${dir.toLowerCase()}/`.startsWith(`${outer.toLow
 /** The folder a project chooses at init for its documents, apart from the core's. */
 export function docsFolder(value = DOCS, core = DIR) {
   const dir = chosen(value, "documents", "docs or doc/dev");
-  if (within(dir, core)) stop(`the documents folder cannot be in ${core}/, which holds the pinned specification`);
+  if (within(dir, core)) stop(`the documents folder cannot be in ${core}/, which holds the pinned rules`);
   if (within(core, dir)) stop(`the core folder ${core}/ cannot be in the documents folder ${dir}/`);
   return dir;
 }
 
-/** The folder a project chooses at init for the pinned specification. */
+/** The folder a project chooses at init for the pinned rules. */
 export function coreFolder(value = DIR) {
   return chosen(value, "core", "docaxioms or spec/docaxioms");
 }
@@ -366,6 +370,10 @@ export function inFolders(text, docs = DOCS, dir = DIR) {
   return text.replace(new RegExp(`(?<![\\w./-])(${DOCS}|${DIR})/`, "g"), (_, name) => `${folders[name]}/`);
 }
 
+/**
+ * Sets up docaxioms in `project`, renaming conflicting project files aside instead of overwriting them.
+ * Returns the relative paths of created template files, and rolls back on failure.
+ */
 export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0] } = {}) {
   if (!MODES.includes(mode)) stop(`the mode is direct, balanced or delegated, not "${mode}"`);
   const dir = coreFolder(core);
@@ -436,6 +444,10 @@ export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0]
   return templates.map(({ to }) => to);
 }
 
+/**
+ * Updates the pinned rules in `project` to the installed package version and refreshes hashes in `docaxioms.json`.
+ * Returns an optional reminder note, and throws if pinned files were locally edited or if axioms changed without `acceptAxioms`.
+ */
 export function update(project, commit, { acceptAxioms = false } = {}) {
   const file = join(project, "docaxioms.json");
   if (!exists(file)) stop(`${project} has no docaxioms.json: name the project's folder, or set it up with docaxioms init <project>`);

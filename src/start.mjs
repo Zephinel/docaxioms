@@ -53,7 +53,10 @@ function part(empty, read) {
   catch (error) { return { ...empty, reason: error.message }; }
 }
 
-/** The brief. `unread` says why there is no profile to read, as when docaxioms.json is in conflict: the rest still stands. */
+/**
+ * Builds the read-only session-start brief for `root` (uncommitted changes, git background, stage card, plan marks and impact summary).
+ * Continues with partial results when `unread` reports an unreadable profile.
+ */
 export function start(root, profile, unread = null) {
   const files = projectFiles(root);
   const settings = unread === null ? usableProfile(profile) : undefined;
