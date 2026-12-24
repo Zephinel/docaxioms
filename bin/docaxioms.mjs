@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Unified CLI for docaxioms:
 //   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
-//   docaxioms pin    [--root <dir>] [--relocate] [--write --file <doc>... | --pin <doc:line>... | --all]
+//   docaxioms pin    [--root <dir>] [--relocate] [--write --file <doc>... | --pin <doc>:<line>... | --all]
 //   docaxioms start  [--root <dir>] [--json]
 //   docaxioms impact [--root <dir>] [--base <ref>] [--json]
 //   docaxioms garden [--root <dir>] [--json]
@@ -28,7 +28,7 @@ const USAGE = `usage:
   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
   docaxioms check  --hook [--root <dir>]    for an agent's hook at the end of a turn
   docaxioms retire <doc> (--successor <doc[#anchor]> | --note <text>) [--status <text>] [--apply <digest>] [--root <dir>]
-  docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)...]
+  docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc>:<line> | --all)...]
     --all fills only missing hashes; --file and --pin also refresh the pins they name
   docaxioms start  [--root <dir>] [--json]
   docaxioms impact [--root <dir>] [--base <ref>] [--json]
@@ -106,7 +106,7 @@ try {
     });
     if (values.write && !values.file.length && !values.pin.length && !values.all) {
       throw new Error(
-        "pin --write requires an explicit scope (--file <doc>, --pin <doc:line>, or --all) so changed pins are only refreshed after review (A7); use --relocate for unchanged shifts or renames",
+        "pin --write requires an explicit scope (--file <doc>, --pin <doc>:<line>, or --all) so changed pins are only refreshed after review (A7); use --relocate for unchanged shifts or renames",
       );
     }
     const root = resolve(values.root);

@@ -1,6 +1,6 @@
 {
   "name": "docaxioms",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "description": "A documentation system for software projects, derived from axioms instead of habits.",
   "repository": {
     "type": "git",
@@ -26,6 +26,9 @@
   "files": [
     "bin/",
     "core/",
+    "docs/checks.md",
+    "docs/commands.md",
+    "docs/concepts.md",
     "src/",
     "templates/",
     "LICENSE",

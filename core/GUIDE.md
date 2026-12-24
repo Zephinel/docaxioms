@@ -189,10 +189,10 @@ Every key is optional, and a check with nothing to look at passes. An unknown ke
 | `codeExtensions`, `ignore` | `codeExtensions`: what is code. `ignore`: files and folders to leave out, as globs from the repository root |
 | `decisions` | `file`, `id` (the prefix, such as `ADR-`), `landedSection` (the heading from which rows have a status and a landing), `citeExempt`. Without `landedSection`, the rules for status and landing apply to every row |
 | `log` | Dated log files of finished steps, change lists for users, and old decisions kept in files of their own. Each is a file or a glob. When a file with exactly that name is there, it means that file only. They are K1 records, left out of K3 description checks and gardening |
-| `sections` | Citations of numbered sections in code: `cite`, `files`, `document`, `rowTables` |
+| `sections` | Citations of numbered sections in code: a list of `{ cite, files, document, rowTables }` |
 | `pathPrefixes`, `pathExempt`, `gonePaths` | `pathPrefixes`: paths named in documents that must exist. `pathExempt`: documents that can name other projects' paths. `gonePaths`: paths named as gone, which must stay gone |
 | `codeDocExempt` | Code that can name documents that are not there |
-| `commands` | Documented command checks on descriptions: `{ prefix, jsonFile, key }` or `{ prefix, makefile }` or `{ prefix, list }`, with optional `exempt`. Only inline code that starts with the prefix, as a whole word, is checked. The command is the first word after the prefix that does not start with `-`, so write an option that takes a value as one word, such as `--name=value` |
+| `commands` | Documented command checks on descriptions: a list of `{ prefix, jsonFile, key }`, `{ prefix, makefile }` or `{ prefix, list }` rules, each with an optional `exempt`. Only inline code that starts with the prefix, as a whole word, is checked. The command is the first word after the prefix that does not start with `-`, so write an option that takes a value as one word, such as `--name=value` |
 | `research` | `dir`, `items` (the document that lists open items), `openUntil` (the exact heading line where open items end, such as `## Done`) |
 | `history` | `dir`, `banner`, `erratum` (the heading of an erratum, before its date), `base` (the branch to compare with) |
 | `card` | `file`, `maxLines`, `maxChars` |
