@@ -119,6 +119,10 @@ function maintenance(p, files, base) {
   return compared(items);
 }
 
+/**
+ * Computes the dependency-ordered review report for `root`, comparing against `override` or the profile's default base.
+ * Throws if `profile` is invalid or `override` does not resolve.
+ */
 export function impact(root, profile, { base: override } = {}) {
   return impactWithChanges(root, profile, uncommitted(root), override);
 }

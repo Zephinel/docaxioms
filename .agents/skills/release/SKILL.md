@@ -5,7 +5,7 @@ description: Release a version of docaxioms - stage it for npm, wait for the mai
 
 # Release docaxioms
 
-Release only when the owner asks for it. That request covers every step here except the approval at npm and moving `latest`. If the question is only whether GitHub and npm agree, do steps 1 and 5, change nothing, and report.
+Release only when the owner asks for it. That request covers every step here except the approval at npm and moving `latest`. If the question is only whether GitHub and npm agree, do steps 1 and 5 for the newest version on npm, change nothing, and report.
 
 A version is public once the maintainer approves it at npm. Only then does it get a tag and a GitHub release, so a release tag always names a published version (AD-47).
 
@@ -25,21 +25,25 @@ gh run list --workflow release.yml --limit 10 --json databaseId,headSha,status,c
 
 Continue what is already there: a local change, a branch or an open pull request that raises the version or records the release, or a run that has not ended. The job of a run names its version and npm tag: `gh run view <databaseId> --json jobs --jq '.jobs[].name'`.
 
-First finish a version that is on npm without a tag or a GitHub release: step 5. (AD-47 names the older versions that have only a tag.) Then look at the version on main:
+First finish a version that is on npm without a tag or a GitHub release: steps 5 to 7. Leave out `0.0.0-stage`, a placeholder that names no commit, and the older versions that have only a tag (AD-47). Then look at the version on main:
 
 | The version on main | Go to |
 |---|---|
 | is not on npm, and no run staged it | step 3 |
 | is not on npm, and a run staged it | step 4 |
-| is on npm, and the plan does not say so | step 5, then step 7 |
+| is on npm, and `research/迭代方案.md` does not say so | step 5, then step 7 |
 | is released, and the package changed since its tag | step 2 |
 | is released, and the package did not change | nothing to release: say so |
 
-This shows whether the package changed: `git diff --stat "v$V" origin/main -- package.json README.md LICENSE bin core src templates`.
+This shows whether the package changed. It reads from `package.json` which files the package holds:
+
+```bash
+git diff --stat "v$V" origin/main -- package.json $(git show origin/main:package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).files.join(" ")')
+```
 
 ## 2. Raise the version
 
-A published version number is never used again (AD-39). On a branch:
+A published version number is never used again (AD-39). On a branch from `origin/main`:
 
 ```bash
 npm version "$V" --no-git-tag-version   # changes package.json and package-lock.json
@@ -49,7 +53,7 @@ Merge it by a pull request, alone or with the change that needs it. If the owner
 
 ## 3. Stage it
 
-If `docs/decisions.md` names a project that uses docaxioms, first do what AD-39 asks for it.
+If a real project uses docaxioms, first do what AD-39 asks for it. If `docs/decisions.md` does not say whether one does, ask the owner.
 
 The workflow refuses a branch other than main, a version other than the one in `package.json`, and a commit whose newest `check` run on a push to main did not pass. Wait for that run first.
 
@@ -57,11 +61,16 @@ The workflow refuses a branch other than main, a version other than the one in `
 
 ```bash
 gh workflow run release.yml --ref main -f version="$V" -f tag="$TAG"
+```
+
+The new run can take a few seconds to appear. List the newest run, check by `createdAt` that it is yours, and then watch it:
+
+```bash
 gh run list --workflow release.yml --limit 1 --json databaseId,headSha,status,createdAt
 gh run watch <databaseId> --exit-status
 ```
 
-The new run can take a few seconds to appear: check `createdAt`. If the run fails, read `gh run view <databaseId> --log-failed` and fix the cause. Do not publish from a machine instead (AD-29).
+If the run fails, read `gh run view <databaseId> --log-failed` and fix the cause. Do not publish from a machine instead (AD-29).
 
 ## 4. Wait for the maintainer
 
@@ -71,14 +80,16 @@ A run that succeeded shows only that the version was staged once. If the maintai
 
 ## 5. Check what npm serves
 
-This packs the commit that npm names, and compares the result with the package on npm, file by file:
+The commands below pack the commit that npm names, and compare the result with the package on npm, file by file.
+
+For 0.1.0-alpha.3, alpha.4 and alpha.5, npm names commits that are no longer on main, because the history was rewritten on 2026-12-24. Their tags name the rewritten commits, which are on main and hold the same files. For these, set `SHA=$(git rev-parse "v$V^{commit}")` instead of asking npm.
 
 ```bash
 set -e
 git fetch origin main
 SHA=$(npm view "docaxioms@$V" gitHead); DIR=$(mktemp -d); mkdir "$DIR/tree" "$DIR/git" "$DIR/npm"
 git merge-base --is-ancestor "$SHA" origin/main
-git show "$SHA:package.json" | grep "\"version\": \"$V\""
+git show "$SHA:package.json" | grep -F "\"version\": \"$V\""
 git archive "$SHA" | tar x -C "$DIR/tree"
 (cd "$DIR/git" && npm pack "$DIR/tree" --silent && tar xzf ./*.tgz)
 (cd "$DIR/npm" && npm pack "docaxioms@$V" --silent && tar xzf ./*.tgz)
@@ -88,8 +99,6 @@ npm view docaxioms dist-tags --json
 ```
 
 It is right only when it prints `same:`. For a version that was just published, the npm tag of step 3 must also name `$V`; an older version has passed that tag on. If anything else happens, do not tag: tell the owner what differs. If the tag is already there, `git rev-parse "v$V^{commit}"` must print `$SHA`.
-
-For 0.1.0-alpha.3, alpha.4 and alpha.5, npm names commits that are no longer on main, because the history was rewritten on 2026-12-24. Their tags name the rewritten commits, which are on main and hold the same files. For these, set `SHA=$(git rev-parse "v$V^{commit}")` instead.
 
 ## 6. Tag it and create the GitHub release
 
@@ -110,11 +119,11 @@ Leave out `--prerelease` only for a version without a hyphen. Do not move or del
 
 ## 7. Record it
 
-If `latest` is to move, do that first (see below). In `research/迭代方案.md`, add a line to the list of merged pull requests: the version, the date it went public (`npm view docaxioms time --json`), its npm tag, the pull requests it brings, and whether `latest` moved. Remove any words there that say it is not published yet. Merge it by a pull request.
+If `latest` is to move, do that first (see below). In `research/迭代方案.md`, add a line under `### 已完成`: the version, the date it went public (`npm view docaxioms time --json`), its npm tag, the pull requests it brings, and whether `latest` moved. Remove any words there that say it is not published yet. Merge it by a pull request.
 
 ## `latest`
 
-`latest` is what `npm install docaxioms` gives without a tag. It moves only when the owner says so, and it needs the maintainer's npm login. Give them the command: `npm dist-tag add docaxioms@<version> latest`.
+`latest` is what `npm install docaxioms` gives without a tag. It can stay on an older version: that is no mismatch. It moves only when the owner says so, and it needs the maintainer's npm login. Give them the command: `npm dist-tag add docaxioms@<version> latest`.
 
 ## Report
 

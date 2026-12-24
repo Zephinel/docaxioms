@@ -65,8 +65,8 @@ A check is a **gate** when it tests the property itself and is precise. Otherwis
 | each current document that reachable does not cover is led to by an entry, or has a role of its own | aid | The same for a document that `reachable` does not match |
 | the entry links to the axioms and the guide, and to each part of the guide once it links to one | aid | An `AGENTS.md` that leaves out a part |
 | an import leads to a current file of the project; AGENTS.md imports none, the root CLAUDE.md only the entry and files still to retire, and another CLAUDE.md only an AGENTS.md | aid | An `@` import that should be a link, or that leads nowhere |
-| the stage card stays within its size limits | gate | A stage card that is too long, by default over 45 lines or 4000 characters. Key: `card` |
-| documents with a size budget stay within it | gate | A document that is too long. By default, each `AGENTS.md` and `CLAUDE.md` has 100 lines and 6000 characters. Key: `budgets` |
+| the stage card stays within its size limits | gate | A stage card that is too long. The template sets 45 lines and 4000 characters. Key: `card` |
+| documents with a size budget stay within it | gate | A document that is too long. The template gives each `AGENTS.md` and `CLAUDE.md` 100 lines and 6000 characters. Key: `budgets` |
 | open research is linked from an open item, open items never link into history, and history files have banners | gate | Research that no open item uses, or an old document without its banner. Keys: `research`, `history` |
 | a history file changes only in link targets, or grows by a dated erratum | gate | A record that was rewritten or deleted. Key: `history` |
 | a log keeps its head and its earlier records, adding new ones after or before them | aid | An old log entry that was changed. Key: `log` |
@@ -126,3 +126,14 @@ export default [
 ```
 
 `run` returns a list of texts, one for each finding, or `{ problems, notes }` with two such lists, where `notes` can be left out. It can be asynchronous. Any other value is an error, so a check that returns nothing by mistake does not pass. The module runs with the rights of the person who runs the check.
+
+Common fields and helpers on `project`:
+
+| Member | What it provides |
+|---|---|
+| `root`, `profile` | Absolute project path, and the usable profile object |
+| `all`, `currentDocs`, `code`, `agentFiles` | Repository-relative paths of all files that the checks read, the current Markdown documents, the files that `codeExtensions` names, and the agent files |
+| `has(file)`, `isFile(file)`, `isFolder(file)` | Path existence and kind checks inside the repository |
+| `read(file)` | Reads a repository file as UTF-8 text (cached) |
+| `markdown(file)`, `links(file)`, `sections(file)` | For a document: the parsed Markdown, its links and images except those to other sites, and its sections with heading, anchor and text |
+| `match(patterns)` | Builds a glob matcher from a pattern string or list of patterns |

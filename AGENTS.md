@@ -13,4 +13,4 @@ Read [`core/AXIOMS.lock.md`](core/AXIOMS.lock.md) and [`README.md`](README.md). 
 - Plan items link to their research. A future one-file-per-task layout links the other way (AD-10).
 - An `<a id>` on its own names the next block. Within a document, a name names one place (AD-11).
 - A withdrawn decision keeps its row and number. New projects get the prefix `D-` (AD-12).
-- Decision rows here summarise instead of quoting the owner's words, except for a change to the axioms. This overrides GUIDE's "in the owner's words" in this repository only (AD-6).
+- [Decision rows](docs/decisions.md) here summarise instead of quoting the owner's words, except for a change to the axioms. This overrides GUIDE's "in the owner's words" in this repository only (AD-6).

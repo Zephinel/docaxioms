@@ -713,9 +713,17 @@ test("the guide's profile table has a row for every key the profile takes", () =
   const after = guide.slice(guide.indexOf("## The profile")).split("\n");
   const start = after.findIndex((line) => line.startsWith("|"));
   const end = after.findIndex((line, i) => i > start && !line.startsWith("|"));
-  const rows = after.slice(start, end).join("\n");
+  const tableLines = after.slice(start, end);
+  const rows = tableLines.join("\n");
   const named = new Set([...rows.matchAll(/^\| (.+?) \|/gm)].flatMap(([, cell]) => [...cell.matchAll(/`([^`]+)`/g)].map(([, key]) => key)));
   assert.deepEqual(Object.keys(SCHEMA).filter((key) => !named.has(key)), []);
+  // Every array-valued schema key must be documented as a list in the profile table.
+  for (const [key, shape] of Object.entries(SCHEMA)) {
+    if (!Array.isArray(shape)) continue;
+    const row = tableLines.find((line) => line.includes(`\`${key}\``));
+    // A key called `list` inside an example does not say so.
+    assert.ok(row && (row.includes("`[{") || /\blist\b/.test(row.replace(/`[^`]*`/g, ""))), `profile table row for array key "${key}" must document it as a list`);
+  }
 });
 
 test("the guide writes the line that records each mode as the check asks for it, under balanced and under delegated", () => {

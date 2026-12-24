@@ -20,7 +20,7 @@ Runs every check and prints one line for each. [Checks](checks.md) explains the 
 | `--require-base` | Also exits 1 if a commit that the checks compare with is missing. Use it in CI |
 | `--report` | Exits 0 whatever the checks find, also with `--strict-aids`. Still exits 1 if a check could not run |
 | `--json` | Prints [the results as JSON](checks.md#json) |
-| `--hook` | Is for an agent's hook at the end of a turn. Reads what the agent gives the hook on stdin, and prints an answer only if the agent is to go on. Exits 0. [The onboarding guide](../src/onboarding.md#8-report-to-the-owner) says how to set it up |
+| `--hook` | Is for an agent's hook at the end of a turn. Reads what the agent gives the hook on stdin, and prints an answer only if the agent is to go on. Exits 0. [The onboarding guide](../src/onboarding.md#coding-agent-hooks) says how to set it up |
 
 ## start
 
@@ -51,7 +51,7 @@ Lists what to review after a change, from the source down, and changes no file. 
 ## pin
 
 ```text
-docaxioms pin [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc:line> | --all)...]
+docaxioms pin [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc>:<line> | --all)...]
 ```
 
 A pin is a comment that ties a passage to the code or to another passage that it depends on. [How docaxioms works](concepts.md#code-and-descriptions) shows one.
@@ -64,7 +64,7 @@ A pin is a comment that ties a passage to the code or to another passage that it
 | `--write --file <doc>` | Refreshes every pin of that document |
 | `--write --all` | Fills in new pins, those without a hash. Used alone, it does not refresh a changed pin |
 
-`--file` and `--pin` can be given more than once. `pin` exits 1 when a pin is broken, when it waits for another pin that has to be settled first, or when nothing matches `--file` or `--pin`. It can still have written the other pins. A stale pin alone is listed and exits 0.
+`--file` and `--pin` can be given more than once. `pin` exits 1 when `--write` has no scope, when a pin is broken, when it waits for an unsettled upstream pin, or when nothing matches `--file`, `--pin` or `--all`. It can still have written the other pins. A stale pin alone is listed and exits 0.
 
 ## retire
 

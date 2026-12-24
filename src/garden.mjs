@@ -9,6 +9,10 @@ import { commitOf, git, inGitRepo } from "./git.mjs";
 import { parsePinComment } from "./pins.mjs";
 import { refuseInvalid } from "./profile.mjs";
 
+/**
+ * Returns the read-only gardening manifest for `root`, listing each non-exempt K3 description, the stage card and the protocol path.
+ * Throws if `profile` is invalid.
+ */
 export function gardenManifest(root, profile) {
   refuseInvalid(profile);
   const p = project(resolve(root), profile);

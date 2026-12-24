@@ -263,6 +263,10 @@ export function projectFiles(root) {
   return { ...files, markdown: markdownReader(files.read) };
 }
 
+/**
+ * Loads a project view at `root` using `given` as its profile, exposing file readers, Markdown queries, git state and baselines.
+ * Throws if `given` is not a JSON object.
+ */
 export function project(root, given) {
   // The checks read only the valid part of the profile; the profile check reports the rest from `given` (profile.mjs).
   const profile = usableProfile(given);
@@ -584,7 +588,6 @@ function logParts(text) {
 const startsAt = (text, part) => text.startsWith(part) && (!part || text.length === part.length || text[part.length] === "\n");
 const endsAt = (text, part) => text.endsWith(part) && (!part || text.length === part.length || text[text.length - part.length - 1] === "\n");
 
-/** Identify K3 description documents (excluding pinned core files, decisions, logs, plans, research, history, stage card, and explicit exemptions). */
 /**
  * What the project's decisions record (`recorded()`), with paths compared as they are on disk and the files init
  * renamed that are still to retire recording nothing, as onboard has it; worked out once per project.
@@ -678,6 +681,9 @@ export function mappingOutcome(p, override) {
   return { findings, notes, checked, reported: reported.size, reason, baseOnly: !unread && bases.size > 0 };
 }
 
+/**
+ * Returns K3 description documents in `p`, excluding pinned rules, decisions, logs, plans, research, history, the stage card and any patterns in `extraExempt`.
+ */
 export function descriptionDocs(p, extraExempt = []) {
   const { core, decisions, research, card } = p.profile;
   const coreDir = core?.dir ?? "";
@@ -1741,6 +1747,10 @@ const daily = [
   dailyAid("the entry links to the axioms and the guide, and to each part of the guide once it links to one", "entry", (p) => ({ findings: entryLinks(p), checked: 1 })),
 ];
 
+/**
+ * Runs all docaxioms checks and any configured `projectChecks` for the project at `root`.
+ * Resolves to an array of check result objects.
+ */
 export function check(root, given, { requireBase = false } = {}) {
   return runChecks(root, given, requireBase ? [...daily, BASES] : daily);
 }
