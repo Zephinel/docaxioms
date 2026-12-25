@@ -20,7 +20,7 @@ FAIL pins are valid and code pins match the current source (A2, A6, A7): 1
        docs/retry.md:3: src/retry.py changed (pinned @ffed70bc5080, now @25a9019217ea); review the passage, then run docaxioms pin --write --pin docs/retry.md:3
 ```
 
-> **Status**: pre-release (`0.x`). Commands and profile keys can still change. Install the npm tag `alpha`, because `latest` is older. This README describes `main`, which can be ahead of both.
+> **Status**: pre-release (`0.x`). Commands and profile keys can still change. Install the npm tag `alpha`, because `latest` can be older. This README describes `main`, which can be ahead of both.
 
 ## Start
 
