@@ -37,7 +37,7 @@ function fixture(t, profile, files) {
   return { root, put, configure, git, commit, run, output, report };
 }
 
-test("all seven columns distinguish a clean comparison from changes, with stable output and no writes", async (t) => {
+test("every column distinguishes a clean comparison from changes, with stable output and no writes", async (t) => {
   const profile = {
     history, decisions, codeExtensions: [".js"], core: { dir: "law" }, ignore: ["ignored"],
     codeToDocs: [{ code: "mapped.js", docs: "guide.md" }],
@@ -54,7 +54,7 @@ test("all seven columns distinguish a clean comparison from changes, with stable
   assert.equal(clean.header.defaultBase.degraded, null);
   assert.deepEqual(clean.header.defaultBase.notes, []);
   assert.ok(clean.pins.every((one) => !one.action && !one.review && !one.waits.length));
-  for (const key of ["decisions", "maintenance", "unregistered"]) assert.deepEqual(clean[key], { compared: true, items: [] });
+  for (const key of ["decisions", "maintenance", "unregistered", "lastPinRemoved"]) assert.deepEqual(clean[key], { compared: true, items: [] });
   assert.deepEqual(clean.mappings, { compared: true, findings: [], notes: [] });
 
   rmSync(join(root, "gone.js"));
@@ -121,7 +121,7 @@ test("mapping bases are independent and --base overrides all but rename detectio
   assert.equal(missing.header.defaultBase.ref, "origin/main");
   assert.ok(missing.header.mappingBases[0].base);
   assert.equal(missing.mappings.findings[0].code, "mapped-doc-missing");
-  for (const key of ["decisions", "maintenance", "unregistered"]) assert.equal(missing[key].compared, false);
+  for (const key of ["decisions", "maintenance", "unregistered", "lastPinRemoved"]) assert.equal(missing[key].compared, false);
   assert.match(output(), /Heading renames not compared/);
   configure({ history, decisions, codeToDocs: [{ ...mapping, base: "missing" }] });
   const normal = report();
@@ -195,4 +195,48 @@ test("dirty includes untracked files even when status hides them", (t) => {
   git("config", "status.showUntrackedFiles", "no");
   put("new/file", "one");
   assert.equal(report().header.dirty, true);
+});
+
+test("a file whose last code pin is gone since the base is listed, also when the prose changed with it", (t) => {
+  const page = (...pins) => pins.map((one, index) => `# S${index}\n\ntext\n\n${pin(one)}\n`).join("\n");
+  const { root, put, report, output } = fixture(t, { history, codeToDocs: [{ code: "src/**", docs: "doc/a.md" }] }, {
+    "src/lost.js": "1", "src/moved.js": "1", "src/twice.js": "1", "src/deleted.js": "1", "src/page.js": "1", "src/old.js": "1", "src/kept.js": "1\n2\n",
+    "doc/a.md": page("src/lost.js@00000000", "../src/moved.js#L1@00000000", "src/twice.js", "src/deleted.js", "src/kept.js#L1"),
+    "doc/b.md": page("src/twice.js#L1", "doc/a.md#s0", "/abs.js", "../../out.js", "src/lost.js#L1#L2", "src/lost.js@zz"),
+    "doc/page.md": page("./../src/page.js"),
+    "old/o.md": page("src/old.js"),
+  });
+  assert.deepEqual(report().lastPinRemoved, { compared: true, items: [] });
+
+  // The prose of each section changes with its pin, and one pin moves to another document, section and range.
+  put("doc/a.md", "# New\n\nother words\n\n" + pin("src/kept.js#L2@11111111") + "\n");
+  put("doc/b.md", page("src/twice.js", "src/moved.js"));
+  rmSync(join(root, "src/deleted.js"));
+  rmSync(join(root, "doc/page.md"));
+  const { lastPinRemoved, maintenance } = report();
+  assert.deepEqual(lastPinRemoved, { compared: true, items: [
+    { file: "src/deleted.js", exists: false }, { file: "src/lost.js", exists: true }, { file: "src/page.js", exists: true },
+  ] });
+  assert.ok(!maintenance.items.some((one) => one.file === "doc/a.md"));
+  assert.match(output(), /\n8\. Last code pin removed\nsrc\/deleted\.js \(not in the working tree\)\nsrc\/lost\.js\nsrc\/page\.js\n$/);
+});
+
+test("a document that is no longer current takes its code pins with it, though its text is as it was", (t) => {
+  const { root, put, configure, git, report, output } = fixture(t, { history }, { "a.js": "1", "b.js": "1", "x/a.md": pin("a.js"), "b.md": "# B\n\n" + pin("b.js") });
+  configure({ history, ignore: ["x"] });
+  assert.deepEqual(report().lastPinRemoved.items, [{ file: "a.js", exists: true }]);
+  configure({ history });
+  put("old/keep", "");
+  git("mv", "b.md", "old/b.md");
+  assert.deepEqual(report().lastPinRemoved.items, [{ file: "b.js", exists: true }]);
+  // While a current document is not checked out (skip-worktree), working-tree pin removal cannot be proved complete (A6);
+  // once profile ignore leaves that document out, every remaining current document is in the working tree and is compared.
+  git("mv", "old/b.md", "b.md");
+  git("update-index", "--skip-worktree", "x/a.md");
+  rmSync(join(root, "x/a.md"));
+  put("b.md", "# B\n");
+  assert.deepEqual(report().lastPinRemoved, { compared: false, reason: "x/a.md not checked out (skip-worktree)", items: [] });
+  assert.match(output(), /\n8\. Last code pin removed\nnot compared: x\/a\.md not checked out \(skip-worktree\)\n$/);
+  configure({ history, ignore: ["x"] });
+  assert.deepEqual(report().lastPinRemoved, { compared: true, items: [{ file: "a.js", exists: true }, { file: "b.js", exists: true }] });
 });

@@ -83,7 +83,7 @@ export function start(root, profile, unread = null) {
   };
 }
 
-function impactLines({ header, renames, pins, decisions, mappings, unregistered, maintenance, reason }) {
+function impactLines({ header, renames, pins, decisions, mappings, unregistered, maintenance, lastPinRemoved, reason }) {
   if (reason) return [`Impact unavailable: ${reason}`, "See docaxioms impact."];
   const lines = ["Impact"];
   const skipped = new Map();
@@ -102,7 +102,7 @@ function impactLines({ header, renames, pins, decisions, mappings, unregistered,
   locations("Review now", pins.filter((one) => one.review));
   if (!renames.compared) skip("Heading renames", renames.reason);
   for (const [name, column] of [["Decision changes", decisions], ["Changed code without a registered dependency", unregistered],
-    ["Pins or links changed without a change in prose", maintenance]]) {
+    ["Pins or links changed without a change in prose", maintenance], ["Last code pin removed", lastPinRemoved]]) {
     count(name, column.items.length);
     if (!column.compared) skip(name, column.reason);
   }

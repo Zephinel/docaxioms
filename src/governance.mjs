@@ -1,10 +1,11 @@
 // The governance report: what this batch changed in the files that govern the checks, against the baseline. It is
 // read only: it never fails, it is not a docaxioms-allow block and is not copied into one. It is for the owner to see.
 import { readBaseline } from "./baseline.mjs";
-import { SCHEMA } from "./profile.mjs";
 import { decisionRows } from "./decisions.mjs";
 import { git } from "./git.mjs";
-import { baseline as templateOf, canonical, differences } from "./relaxations.mjs";
+import { NAMES, baseline as templateOf, canonical, differences, isSet, kindOf, normal } from "./relaxations.mjs";
+
+export { normal };
 
 const list = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
 const NO_BASELINE = "there is no baseline, so what this batch changed cannot be told";
@@ -15,20 +16,6 @@ const PROFILE = "docaxioms.json";
 const OWN = (path) => path[0] === "core" || path[0] === "codeExtensions";
 // What a setting not set stands for, as the checks take it: an exemption pattern not set is "^$", which exempts nothing.
 const DEFAULTS = { autonomy: "direct", reachable: "^docs/", pathExempt: "^$", codeDocExempt: "^$", "decisions.citeExempt": "^$", "history.base": "origin/main" };
-// The kinds of value the profile schema reads as a set of names: one name or a list, in any order, a name twice once.
-const NAMES = ["globs", "patterns", "files", "ignores", "folders", "texts", "strings"];
-
-/** A setting's kind in the profile schema: a kind's name, a list of rules (an array holding the rule's shape), or undefined. */
-const kindOf = (path) => {
-  let shape = SCHEMA;
-  for (const key of path) {
-    if (!shape || typeof shape !== "object" || Array.isArray(shape) || !Object.hasOwn(shape, key)) return undefined;
-    shape = shape[key];
-  }
-  return typeof shape === "string" ? shape.replace(/[!^]$/, "") : shape;
-};
-/** Whether a setting is a set of names (each name its own line against the template) or a list of rules. */
-const isSet = (path) => NAMES.includes(kindOf(path));
 // One setting inside another, either way round, as onboard reads an invalid one.
 const covers = (one, other) => one.every((key, at) => at >= other.length || other[at] === key);
 
@@ -41,26 +28,6 @@ const leaves = (value, path = []) => (value && typeof value === "object" && !Arr
   ? Object.entries(value).flatMap(([key, one]) => leaves(one, [...path, key]))
   : path.length ? [[path, value]] : []);
 
-/**
- * A setting's value as the checks read it, by its kind in the profile schema: a set of names sorted, without repeats;
- * a list of rules as a set of rules, each rule's names a set and a list of names left empty as not set. A log path
- * loses a leading `./` and a gone folder its trailing `/`, as the checks read them.
- */
-const normal = (path, value, kind = kindOf(path)) => {
-  if (NAMES.includes(kind)) {
-    const strip = (one) => (typeof one !== "string" ? one : path.join(".") === "log" ? one.replace(/^(?:\.\/)+/, "") : kind === "folders" ? one.replace(/\/$/, "") : one);
-    return [...new Set(list(value).map(strip))].sort();
-  }
-  if (!Array.isArray(kind)) return value;
-  const fieldKind = (key) => (Object.hasOwn(kind[0], key) ? kind[0][key].replace(/[!^]$/, "") : undefined);
-  // An exemption list left empty exempts nothing, as one not set.
-  const rule = (one) => (one && typeof one === "object" && !Array.isArray(one)
-    ? Object.fromEntries(Object.entries(one)
-      .map(([key, field]) => [key, NAMES.includes(fieldKind(key)) ? normal([...path, key], field, fieldKind(key)) : field])
-      .filter(([key, field]) => !(fieldKind(key) === "globs" && Array.isArray(field) && !field.length)))
-    : one);
-  return [...new Map(list(value).map(rule).map((one) => [canonical(one), one])).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, one]) => one);
-};
 /** A path of keys as the report writes it: dotted, or as a list when a key holds a dot itself. */
 const shown = (path) => (path.some((key) => String(key).includes(".")) ? JSON.stringify(path) : path.map((key) => key || '""').join("."));
 

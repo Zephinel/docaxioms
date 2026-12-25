@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { check } from "../src/check.mjs";
 import { init, templateProfile } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { stricter } from "../src/relaxations.mjs";
@@ -209,10 +210,12 @@ inProject("each step names what it reads: an invalid one stops only the steps th
   const cases = [
     ["commands", (p) => { p.commands = 5; }, ["suggested npm commands", "suggested make commands", "enabled beyond the template"]],
     ["pathPrefixes", (p) => { p.pathPrefixes = 5; }, ["suggested pathPrefixes", "enabled beyond the template"]],
-    ["entries", (p) => { p.entries = 5; }, ["suggested entries"]],
+    ["entries", (p) => { p.entries = 5; }, ["suggested entries", "suggested wiring"]],
     ["history.base", (p) => { p.history.base = 5; }, ["suggested base"]],
-    ["ignore", (p) => { p.ignore = 5; }, ["suggested codeExtensions", "suggested npm commands", "suggested make commands", "suggested pathPrefixes", "suggested entries", "links to replaced paths"]],
-    ["log", (p) => { p.log = 5; }, ["links to replaced paths"]],
+    ["ignore", (p) => { p.ignore = 5; }, ["suggested codeExtensions", "suggested npm commands", "suggested make commands", "suggested pathPrefixes", "suggested entries", "suggested wiring", "links to replaced paths"]],
+    ["log", (p) => { p.log = 5; }, ["suggested wiring", "links to replaced paths"]],
+    ["garden", (p) => { p.garden.exempt = 5; }, ["suggested wiring", "enabled beyond the template"]],
+    ["pathExempt", (p) => { p.pathExempt = "("; }, ["suggested wiring"]],
     ["init.docs", (p) => { p.init.docs = 5; }, ["links to replaced paths", "enabled beyond the template"]],
   ];
   const before = JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8"));
@@ -358,7 +361,7 @@ inProject("without core.dir the steps that leave out the core say so, and the co
   out = await run();
   for (const code of ["suggest-path-prefixes", "suggest-code-extensions", "suggest-entries", "link-to-replaced"]) assert.deepEqual(said(out, code), [], code);
   const stopped = out.notes.filter((one) => one.includes("sets no core.dir")).map((one) => one.split(":")[0]).sort();
-  assert.deepEqual(stopped, ["links to replaced paths", "suggested codeExtensions", "suggested entries", "suggested pathPrefixes"]);
+  assert.deepEqual(stopped, ["links to replaced paths", "suggested codeExtensions", "suggested entries", "suggested pathPrefixes", "suggested wiring"]);
 });
 
 inProject("a renamed file that is gone, or retired where the check does not read it, is still a path to check links to", async ({ root, at, write, run }) => {
@@ -488,8 +491,19 @@ test("what is on beyond the template: added rules and lower caps, not what lets 
   assert.deepEqual(stricter(exempting, { ...template, budgets: [{ ...template.budgets[0], exempt: ["a/AGENTS.md"] }] }), [
     { set: "budgets", now: { ...template.budgets[0], exempt: ["a/AGENTS.md"] } },
   ]);
-  const rich = { ...template, evolutionary: { phrases: ["was"] }, research: { ...template.research, openUntil: "## Open" } };
-  assert.deepEqual(stricter(rich, structuredClone(rich)), []);
+  const rich = {
+    ...template,
+    evolutionary: { phrases: ["was", "used to"] },
+    sections: [{ cite: "S(\\d+)", files: "^src/", document: "docs/a.md" }],
+    commands: [{ prefix: "make", list: ["build", "test"] }],
+    research: { ...template.research, openUntil: "## Open" },
+  };
+  assert.deepEqual(stricter(rich, {
+    ...rich,
+    evolutionary: { phrases: ["used to", "was"], exempt: [] },
+    sections: [{ cite: "S(\\d+)", files: "^src/", document: "docs/a.md", rowTables: {} }],
+    commands: [{ prefix: "make", list: ["test", "build"], exempt: [] }],
+  }), []);
 });
 
 inProject("the command line prints the suggestions and what is on, and they do not change the exit code", async ({ root, write, set }) => {
@@ -589,4 +603,53 @@ test("an AGENTS.md that git records but the disk spells otherwise is not suggest
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+const wiring = (file, sources) => `${file}: has no pin and is in no codeToDocs mapping, but names ${sources}. If the whole document describes that code, map it in codeToDocs. If only a passage does, pin the lines there: <!-- pin: <file>#L<first>-L<last> -->. If it describes no code, list it in garden.exempt (a change listed for the owner to confirm)`;
+
+inProject("a description that names source files in backticks and is not wired is suggested, with the files that are there", async ({ root, write, set, run }) => {
+  write("src/a.mjs", "export const a = 1;\n");
+  write("src/b.mjs", "export const b = 1;\n");
+  write("lib/c.py", "c = 1\n");
+  write("lib/data.json", "{}\n");
+  write("true", "x\n");
+  write("docs/history/old.py", "x\n");
+  write("docs/other.md", "# Other\n\nNo code: `src/`, `src/none.mjs`, `src/*.mjs`, `src/<name>.mjs`, `a.mjs`, `true`, `lib/data.json`, `docs/guide.md`, `docs/history/old.py`.\n\n```\nsrc/a.mjs\n```\n");
+  write("docs/guide.md", "# Guide\n\n`src/b.mjs` and `src/a.mjs#L1-L3`, then `./src/a.mjs:12`, `lib/c.py` and `src/b.mjs` again.\n");
+  init(root, null);
+  // Before pathPrefixes and codeExtensions are set, the files are those that look like source code.
+  const before = await run();
+  assert.deepEqual(before.suggestions.filter((one) => one.code === "suggest-wiring"),
+    [{ code: "suggest-wiring", message: wiring("docs/guide.md", "lib/c.py, src/a.mjs, src/b.mjs"), file: "docs/guide.md" }]);
+  assert.ok(!before.failing.some((one) => one.code === "suggest-wiring"));
+  // Then they are the project's own.
+  set((p) => { p.codeExtensions = [".py", ".json", ".md"]; });
+  assert.deepEqual(said(await run(), "suggest-wiring"), [wiring("docs/guide.md", "lib/c.py"), wiring("docs/other.md", "lib/data.json")]);
+});
+
+inProject("the wiring is suggested for the descriptions that check calls not wired, and no longer once each is settled", async ({ root, write, read, set, run }) => {
+  write("src/a.mjs", "export const a = 1;\n");
+  for (const name of ["mapped", "pinned", "anchored", "exempt", "elsewhere", "entry", "cited", "left"]) write(`docs/${name}.md`, `# ${name}\n\nSee \`src/a.mjs\`.\n`);
+  // Not descriptions: an agent file, and a file that init renames.
+  write("src/AGENTS.md", "# Rules\n\nSee `src/a.mjs`.\n");
+  write("docs/plan.md", "# Plan\n\nSee `src/a.mjs`.\n");
+  init(root, null);
+  const all = ["anchored", "cited", "elsewhere", "entry", "exempt", "left", "mapped", "pinned"].map((name) => `docs/${name}.md`);
+  const files = async () => {
+    const found = (await run()).suggestions.filter((one) => one.code === "suggest-wiring").map((one) => one.file);
+    const aid = (await check(root, JSON.parse(read("docaxioms.json")))).find((one) => one.name.startsWith("code and descriptions are wired"));
+    return { found, aid: aid.findings.filter((one) => one.code === "doc-unwired").map((one) => one.file).sort() };
+  };
+  assert.deepEqual(await files(), { found: all, aid: all });
+  write("docs/pinned.md", `${read("docs/pinned.md")}\n<!-- pin: src/a.mjs#L1 -->\n`);
+  write("docs/anchored.md", `${read("docs/anchored.md")}\n<!-- pin: docs/left.md#left -->\n`);
+  set((p) => {
+    p.codeToDocs = [{ code: "src/**", docs: "docs/mapped.md" }];
+    p.garden.exempt = [...p.garden.exempt, "docs/exempt.md"];
+    p.entries = [...p.entries, "docs/entry.md"];
+    p.sections = [{ cite: "S(\\d+)", files: "^src/", document: "docs/cited.md" }];
+    // The paths in it are of another project: it is still not wired, but names no file of this one.
+    p.pathExempt = "^docs/elsewhere";
+  });
+  assert.deepEqual(await files(), { found: ["docs/left.md"], aid: ["docs/elsewhere.md", "docs/left.md"] });
 });
