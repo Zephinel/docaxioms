@@ -533,11 +533,13 @@ test("every list of names and of rules the profile schema has reads the same in 
   const was = {
     ...PROFILE, codeExtensions: [".py", ".py"], evolutionary: { phrases: ["was", "used to"], exempt: "docs/a.md" },
     commands: [{ prefix: "npm run ", list: ["build", "test"], exempt: "docs/b.md" }, { prefix: "make ", list: ["all"] }],
+    sections: [{ cite: "S(\\d+)", files: "^src/", document: "docs/a.md" }],
     codeToDocs: [{ code: "src/a.mjs", docs: "docs/a.md" }],
   };
   const respelt = report(() => ({
     ...was, codeExtensions: [".py"], evolutionary: { phrases: ["used to", "was"], exempt: ["docs/a.md"] },
-    commands: [{ prefix: "make ", list: ["all"] }, { prefix: "npm run ", list: ["test", "build", "test"], exempt: ["docs/b.md"] }],
+    commands: [{ prefix: "make ", list: ["all"], exempt: [] }, { prefix: "npm run ", list: ["test", "build", "test"], exempt: ["docs/b.md"] }],
+    sections: [{ cite: "S(\\d+)", files: "^src/", document: "docs/a.md", rowTables: {} }],
     codeToDocs: [{ code: ["src/a.mjs"], docs: ["docs/a.md", "docs/a.md"] }],
   }), { files: { "docaxioms.json": JSON.stringify(was) } });
   assert.deepEqual(respelt.lines, []);

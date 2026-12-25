@@ -5,6 +5,7 @@ import { baseDocuments, resolveTarget } from "./check.mjs";
 import { citing, decisionRows, pairs } from "./decisions.mjs";
 import { docsFolder, templateProfile } from "./manage.mjs";
 import { isAddress, parseMarkdown } from "./markdown.mjs";
+import { SCHEMA } from "./profile.mjs";
 
 const BLOCK = "docaxioms-allow";
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -14,6 +15,44 @@ const unique = (value) => [...new Set(list(value))].sort();
 export const canonical = (value) => JSON.stringify(value, (_, one) => (one && typeof one === "object" && !Array.isArray(one)
   ? Object.fromEntries(Object.entries(one).sort(([a], [b]) => (a < b ? -1 : 1)))
   : one));
+
+// The kinds of value the profile schema reads as a set of names: one name or a list, in any order, a name twice once.
+export const NAMES = ["globs", "patterns", "files", "ignores", "folders", "texts", "strings"];
+
+/** A setting's kind in the profile schema: a kind's name, a list of rules (an array holding the rule's shape), or undefined. */
+export const kindOf = (path) => {
+  let shape = SCHEMA;
+  for (const key of path) {
+    if (!shape || typeof shape !== "object" || Array.isArray(shape) || !Object.hasOwn(shape, key)) return undefined;
+    shape = shape[key];
+  }
+  return typeof shape === "string" ? shape.replace(/[!^]$/, "") : shape;
+};
+/** Whether a setting is a set of names (each name its own line against the template) or a list of rules. */
+export const isSet = (path) => NAMES.includes(kindOf(path));
+
+const emptyField = (kind, field) => (kind === "globs" && Array.isArray(field) && !field.length)
+  || (kind === "headings" && field && typeof field === "object" && !Array.isArray(field) && !Object.keys(field).length);
+
+/**
+ * A setting's value as the checks read it, by its kind in the profile schema: a set of names sorted, without repeats;
+ * a list of rules as a set of rules, each rule's names a set, an empty exemption list or empty rowTables map left out as
+ * not set. A log path loses a leading `./` and a gone folder its trailing `/`, as the checks read them.
+ */
+export const normal = (path, value, kind = kindOf(path)) => {
+  if (NAMES.includes(kind)) {
+    const strip = (one) => (typeof one !== "string" ? one : path.join(".") === "log" ? one.replace(/^(?:\.\/)+/, "") : kind === "folders" ? one.replace(/\/$/, "") : one);
+    return [...new Set(list(value).map(strip))].sort();
+  }
+  if (!Array.isArray(kind)) return value;
+  const fieldKind = (key) => (Object.hasOwn(kind[0], key) ? kind[0][key].replace(/[!^]$/, "") : undefined);
+  const rule = (one) => (one && typeof one === "object" && !Array.isArray(one)
+    ? Object.fromEntries(Object.entries(one)
+      .map(([key, field]) => [key, NAMES.includes(fieldKind(key)) ? normal([...path, key], field, fieldKind(key)) : field])
+      .filter(([key, field]) => !emptyField(fieldKind(key), field)))
+    : one);
+  return [...new Map(list(value).map(rule).map((one) => [canonical(one), one])).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, one]) => one);
+};
 
 // A template upgrade leaves a confirmation in force (AD-16). Keep the field's presence so a malformed line cannot match.
 // For entries and pathPrefixes, now is null on removal and only template identifies the removed member.
@@ -145,12 +184,23 @@ export function stricter(template, now) {
   const added = (set, before, after) => unique(after).filter((one) => !list(before).includes(one)).map((one) => allowed(set, one));
   out.push(...added("codeExtensions", template.codeExtensions, now.codeExtensions));
   out.push(...added("pathPrefixes", template.pathPrefixes, now.pathPrefixes));
-  // Rules and mappings the template has none of: each one is one line.
+  // Rules and mappings the template has none of: each one is one line, compared as the checks read it.
   for (const set of ["commands", "sections", "codeToDocs", "projectChecks"]) {
-    for (const one of list(now[set])) if (!list(template[set]).some((other) => same(other, one))) out.push(allowed(set, one));
+    const had = new Set(list(normal([set], template[set])).map(canonical));
+    for (const one of list(now[set])) {
+      const key = canonical(list(normal([set], [one]))[0]);
+      if (!had.has(key)) {
+        had.add(key);
+        out.push(allowed(set, one));
+      }
+    }
   }
   // The evolutionary aid reads nothing without phrases.
-  if (list(now.evolutionary?.phrases).length && !same(now.evolutionary, template.evolutionary)) out.push(allowed("evolutionary", now.evolutionary));
+  if (list(now.evolutionary?.phrases).length && (!list(template.evolutionary?.phrases).length
+    || !same(normal(["evolutionary", "phrases"], now.evolutionary?.phrases), normal(["evolutionary", "phrases"], template.evolutionary?.phrases))
+    || !same(normal(["evolutionary", "exempt"], now.evolutionary?.exempt), normal(["evolutionary", "exempt"], template.evolutionary?.exempt)))) {
+    out.push(allowed("evolutionary", now.evolutionary));
+  }
   if (now.research?.openUntil !== undefined && now.research.openUntil !== template.research?.openUntil) out.push(allowed("research.openUntil", now.research.openUntil));
   // A cap below the template's.
   const lower = (set, before, after, files) => CAPS

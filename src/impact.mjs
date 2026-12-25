@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { visit } from "unist-util-visit";
 import { readBaseline } from "./baseline.mjs";
-import { mappingOutcome, project } from "./check.mjs";
+import { baseDocuments, mappingOutcome, project } from "./check.mjs";
 import { decisionRows, pairs } from "./decisions.mjs";
 import { commitOf, inGitRepo, uncommitted } from "./git.mjs";
+import { parseMarkdown } from "./markdown.mjs";
 import { passages } from "./passages.mjs";
 import { location, ownerOf, pinGraph } from "./pin-graph.mjs";
 import { inspectPins, parsePinComment, resolvePinPath } from "./pins.mjs";
@@ -119,6 +120,36 @@ function maintenance(p, files, base) {
   return compared(items);
 }
 
+/** The files that the code pins among `pins`, as { file, pin }, name: whatever range or hash each has. */
+const codeTargets = (pins) => new Set(pins.filter(({ pin }) => pin && !pin.malformed && !pin.anchor)
+  .map(({ file, pin }) => resolvePinPath(file, pin.rawPath).path).filter((path) => path !== undefined));
+
+/**
+ * The files that a code pin named in a current document of the base and none names now, wherever the pin was and
+ * whether or not the prose changed with it. `exists` is null when the file could not be looked at. A path that is no file
+ * now and was none at the base is left out: that pin was broken, and no code lost it.
+ */
+function lastPinRemoved(p, records, files, base) {
+  if (!files) return skipped(base.degraded);
+  const current = new Set(p.currentDocs);
+  // As in check's retirement gate, a current document that a sparse checkout leaves out is not read from the index:
+  // while one is not in the working tree, whether a file lost its last code pin cannot be told from the working tree (A6).
+  const unseen = baseDocuments([...p.skipped].filter((file) => !current.has(file)), p.profile).sort();
+  if (unseen.length) {
+    const sample = unseen.slice(0, 3).join(", ") + (unseen.length > 3 ? ` (+${unseen.length - 3})` : "");
+    return skipped(`${sample} not checked out (skip-worktree)`);
+  }
+  const all = base.files();
+  const documents = baseDocuments(all, base.profile ?? p.profile);
+  const pinsOf = (list) => list.flatMap((file) => parseMarkdown(base.readListed(file)).htmlComments.map((comment) => ({ file, pin: parsePinComment(comment) })));
+  const now = codeTargets(records);
+  // A document that is as it was and still in the working tree has its pins in `records`, so only the others are read from the base.
+  const was = codeTargets(pinsOf(documents.filter((file) => files.has(file) || !current.has(file))));
+  const there = new Set(all);
+  return compared([...was].filter((file) => !now.has(file)).sort()
+    .map((file) => ({ file, exists: p.seen(p.isFile, file) ?? null })).filter(({ file, exists }) => exists !== false || there.has(file)));
+}
+
 /**
  * Computes the dependency-ordered review report for `root`, comparing against `override` or the profile's default base.
  * Throws if `profile` is invalid or `override` does not resolve.
@@ -152,6 +183,8 @@ export function impactWithChanges(root, profile, changes, override) {
     mappings: { compared: reason === null, ...(reason && { reason, baseOnly }), findings, notes },
     unregistered: whole(unregistered(p, records, files, base)),
     maintenance: whole(maintenance(p, files, base)),
+    // Unlike what was found in read files, "none names it now" cannot be proved while a folder was not read (A6).
+    lastPinRemoved: missed ? skipped(missed) : lastPinRemoved(p, records, files, base),
   };
 }
 
@@ -167,7 +200,7 @@ function grouped(pins, cycles) {
   }).sort(order);
 }
 
-export function formatImpact({ header, renames, pins, decisions, mappings, unregistered, maintenance }) {
+export function formatImpact({ header, renames, pins, decisions, mappings, unregistered, maintenance, lastPinRemoved }) {
   const { head, dirty, dirtyReason, defaultBase, comparison, mappingBases } = header;
   const lines = [`Working tree, HEAD ${head ?? "unknown"}, uncommitted changes: ${dirty === null ? "unknown" : dirty ? "yes" : "no"}${dirtyReason ? ` (${dirtyReason})` : ""}`];
   if (header.missed) lines.push(`Not everything was read: ${header.missed}`);
@@ -219,5 +252,7 @@ export function formatImpact({ header, renames, pins, decisions, mappings, unreg
     unregistered.compared ? null : unregistered.reason);
   list("7. Pins or links changed without a change in prose", maintenance, (one) =>
     `${where(one)} ${one.anchor === null ? "file root" : "#" + one.anchor}: ${one.change === "hash" ? "hash only" : "target changed"}`);
+  list("8. Last code pin removed", lastPinRemoved, ({ file, exists }) =>
+    `${file}${exists ? "" : exists === null ? " (could not be looked at)" : " (not in the working tree)"}`);
   return lines.join("\n");
 }

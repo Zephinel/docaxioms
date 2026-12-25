@@ -54,6 +54,14 @@ Under `suggestions`, `onboard` gives values for `codeExtensions`, `commands`, `p
 - The base comes only from the remote's default branch as git recorded it.
 - Code endings are only those of common languages.
 
+`suggestions` also names each description, outside `pathExempt`, that has no pin and no `codeToDocs` mapping, but names source files of the project in backticks. A name alone does not show that the document describes that file, so do not map every file that is listed. Read the document, and choose (A2, A7):
+
+- The whole document describes the code: map it in `codeToDocs`.
+- Only a passage describes it: pin the lines there.
+- The document describes no code: list it in `garden.exempt`. `onboard` lists that change for the owner.
+
+A document that names no source file in backticks, or that `pathExempt` matches, is not listed here. Once the project has source files, the check still reports an unwired description.
+
 Under `enabled beyond the template`, `onboard` lists what makes the check stricter than the template. Examples are added rules, endings and path prefixes, lower caps, and removed garden exemptions. Suggestions and enabled lines never fail, and they are not lines for a `docaxioms-allow` block. (A6, M2)
 
 `ignore` takes paths and globs from the repository root, with no `/` at the start or end and no `!` at the start. A folder leaves out everything in it. (A6)
@@ -196,6 +204,7 @@ Once the base has a usable profile, `check` also names what weakens the checks s
 - The axioms' hash changed, whatever the version.
 - Another pinned copy changed while `core.version` stays the same. `update` moves the version forward.
 - A code extension is removed, or the base's code is now ignored.
+- A rule of `commands`, `sections` or `codeToDocs`, a phrase of `evolutionary`, `projectChecks` or `research.openUntil` is removed, rewritten or lets more through (more in `exempt` or `commands[].list`, or `research.openUntil` newly set on `research` of the base). Adding patterns to `codeToDocs` or phrases to `evolutionary` is not named. This is a review aid in every mode.
 - A document is newly hidden from the checks, because `ignore` or `.gitignore` now leaves it out, or because it was in the base and is now a log. This is about an entry, a role file (such as the stage card), an agent file, a file that `init` renamed, or a document that `reachable` matches. One line names any other Markdown files that the checks newly do not read. What the base's own `.gitignore` files ignored does not count. The exclude files of this machine are not read, so write a folder to leave out into `.gitignore`.
 
 `check` also judges `history.base`, with or without a usable profile at the base. It names a value that is counted from `HEAD` or `@`, and a value other than the default `origin/main` that does not resolve. Under direct, that second check runs only once the repository has commits. Under direct this is a review aid. Under balanced or delegated it fails. (A6)
