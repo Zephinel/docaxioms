@@ -9,9 +9,10 @@
 // compares with the template in every mode, is then only reported.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { recordedIn } from "./authority.mjs";
 import {
-  agentName, baseDocuments, found, ignoredBy, ignoreMatcher, logFiles, makeMatcher, measures, exists, recordedIn, resolveTarget, semver, semverOrder, settingName,
-} from "./check.mjs";
+  agentName, baseDocuments, exists, found, ignoredBy, ignoreMatcher, logFiles, makeMatcher, measures, resolveTarget, semver, semverOrder, settingName,
+} from "./project.mjs";
 import { commitOf, git, GitError, inGitRepo, scratchRepository } from "./git.mjs";
 import { normal, touchedFiles } from "./governance.mjs";
 import { AXIOMS, CORE_SOURCE } from "./manage.mjs";

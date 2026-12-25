@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { project } from "../src/check.mjs";
+import { project } from "../src/project.mjs";
 import { governanceReport } from "../src/governance.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { invalidSettings } from "../src/profile.mjs";

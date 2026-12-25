@@ -1,10 +1,24 @@
 // Who decided a decision row, by its By cell, and what the agent may decide (mode-agreed §2, balanced-agreed §2). The
 // form of the cell is an aid and the read-time gate runs in every mode; the rest runs where the base's mode or the
 // current one is balanced or delegated. By is what the row says, not a proof (A6).
-import { found, logFiles, recordedIn, settingName } from "./check.mjs";
 import { citing, decisionRows, pairs, rewrittenRows, statusForm } from "./decisions.mjs";
 import { invalidSettings } from "./profile.mjs";
-import { baseDelegations, canonical, confirmationKey, notCompared } from "./relaxations.mjs";
+import { actualPath, found, logFiles, settingName } from "./project.mjs";
+import { baseDelegations, canonical, confirmationKey, notCompared, recorded } from "./relaxations.mjs";
+import { movingFiles } from "./steps.mjs";
+
+/**
+ * What the project's decisions record (`recorded()`), with paths compared as they are on disk and the files init
+ * renamed that are still to retire recording nothing, as onboard has it; worked out once per project.
+ */
+const recordedOnce = new WeakMap();
+export function recordedIn(p) {
+  if (!recordedOnce.has(p)) {
+    const identity = (path) => actualPath(p.root, path) ?? path;
+    recordedOnce.set(p, recorded(p, movingFiles(p), identity));
+  }
+  return recordedOnce.get(p);
+}
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const none = (notes = []) => ({ findings: [], notes, checked: 0 });

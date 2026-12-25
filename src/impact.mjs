@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { visit } from "unist-util-visit";
 import { readBaseline } from "./baseline.mjs";
-import { baseDocuments, mappingOutcome, project } from "./check.mjs";
+import { baseDocuments, mappingOutcome, project } from "./project.mjs";
 import { decisionRows, pairs } from "./decisions.mjs";
 import { commitOf, inGitRepo, uncommitted } from "./git.mjs";
 import { parseMarkdown } from "./markdown.mjs";
