@@ -2,7 +2,7 @@
 // state: everything is read from the repository each time.
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { actualPath, agentName, checkForOnboard, isSourceFile, logFiles, makeMatcher, measures, there, project, reachableFrom, realPath, why } from "./check.mjs";
+import { actualPath, agentName, checkForOnboard, descriptionWiring, isSourceFile, logFiles, makeMatcher, measures, pathNamed, there, project, reachableFrom, realPath, why } from "./check.mjs";
 import { modeTakesEffect } from "./authority.mjs";
 import { decisionRows } from "./decisions.mjs";
 import { toLf } from "./eol.mjs";
@@ -543,6 +543,22 @@ function entrySuggestions(p) {
 }
 
 /**
+ * The source files that a description names in backticks, when it has no pin and no mapping: candidates for the code it
+ * describes. A name alone does not say that, so each document gets the choice, not a line for codeToDocs. The files are
+ * those that are there, by codeExtensions or, before it is set, those that look like source code.
+ */
+function wiringSuggestions(p) {
+  const { codeExtensions, pathExempt } = p.profile;
+  const isCode = codeExtensions?.length ? (file) => codeExtensions.some((extension) => file.endsWith(extension)) : isSourceFile;
+  const sources = new Set(p.all.filter((file) => !file.endsWith(".md") && !p.inCore(file) && !p.inHistory(file) && isCode(file)));
+  const elsewhere = new RegExp(pathExempt ?? "^$");
+  return [...new Set(descriptionWiring(p).unwired)].filter((file) => !elsewhere.test(file)).sort().flatMap((file) => {
+    const named = [...new Set(p.markdown(file).inlineCodes.map(({ value }) => pathNamed(value)?.lexical))].filter((path) => sources.has(path)).sort();
+    return named.length ? [suggestion("suggest-wiring", `${file}: has no pin and is in no codeToDocs mapping, but names ${named.join(", ")}. If the whole document describes that code, map it in codeToDocs. If only a passage does, pin the lines there: <!-- pin: <file>#L<first>-L<last> -->. If it describes no code, list it in garden.exempt (a change listed for the owner to confirm)`, file)] : [];
+  });
+}
+
+/**
  * Links in current documents to a path where init put a template in place of the project's file, while that file is
  * not retired: the link does not break, so only this says to check it (A2). Markdown links in the renamed files were
  * rewritten at init; HTML links were not. The templates themselves, the log and the old rows of decisions are left out.
@@ -732,6 +748,8 @@ export async function onboard(root, given) {
     advise("suggested pathPrefixes", [["ignore"], ["core", "dir"], ["pathPrefixes"]], () => pathPrefixSuggestions(p), { needsCore: true }),
     advise("suggested base", [["history", "base"]], () => baseSuggestions(p)),
     advise("suggested entries", [...docs, ["entries"]], () => entrySuggestions(p), { needsCore: true }),
+    advise("suggested wiring", [...docs, ["core", "files"], ["log"], ["decisions", "file"], ["card", "file"], ["research"], ["entries"], ["sections"],
+      ["codeToDocs"], ["codeExtensions"], ["garden", "exempt"], ["pathExempt"]], () => wiringSuggestions(p), { needsInit: true, needsCore: true }),
     advise("links to replaced paths", [...records, ["init"], ...template], () => replacedLinkSuggestions(p, replaced), { needsInit: true, needsCore: true }),
   ].flatMap((one) => one ?? []);
   const enabled = advise("enabled beyond the template", [["codeExtensions"], ["pathPrefixes"], ["commands"], ["sections"], ["codeToDocs"],

@@ -47,6 +47,7 @@ Lists what to review after a change, from the source down, and changes no file. 
 | Mapped code changed | Documents that did not change, though `codeToDocs` maps them to code that did |
 | Changed code without a registered dependency | How many changed code files no pin or mapping covers |
 | Pins or links changed without a change in prose | Passages where only the target or hash of a pin, or the target of a link, changed |
+| Last code pin removed | Files that a code pin named at the base and no code pin names now, also when the prose changed with it. A `codeToDocs` mapping can still cover them |
 
 ## pin
 

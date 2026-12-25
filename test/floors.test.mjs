@@ -20,6 +20,8 @@ const FLOORS = {
   unread: "no other Markdown file newly goes unread, left out by ignore or git",
   core: "the core's folder, source and axioms are kept, and a pinned copy changes only with the core version",
   code: "the code the base's checks read is still read: no code extension removed, none of it ignored",
+  // Not a floor: an aid in every mode, compared with the base in the same way.
+  rules: "a rule or check that the base's profile turned on is still in docaxioms.json",
 };
 const BIN = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "docaxioms.mjs");
 const HASH = (digit) => digit.repeat(64);
@@ -87,7 +89,7 @@ test("with no change since the base, no floor names anything", async () => {
 
 test("a first onboarding has no base profile: what init wrote is no change, and floors 2, 4, 7 and 8 only say so", async () => {
   const floors = await run(() => ({ ...PROFILE, card: { file: "CURRENT.md", maxLines: 400 }, ignore: ["src"], core: { dir: "spec", files: { "AXIOMS.lock.md": HASH("a") } } }), { base: undefined });
-  for (const key of ["budgets", "coverage", "core", "code"]) {
+  for (const key of ["budgets", "coverage", "core", "code", "rules"]) {
     assert.deepEqual(floors[key].codes, [], key);
     assert.ok(floors[key].notes.some((one) => /first onboarding/.test(one) && /not a change/.test(one)), key);
   }
@@ -96,7 +98,7 @@ test("a first onboarding has no base profile: what init wrote is no change, and 
 
 test("without a base, every floor that compares only says why; a base that is not valid is unknown", async () => {
   const floors = await run(() => ({ ...PROFILE, card: { file: "CURRENT.md", maxLines: 400 } }), { git: false });
-  for (const key of ["budgets", "coverage", "hidden", "core", "code"]) {
+  for (const key of ["budgets", "coverage", "hidden", "core", "code", "rules"]) {
     assert.deepEqual(floors[key].codes, [], key);
     assert.ok(floors[key].notes.some((one) => /no commit to compare with/.test(one)), key);
   }
@@ -443,4 +445,124 @@ test("root ignore on the base leaves a nested document visible until a glob hide
   const files = { "docs/build/guide.md": "# Guide\n" };
   const out = await run(() => ({ ...base, ignore: ["build", "**/build"] }), { base, files });
   assert.deepEqual(out.hidden.codes, ["protected-ignored docs/build/guide.md"]);
+});
+
+// --- The rules and checks the base's profile turned on -------------------------------------------------------------
+
+const RULES = {
+  ...PROFILE,
+  commands: [
+    { prefix: "npm run", jsonFile: "package.json", key: "scripts", exempt: ["docs/a.md", "docs/b.md"] },
+    { prefix: "make", list: ["build", "test"] },
+  ],
+  sections: [{ cite: "S(\\d+)", files: "^src/", document: "docs/a.md", rowTables: { 1: "## 1", 2: "## 2" } }],
+  codeToDocs: [{ code: ["src/a.mjs", "src/old.mjs"], docs: ["docs/a.md", "docs/b.md"] }, { code: "src/a.mjs", docs: "README.md" }],
+  projectChecks: "checks.mjs",
+  evolutionary: { phrases: ["used to", "no longer"], exempt: "docs/log.md" },
+  research: { dir: "docs/research", items: "docs/b.md", openUntil: "## Done" },
+};
+const RULE_FILES = { "package.json": '{"scripts":{"test":"x"}}', "checks.mjs": "export default [];\n", "docs/b.md": "# B\n\n## Done\n" };
+/** What the aid names when `edit` changes the profile RULES: the start of each message, as { set, base } or { set, added }. */
+const dropped = async (edit, options = {}) => {
+  const { rules } = await run((tools) => {
+    const next = structuredClone(options.base ?? RULES);
+    edit(next, tools);
+    return next;
+  }, { base: RULES, ...options, files: { ...RULE_FILES, ...options.files } });
+  return { ...rules, lines: rules.messages.map((one) => JSON.parse(/^docaxioms\.json: (\{.*\}): /.exec(one)[1])) };
+};
+
+test("rules of the base: each one that is gone is named once, with what it was", async () => {
+  const gone = await dropped((p) => { for (const key of ["commands", "sections", "codeToDocs", "projectChecks", "evolutionary"]) delete p[key]; delete p.research.openUntil; });
+  assert.deepEqual(gone.lines, [
+    { set: "sections", base: RULES.sections[0] },
+    { set: "commands", base: RULES.commands[0] },
+    { set: "commands", base: RULES.commands[1] },
+    { set: "research.openUntil", base: "## Done" },
+    { set: "codeToDocs", base: RULES.codeToDocs[0] },
+    { set: "codeToDocs", base: { code: ["src/a.mjs"], docs: ["README.md"] } },
+    { set: "evolutionary.phrases", base: "no longer" },
+    { set: "evolutionary.phrases", base: "used to" },
+    { set: "projectChecks", base: "checks.mjs" },
+  ]);
+  assert.ok(gone.codes.every((one) => one === "rule-removed docaxioms.json"));
+  assert.equal(gone.checked, 9);
+});
+
+test("rules of the base: the same rules written in another way are no change", async () => {
+  const same = await dropped((p) => {
+    p.commands = [{ list: ["test", "build", "test"], prefix: "make", exempt: [] }, { ...p.commands[0], exempt: ["docs/b.md", "docs/a.md", "docs/b.md"] }];
+    p.sections = [{ ...p.sections[0], rowTables: { 2: "## 2", 1: "## 1" } }, p.sections[0]];
+    p.codeToDocs = [{ docs: ["README.md"], code: ["src/a.mjs", "src/a.mjs"] }, { code: ["src/old.mjs", "src/a.mjs"], docs: ["docs/b.md", "docs/a.md"] }];
+    p.evolutionary = { exempt: ["docs/log.md"], phrases: ["no longer", "used to", "no longer"] };
+  });
+  assert.deepEqual(same.messages, []);
+  const emptyTables = await dropped((p) => { p.sections[0].rowTables = {}; }, { base: { ...RULES, sections: [{ cite: "S(\\d+)", files: "^src/", document: "docs/a.md" }] } });
+  assert.deepEqual(emptyTables.messages, []);
+  // What the module of projectChecks holds is not compared, only that it is named.
+  const module = await dropped((p, { put }) => put("checks.mjs", "export default [{ name: 'x', run: () => [] }];\n"));
+  assert.deepEqual(module.messages, []);
+});
+
+test("rules of the base: a rule that only covers more, or that a wider one took in, is no change; one that lets more through or lost something is", async () => {
+  const wider = await dropped((p) => {
+    p.commands[0].exempt = ["docs/a.md"];
+    p.commands[1].list = ["build"];
+    p.codeToDocs = [{ code: ["src/a.mjs", "src/old.mjs", "lib/**"], docs: ["docs/a.md", "docs/b.md", "README.md"] }];
+    p.sections.push({ cite: "T(\\d+)", files: "^src/", document: "docs/b.md" });
+    p.evolutionary = { phrases: ["used to", "no longer", "formerly"] };
+  });
+  assert.deepEqual(wider.messages, []);
+  const allExemptionsRemoved = await dropped((p) => { delete p.commands[0].exempt; });
+  assert.deepEqual(allExemptionsRemoved.messages, []);
+  const addedRole = await dropped((p) => { p.research = { dir: "docs/research", items: "docs/b.md", openUntil: "## Done" }; },
+    { base: { ...RULES, research: undefined } });
+  assert.deepEqual(addedRole.messages, []);
+  const narrowedOpen = await dropped((p) => { p.research.openUntil = "## Done"; },
+    { base: { ...RULES, research: { dir: "docs/research", items: "docs/b.md" } } });
+  assert.deepEqual(narrowedOpen.lines, [{ set: "research.openUntil", added: "## Done" }]);
+  assert.deepEqual(narrowedOpen.codes, ["open-until-added docaxioms.json"]);
+  for (const [name, edit, set] of [
+    ["a document taken out of a mapping", (p) => { p.codeToDocs[0].docs = ["docs/a.md"]; }, "codeToDocs"],
+    ["a mapping split in two", (p) => { const [one, two] = p.codeToDocs; p.codeToDocs = [{ ...one, docs: "docs/a.md" }, { ...one, docs: "docs/b.md" }, two]; }, "codeToDocs"],
+    ["a mapping compared with another base", (p) => { p.codeToDocs[1].base = "HEAD"; }, "codeToDocs"],
+    ["a command rule that exempts more", (p) => { p.commands[0].exempt.push("docs/**"); }, "commands"],
+    ["a command rule whose list allows another command", (p) => { p.commands[1].list.push("ghost"); }, "commands"],
+    ["a command rule that switches source to an empty list", (p) => { p.commands[0] = { prefix: "npm run", list: [], exempt: p.commands[0].exempt }; }, "commands"],
+    ["a command rule that reads another key", (p) => { p.commands[0].key = "tasks"; }, "commands"],
+    ["a section rule with a narrower pattern", (p) => { p.sections[0].files = "^src/a"; }, "sections"],
+    ["another module", (p) => { p.projectChecks = "other.mjs"; }, "projectChecks"],
+    ["another end of the open items", (p) => { p.research.openUntil = "## Later"; }, "research.openUntil"],
+  ]) {
+    const { lines } = await dropped(edit);
+    assert.deepEqual(lines.map((one) => one.set), [set], name);
+    assert.ok(lines[0].base, name);
+  }
+});
+
+test("rules of the base: a phrase is compared on its own, and a further exemption from the phrases is named while one is left", async () => {
+  const one = await dropped((p) => { p.evolutionary = { phrases: ["no longer"], exempt: ["docs/log.md", "docs/a.md"] }; });
+  assert.deepEqual(one.lines, [{ set: "evolutionary.phrases", base: "used to" }, { set: "evolutionary.exempt", added: "docs/a.md" }]);
+  assert.deepEqual(one.codes, ["rule-removed docaxioms.json", "phrases-exempt-added docaxioms.json"]);
+  const none = await dropped((p) => { p.evolutionary = { phrases: [], exempt: ["docs/**"] }; });
+  assert.deepEqual(none.lines.map((line) => line.base).sort(), ["no longer", "used to"]);
+  // Without phrases at the base, the aid read nothing, and an exemption let nothing more through.
+  const fresh = await dropped((p) => { p.evolutionary = { phrases: ["x"], exempt: ["docs/**"] }; }, { base: { ...RULES, evolutionary: {} } });
+  assert.deepEqual(fresh.messages, []);
+});
+
+test("rules of the base: a setting that is not valid is not taken for one removed, and the others are still compared", async () => {
+  const half = await dropped((p) => { p.commands[0].prefix = ""; p.evolutionary.phrases = 5; delete p.projectChecks; });
+  assert.deepEqual(half.lines, [{ set: "projectChecks", base: "checks.mjs" }]);
+  assert.ok(half.notes.some((one) => /^commands, evolutionary\.phrases is not valid, so /.test(one)), half.notes.join("\n"));
+  const research = await dropped((p) => { p.research.openUntil = 5; });
+  assert.deepEqual(research.messages, []);
+  assert.ok(research.notes.some((one) => /research/.test(one) && /not valid/.test(one)));
+});
+
+test("rules of the base: with no profile at the base that can be used, it only says so", async () => {
+  const unusable = await dropped((p) => { delete p.commands; }, { files: { "docaxioms.json": "{ broken" } });
+  assert.deepEqual(unusable.messages, []);
+  assert.equal(unusable.checked, 0);
+  assert.ok(unusable.notes.some((one) => /no usable docaxioms\.json/.test(one)), unusable.notes.join("\n"));
 });

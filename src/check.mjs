@@ -17,7 +17,7 @@ import { agentFounded, byRules, byWritten, decisionsLogged, modeAuthorized, mode
 import { gardenDue } from "./garden.mjs";
 import {
   baseRefSound, budgetsKept, codeKept, coreKept, coreVersionKept, coverageKept, delegating, exemptionsKept, floorLevel, protectedLevel,
-  prepareHidden, protectedRead, rolesKept, sameBatchKept, unreadMarkdown,
+  prepareHidden, protectedRead, rolesKept, rulesKept, sameBatchKept, unreadMarkdown,
 } from "./floors.mjs";
 import { changedFiles, commitOf, git, gitPartly, inGitRepo, missedPlaces } from "./git.mjs";
 import { clash, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
@@ -193,6 +193,17 @@ export function pathsInCode(p, resolveFolder = path => path) {
     });
 }
 
+/**
+ * The path that a code span names, as { literal, lexical }: without its `#fragment`, `:line` and last `/`, and that with
+ * its `.` and `..` parts resolved. Undefined for a placeholder, which marks an example.
+ */
+export function pathNamed(text) {
+  // A placeholder anywhere, even in `#<line>`, marks an example. A `#fragment` after a name is not part of the path.
+  if (/[*<>{}…()|$]|\.\.\./.test(text)) return undefined;
+  const literal = text.replace(/(?<=[^/])#.*$/, "").replace(/(:\d+)+(-\d+)?$/, "").replace(/\/$/, "");
+  return { literal, lexical: normalize(literal).replace(/\\/g, "/") };
+}
+
 export function pathsInDocuments(p) {
   const elsewhere = new RegExp(p.profile.pathExempt ?? "^$");
   const prefixes = (p.profile.pathPrefixes ?? []).map(escape).join("|");
@@ -202,12 +213,8 @@ export function pathsInDocuments(p) {
   return searched
     .filter((file) => !elsewhere.test(file))
     .flatMap((file) => p.markdown(file).inlineCodes.flatMap(({ value: path, line }) => {
-      if (!named.test(path)) return [];
-      // A placeholder anywhere, even in `#<line>`, marks an example. A `#fragment` after a name is not part of the path.
-      if (/[*<>{}…()|$]|\.\.\./.test(path)) return [];
-      const literal = path.replace(/(?<=[^/])#.*$/, "").replace(/(:\d+)+(-\d+)?$/, "").replace(/\/$/, "");
-      const lexical = normalize(literal).replace(/\\/g, "/");
-      return [{ file, path, line, lexical, literal }];
+      const target = named.test(path) && pathNamed(path);
+      return target ? [{ file, path, line, ...target }] : [];
     }));
 }
 
@@ -702,6 +709,25 @@ export function descriptionDocs(p, extraExempt = []) {
     if (isExempt(file)) return false;
     return true;
   });
+}
+
+/**
+ * The descriptions that the wiring aid looks at (`docs`), and those of them with no pin and in no codeToDocs mapping
+ * (`unwired`). Not descriptions here: agent files at any depth, the files init renamed, the roles (descriptionDocs leaves
+ * out the rest), the entries and what garden.exempt lists (principle-agreed §2, item 3).
+ */
+export function descriptionWiring(p) {
+  const { entries = [], init, sections = [], garden, codeToDocs = [] } = p.profile;
+  const excluded = new Set([...entries, ...Object.values(init?.replaced ?? {}), ...sections.map((one) => one.document)]);
+  const exempt = makeMatcher(garden?.exempt);
+  // docs names documents, as the code-changed aid and the garden read it, not globs.
+  const mapped = new Set(codeToDocs.flatMap((mapping) => asArray(mapping.docs)));
+  const docs = descriptionDocs(p).filter((file) => !agentName(file) && !excluded.has(file) && !exempt(file));
+  const pinned = (file) => p.markdown(file).htmlComments.some((comment) => {
+    const pin = parsePinComment(comment);
+    return pin && !pin.malformed;
+  });
+  return { docs, unwired: docs.filter((file) => !mapped.has(file) && !pinned(file)) };
 }
 
 /** Every document the profile's entries lead to through links, the entries that exist included; history is not walked into. */
@@ -1453,20 +1479,8 @@ const CHECKS = [
       if (!p.code.length && !looksLikeSource.length) {
         return { findings, notes: [p.asRead("there is no source code the checks read (none at all, or all of it left out by ignore or git), so whether descriptions are wired to code was not looked at")], checked: 0 };
       }
-      // Not descriptions here: agent files at any depth, the files init renamed, the roles (descriptionDocs leaves out
-      // the rest), the entries and what garden.exempt lists (principle-agreed §2, item 3).
-      const { entries = [], init, sections = [], garden, codeToDocs = [] } = p.profile;
-      const excluded = new Set([...entries, ...Object.values(init?.replaced ?? {}), ...sections.map((one) => one.document)]);
-      const exempt = makeMatcher(garden?.exempt);
-      // docs names documents, as the code-changed aid and the garden read it, not globs.
-      const mapped = new Set(codeToDocs.flatMap((mapping) => asArray(mapping.docs)));
-      const docs = descriptionDocs(p).filter((file) => !agentName(file) && !excluded.has(file) && !exempt(file));
-      for (const file of docs) {
-        const pinned = p.markdown(file).htmlComments.some((comment) => {
-          const pin = parsePinComment(comment);
-          return pin && !pin.malformed;
-        });
-        if (pinned || mapped.has(file)) continue;
+      const { docs, unwired } = descriptionWiring(p);
+      for (const file of unwired) {
         findings.push(found("doc-unwired", `${file}: has no pin and is in no codeToDocs mapping, so no mechanical dependency is registered (this does not say it is out of date); pin the code or passage it describes, map it in codeToDocs, or list it in garden.exempt when it describes no code`, file));
       }
       // The setting codeExtensions is one thing looked at, and each description another.
@@ -1569,6 +1583,13 @@ const CHECKS = [
     axioms: "A2, M2",
     level: floorLevel,
     run: codeKept,
+  },
+
+  {
+    name: "a rule or check that the base's profile turned on is still in docaxioms.json",
+    axioms: "A2, A6, M2",
+    level: "aid",
+    run: rulesKept,
   },
 
   {

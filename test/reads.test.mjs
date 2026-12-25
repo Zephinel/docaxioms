@@ -173,7 +173,14 @@ test("what git could not read is never shown as nothing", permissions, (t) => {
     assert.match(changedFiles(root, { base: git("rev-parse", "HEAD").trim() }).missed, /src\/new/);
     assert.throws(() => read(root, ["ls-files", "--others"]), /could not read everything.*src\/new/);
     const impact = api.impact(root, PROFILE);
-    for (const column of ["unregistered", "maintenance"]) assert.match(impact[column].reason, /src\/new/, column);
+    for (const column of ["unregistered", "maintenance", "lastPinRemoved"]) assert.match(impact[column].reason, /src\/new/, column);
+    // An unread folder may hold a pin to the same file, so no pin is called the last one removed while a folder is unread.
+    put("a.md", "# A\n");
+    const dropped = api.impact(root, PROFILE);
+    assert.deepEqual(dropped.lastPinRemoved.items, []);
+    assert.equal(dropped.lastPinRemoved.compared, false);
+    assert.doesNotMatch(run("start").stdout, /Last code pin removed: /);
+    git("checkout", "-q", "--", "a.md");
     assert.equal(impact.mappings.compared, false);
     // The mapped code and document may be in what was not read.
     const unseen = api.impact(root, { ...PROFILE, codeToDocs: [{ code: "src/new/*.js", docs: "src/new/z.md" }, { code: "src/**", docs: "src/new/z.md" }] });
