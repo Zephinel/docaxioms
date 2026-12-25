@@ -89,9 +89,12 @@ A check is a **gate** when it tests the property itself and is precise. Otherwis
 | no protected document is hidden from the checks by ignore, .gitignore or log | aid / gate | An entry or other important document that is no longer read. An aid in every mode when the base has no profile yet |
 | no other Markdown file newly goes unread, left out by ignore or git | aid | Another document that is no longer read |
 | the code the base's checks read is still read: no code extension removed, none of it ignored | aid / gate | Code that the checks no longer read |
+| a rule or check that the base's profile turned on is still in docaxioms.json | aid | A rule of `commands`, `sections` or `codeToDocs`, a phrase of `evolutionary`, or the value of `projectChecks` or `research.openUntil`, that was removed or rewritten, or that lets more through (more in `exempt` or `commands[].list`, or `research.openUntil` newly set on `research` of the base). Adding patterns to `codeToDocs`, phrases to `evolutionary`, or fewer exemptions or allowed commands is not listed |
 | under balanced or delegated mode, a relaxation the agent records does not come in the change that edits what it lets through | aid / gate | A looser setting that the agent recorded, together with an edit that it lets through |
 
-`--require-base` adds one more gate: every check that compares with a base had one. Nothing here finds every loosened setting. A mapping, a command rule or a check of your own can be removed without a report.
+`--require-base` adds one more gate: every check that compares with a base had one.
+
+Nothing here finds every loosened setting. The checks compare what the profile says. They do not see an edit inside the module that `projectChecks` names, or a change to a setting of your own (`x-…`). If a rule was rewritten, the aid prints the old rule, and you judge whether the new one covers less. `onboard` lists each setting that changed since the base, except added code extensions.
 
 ## JSON
 

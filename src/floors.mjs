@@ -13,10 +13,10 @@ import {
   agentName, baseDocuments, found, ignoredBy, ignoreMatcher, logFiles, makeMatcher, measures, exists, recordedIn, resolveTarget, semver, semverOrder, settingName,
 } from "./check.mjs";
 import { commitOf, git, GitError, inGitRepo, scratchRepository } from "./git.mjs";
-import { touchedFiles } from "./governance.mjs";
+import { normal, touchedFiles } from "./governance.mjs";
 import { AXIOMS, CORE_SOURCE } from "./manage.mjs";
 import { isAddress, parseMarkdown } from "./markdown.mjs";
-import { invalidSettings } from "./profile.mjs";
+import { invalidSettings, SCHEMA } from "./profile.mjs";
 import { canonical, confirmationKey, differences, looserBudgets, looserCaps, notCompared, baseline as templateOf } from "./relaxations.mjs";
 
 const PROFILE = "docaxioms.json";
@@ -313,6 +313,64 @@ export function codeKept(p) {
     findings.push(found("code-ignored", `${PROFILE}: ignore now leaves out ${hidden.length} code ${hidden.length === 1 ? "file" : "files"} the base's checks read (${sample(hidden)}); ${meant(p)}`, PROFILE));
   }
   return { findings, notes, checked: 1 + code.length };
+}
+
+// How a list field inside a rule may change without letting more through:
+// - WIDENS: monitored patterns; adding patterns only checks more.
+// - EXEMPTIONS: optional globs (absent means none); removing patterns only exempts less.
+// - ALLOWLISTS: explicit list sources (absent means another source); removing names only allows less.
+// Every other field, list or not, must stay as it was after normal() (A6).
+const RULE_WIDENS = new Set(["codeToDocs.code", "codeToDocs.docs"]);
+const RULE_EXEMPTIONS = new Set(["commands.exempt"]);
+const RULE_ALLOWLISTS = new Set(["commands.list"]);
+
+/**
+ * Whether the rule `now` still holds all of the rule `was`, under the monotonicity declared for `set`'s fields.
+ */
+const holds = (set, was, now) => (typeof was !== "object" ? was === now : Object.keys({ ...was, ...now }).every((key) => {
+  const [before, after] = [was[key], now[key]];
+  const field = `${set}.${key}`;
+  if (RULE_WIDENS.has(field)) return Array.isArray(before) && Array.isArray(after) && before.every((one) => after.includes(one));
+  if (RULE_EXEMPTIONS.has(field)) return list(after).every((one) => list(before).includes(one));
+  if (RULE_ALLOWLISTS.has(field)) return Array.isArray(before) === Array.isArray(after) && list(after).every((one) => list(before).includes(one));
+  return canonical(before) === canonical(after);
+}));
+
+/**
+ * Not a floor: an aid in every mode. Each rule and check that the base's profile turned on is still there, whole, alone
+ * or in a wider rule. These are the settings the comparison with the template leaves out (`notCompared`), so that no
+ * other check sees one go, less the core and the code extensions, which floors 7 and 8 hold. It compares what the
+ * profile says: not what a pattern matches, nor what the module of projectChecks holds. One that is not valid is not
+ * compared, and the others are.
+ */
+export function rulesKept(p) {
+  const { done, notes, was } = against(p, [], "each rule and check the base's profile turned on");
+  if (done) return done;
+  const paths = Object.entries(SCHEMA)
+    .flatMap(([key, shape]) => (typeof shape === "object" && !Array.isArray(shape) ? Object.keys(shape).map((field) => [key, field]) : [[key]]))
+    .filter((path) => notCompared(path) && path[0] !== "core" && path[0] !== "codeExtensions");
+  const unknown = [...new Set(paths.flatMap((path) => p.unknown(path)).map(settingName))];
+  if (unknown.length) notes.push(`${unknown.join(", ")} is not valid, so whether it still has what the base's profile turned on was not compared`);
+  let checked = 0;
+  const findings = paths.filter((path) => !p.unknown(path).length).flatMap((path) => {
+    const set = path.join(".");
+    const [before, after] = [was, p.profile].map((profile) => list(normal(path, at(profile, path))));
+    if (set === "evolutionary.exempt") {
+      // An exemption lets something through only while there are phrases to look for, at the base and now.
+      if (![was, p.profile].every((profile) => profile.evolutionary?.phrases?.length)) return [];
+      return after.filter((one) => !before.includes(one)).map((one) => found("phrases-exempt-added",
+        `${PROFILE}: ${JSON.stringify({ set, added: one })}: the base's profile looked for the phrases of evolutionary there too; ${MEANT}`, PROFILE));
+    }
+    if (set === "research.openUntil" && was.research && !before.length && after.length) {
+      checked += 1;
+      return [found("open-until-added",
+        `${PROFILE}: ${JSON.stringify({ set, added: after[0] })}: the base's profile read all of ${was.research.items} as open items, and ${PROFILE} stops at ${JSON.stringify(after[0])}; ${MEANT}`, PROFILE)];
+    }
+    checked += before.length;
+    return before.filter((one) => !after.some((other) => holds(set, one, other))).map((one) => found("rule-removed",
+      `${PROFILE}: ${JSON.stringify({ set, base: one })}: the base's profile has this, and ${PROFILE} no longer holds all of it: it was removed, rewritten or lets more through; ${MEANT}`, PROFILE));
+  });
+  return { findings, notes, checked };
 }
 
 /**
