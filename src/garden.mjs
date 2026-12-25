@@ -3,7 +3,7 @@
 // and codeToDocs mappings so a fresh reader or agent can run a structured fact-check audit.
 import { resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { descriptionDocs, found, lineCount, logFiles, mappedChanges, project, settingName, why } from "./check.mjs";
+import { descriptionDocs, found, lineCount, logFiles, mappedChanges, project, settingName, why } from "./project.mjs";
 import { toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { parsePinComment } from "./pins.mjs";

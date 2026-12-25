@@ -6,7 +6,7 @@
 import { accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { modeAuthorized } from "./authority.mjs";
-import { project } from "./check.mjs";
+import { project } from "./project.mjs";
 import { git, inGitRepo } from "./git.mjs";
 
 export const HOOKS = ["pre-commit", "pre-push"];

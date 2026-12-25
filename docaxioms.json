@@ -52,7 +52,11 @@
       ]
     },
     {
-      "code": "src/check.mjs",
+      "code": [
+        "src/check.mjs",
+        "src/project.mjs",
+        "src/steps.mjs"
+      ],
       "docs": [
         "docs/checks.md"
       ]

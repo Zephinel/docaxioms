@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { check, project, resolveTarget } from "../src/check.mjs";
+import { check } from "../src/check.mjs";
+import { project, resolveTarget } from "../src/project.mjs";
 import { isAddress, parseMarkdown } from "../src/markdown.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));

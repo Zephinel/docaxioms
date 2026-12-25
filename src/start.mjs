@@ -1,7 +1,7 @@
 import { toString } from "mdast-util-to-string";
 import { visit } from "unist-util-visit";
 import { findBase } from "./baseline.mjs";
-import { lineCount, openItems, projectFiles } from "./check.mjs";
+import { lineCount, openItems, projectFiles } from "./project.mjs";
 import { toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo, uncommitted } from "./git.mjs";
 import { impactWithChanges } from "./impact.mjs";

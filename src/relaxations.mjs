@@ -1,7 +1,7 @@
 // What a profile allows that the template it started from does not, and which of it the project's decisions record.
 // One difference is one line of JSON. A change to the project's value needs a new confirmation.
 // This only reads what the repository says: it cannot tell who approved anything.
-import { baseDocuments, resolveTarget } from "./check.mjs";
+import { baseDocuments, resolveTarget } from "./project.mjs";
 import { citing, decisionRows, pairs } from "./decisions.mjs";
 import { docsFolder, templateProfile } from "./manage.mjs";
 import { isAddress, parseMarkdown } from "./markdown.mjs";

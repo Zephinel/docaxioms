@@ -6,7 +6,7 @@ import { chmodSync, closeSync, copyFileSync, lstatSync, mkdirSync, openSync, rea
 import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeString } from "micromark-util-decode-string";
-import { exists, projectFiles, resolveTarget, there } from "./check.mjs";
+import { exists, projectFiles, resolveTarget, there } from "./project.mjs";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo, uncommitted } from "./git.mjs";
 import { isAddress, rewriteDestinations } from "./markdown.mjs";
