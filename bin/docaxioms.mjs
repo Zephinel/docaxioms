@@ -18,6 +18,10 @@ import { formatStart, start } from "../src/start.mjs";
 
 const USAGE = formatUsage();
 
+const writeStdout = (chunk) => new Promise((resolveWrite, rejectWrite) => {
+  process.stdout.write(chunk, (error) => (error ? rejectWrite(error) : resolveWrite()));
+});
+
 function loadProfile(root, { strict = false } = {}) {
   const file = join(root, "docaxioms.json");
   if (!exists(file)) throw new Error(`${file} does not exist (run docaxioms init <project>, or pass --root <dir>)`);
@@ -46,11 +50,8 @@ try {
   }
 
   if (command === "completion") {
-    process.stdout.write(completionScript(positionals[0]));
-    process.exit(0);
-  }
-
-  if (command === "check") {
+    await writeStdout(completionScript(positionals[0]));
+  } else if (command === "check") {
     const root = resolve(values.root);
     if (values.hook) {
       await agentCheck(root);
@@ -167,7 +168,7 @@ try {
   if (command === "onboard") {
     if (values.guide) {
       if (values.root !== undefined) throw new Error("pass --guide or --root <dir>, not both: the guide is the same for every project");
-      process.stdout.write(onboardingGuide());
+      await writeStdout(onboardingGuide());
       process.exit(0);
     }
     const root = resolve(values.root ?? ".");
@@ -244,7 +245,7 @@ try {
       if (values.root !== undefined || values.git || values.agent.length > 0 || values.interactive) {
         throw new Error("pass --print <agent> alone: it cannot be combined with --root, --git, --agent or -i");
       }
-      process.stdout.write(agentHookContent(values.print));
+      await writeStdout(agentHookContent(values.print));
       process.exit(0);
     }
     if (values.interactive && (values.git || values.agent.length > 0)) {

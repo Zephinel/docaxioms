@@ -1,12 +1,12 @@
 // Interactive terminal prompts rendered in a rail layout (`◆`, `◇`, `│`, `└`) on real TTYs and injected streams.
-import { emitKeypressEvents } from "node:readline";
+import { createInterface, emitKeypressEvents } from "node:readline";
 
 /** The prompt stopped before every answer was in: Ctrl-C / Esc exits 130, input that ended exits 1. */
 export class Stopped extends Error {
-  constructor(interrupted, what = "init") {
+  constructor(interrupted, what = "init", key) {
     super(
       interrupted
-        ? `${what} stopped at Ctrl-C; nothing was written`
+        ? `${what} stopped at ${key ?? "Ctrl-C"}; nothing was written`
         : `the input ended before ${what} had its answers; nothing was written`,
     );
     this.exitCode = interrupted ? 130 : 1;
@@ -192,7 +192,7 @@ export async function singleSelect(
     onKey(str, key, { resolve, reject }) {
       if (key?.ctrl && key.name === "c") return reject(new Stopped(true, what));
       if (key?.ctrl && key.name === "d") return reject(new Stopped(false, what));
-      if (key?.name === "escape") return reject(new Stopped(true, what));
+      if (key?.name === "escape") return reject(new Stopped(true, what, "Esc"));
       if (key?.name === "up" || (key?.ctrl && key.name === "p") || (!key?.ctrl && !key?.meta && str === "k")) {
         index = (index - 1 + items.length) % items.length;
         renderer.render(buildFrame());
@@ -220,6 +220,97 @@ export async function singleSelect(
   });
 }
 
+async function dumbMultiSelect({ title, foundLabel, items, selected, what }, { input, output }) {
+  if (foundLabel) output.write(`Found ${items.length} ${foundLabel}\n`);
+  output.write(`${title}\n`);
+  for (const [index, item] of items.entries()) {
+    const mark = selected.has(item.value) ? "[x]" : "[ ]";
+    const badge = item.badge ? ` ${item.badge}` : "";
+    output.write(`${index + 1}. ${mark} ${item.label}${badge}\n`);
+    if (item.description) {
+      output.write(`${item.description.replace(/^/gm, "   ")}\n`);
+    }
+  }
+  const currentNames = items.filter((item) => selected.has(item.value)).map((item) => item.label);
+  output.write(`Current selection: ${currentNames.length ? currentNames.join(", ") : "none"}\n`);
+
+  const readLine = (promptText) => {
+    if (input.readableEnded) return Promise.reject(new Stopped(false, what));
+    return new Promise((resolve, reject) => {
+      const rl = createInterface({ input, output, terminal: false });
+      let settled = false;
+      const finish = (settle) => {
+        if (settled) return;
+        settled = true;
+        process.off("SIGINT", signal);
+        rl.close();
+        settle();
+      };
+      const interrupt = () => finish(() => reject(new Stopped(true, what)));
+      const signal = () => {
+        output.write("\n");
+        interrupt();
+      };
+      process.once("SIGINT", signal);
+      rl.on("line", (text) => {
+        if (input.readableEnded) return finish(() => reject(new Stopped(false, what)));
+        finish(() => resolve(text));
+      });
+      rl.on("SIGINT", interrupt);
+      rl.on("close", () => finish(() => reject(new Stopped(false, what))));
+      rl.setPrompt(promptText);
+      rl.prompt();
+    });
+  };
+
+  const validNames = items.map((item) => item.label).join(", ");
+  const promptText = `Select 1-${items.length} or names (comma-separated), all, none, or Enter to keep current: `;
+  const findItem = (token) => {
+    if (/^\d+$/.test(token)) {
+      const idx = Number(token) - 1;
+      if (idx >= 0 && idx < items.length) return items[idx];
+      return undefined;
+    }
+    const lower = token.toLowerCase();
+    return items.find((item) => String(item.value).toLowerCase() === lower || item.label.toLowerCase() === lower);
+  };
+
+  for (;;) {
+    const raw = (await readLine(promptText)).trim();
+    if (raw === "") {
+      return items.filter((item) => selected.has(item.value)).map((item) => item.value);
+    }
+    const lower = raw.toLowerCase();
+    if (lower === "all") return items.map((item) => item.value);
+    if (lower === "none") return [];
+
+    let parts;
+    if (raw.includes(",")) {
+      parts = raw.split(",").map((part) => part.trim()).filter(Boolean);
+    } else if (findItem(raw)) {
+      parts = [raw];
+    } else {
+      parts = raw.split(/\s+/).filter(Boolean);
+    }
+
+    const chosen = new Set();
+    let bad = null;
+    for (const part of parts) {
+      const match = findItem(part);
+      if (match) {
+        chosen.add(match.value);
+      } else {
+        bad = part;
+        break;
+      }
+    }
+    if (!bad && chosen.size > 0) {
+      return items.filter((item) => chosen.has(item.value)).map((item) => item.value);
+    }
+    output.write(`"${bad ?? raw}" is not one of 1-${items.length}, ${validNames}, all, or none\n`);
+  }
+}
+
 /**
  * Interactive searchable multi-select rail menu matching `macraft skills setup`:
  * `Search: <query>█`, `Select All (<selected>/<total>)` (`●`/`◐`/`○`), divider, viewport scrolling,
@@ -244,6 +335,9 @@ export async function searchMultiSelect(
 
   const items = normalizeOptions(options);
   const selected = new Set(initialSelected);
+  if (env.TERM === "dumb") {
+    return dumbMultiSelect({ title, foundLabel, items, selected, what }, { input, output });
+  }
   let query = "";
   let cursor = 0;
   let scrollOffset = 0;
@@ -371,7 +465,7 @@ export async function searchMultiSelect(
           renderer.render(buildFrame());
           return;
         }
-        return reject(new Stopped(true, what));
+        return reject(new Stopped(true, what, "Esc"));
       }
       if (key?.ctrl && key.name === "u") {
         query = "";
@@ -460,12 +554,18 @@ function runKeyLoop({ input, output, what, onStart, onResize, onKey }) {
     let settled = false;
 
     const cleanup = () => {
-      input.off("keypress", handleKey);
-      input.off("end", handleEnd);
-      input.off("close", handleEnd);
-      output?.off?.("resize", handleResize);
-      if (canRaw) input.setRawMode(wasRaw);
-      if (hideCursor) output.write("\x1b[?25h");
+      try {
+        input.off("keypress", handleKey);
+        input.off("end", handleEnd);
+        input.off("close", handleEnd);
+        output?.off?.("resize", handleResize);
+      } catch { /* ignore listener cleanup errors */ }
+      try {
+        if (canRaw) input.setRawMode(wasRaw);
+      } catch { /* ignore raw mode restore errors */ }
+      try {
+        if (hideCursor) output.write("\x1b[?25h");
+      } catch { /* ignore cursor restore errors */ }
     };
 
     const finishResolve = (value) => {
@@ -498,7 +598,12 @@ function runKeyLoop({ input, output, what, onStart, onResize, onKey }) {
     };
 
     const handleResize = () => {
-      if (!settled) onResize?.();
+      if (settled) return;
+      try {
+        onResize?.();
+      } catch (error) {
+        finishReject(error);
+      }
     };
 
     try {

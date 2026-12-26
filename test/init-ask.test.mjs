@@ -12,7 +12,7 @@ import { stripVTControlCharacters } from "node:util";
 import { ABOUT, DOCS_QUESTION, DOCS_QUESTION_NO_DEFAULT, MODE_QUESTION, Stopped, ask, docsCompleter, initAnswers } from "../src/ask.mjs";
 import { check } from "../src/check.mjs";
 import { init } from "../src/manage.mjs";
-import { searchMultiSelect } from "../src/tui.mjs";
+import { searchMultiSelect, singleSelect } from "../src/tui.mjs";
 
 // A question that is never answered fails the test instead of hanging it.
 const LIMIT = { timeout: 20000 };
@@ -319,14 +319,120 @@ test("searchMultiSelect supports search filtering, Select All, space, ctrl+a, sc
   assert.deepEqual(await picked, ["claude", "codex", "opencode"]);
   assert.match(term.shown(), /◇  Choose coding agents to configure\n│  Claude Code, Codex, opencode\n/);
 
-  // Escape with empty query and Ctrl-C exit 130; Ctrl-D exits 1
-  for (const [key, interrupted] of [[ESC, true], [CTRL_C, true], [CTRL_D, false]]) {
+  // Escape with empty query and Ctrl-C exit 130 (with distinct messages); Ctrl-D exits 1
+  for (const [key, interrupted, msgPattern] of [
+    [ESC, true, /stopped at Esc/],
+    [CTRL_C, true, /stopped at Ctrl-C/],
+    [CTRL_D, false, /input ended/],
+  ]) {
     const t2 = terminal();
     const res = settled(searchMultiSelect({ title: "Pick", options, what: "hooks" }, t2.io));
     await t2.until("Select All (0/5)");
     t2.input.write(key);
-    assert.ok(ended((await res).error, interrupted), JSON.stringify(key));
+    const { error } = await res;
+    assert.ok(ended(error, interrupted), JSON.stringify(key));
+    assert.match(error.message, msgPattern, JSON.stringify(key));
   }
+});
+
+test("searchMultiSelect supports TERM=dumb line-based selection with numbers, names, all, none, Enter, and signals", LIMIT, async () => {
+  const options = [
+    { value: "claude", name: "Claude Code", badge: "(new file)", description: "Claude hooks." },
+    { value: "codex", name: "Codex", badge: "(new file)", description: "Codex hooks." },
+    { value: "opencode", name: "opencode", badge: "(new file)", description: "opencode plugin." },
+  ];
+
+  // Re-prompt on invalid input, then select by number and name.
+  const t1 = terminal({ env: { TERM: "dumb" } });
+  const p1 = searchMultiSelect({ title: "Select hooks", foundLabel: "targets", options, initialSelected: ["claude"], what: "hooks" }, t1.io);
+  await t1.until("Enter to keep current:");
+  assert.match(t1.shown(), /Found 3 targets/);
+  assert.match(t1.shown(), /1\. \[x\] Claude Code \(new file\)/);
+  assert.match(t1.shown(), /Current selection: Claude Code/);
+  t1.input.write("99\n");
+  await t1.until("is not one of");
+  t1.input.write("Codex, 3\n");
+  assert.deepEqual(await p1, ["codex", "opencode"]);
+  assert.doesNotMatch(t1.raw(), /\x1b/);
+
+  // Empty Enter keeps initial selection; "all" selects everything; "none" clears; label with spaces works.
+  for (const [typed, expected] of [
+    ["\n", ["claude"]],
+    ["all\n", ["claude", "codex", "opencode"]],
+    ["none\n", []],
+    ["Claude Code, opencode\n", ["claude", "opencode"]],
+  ]) {
+    const t = terminal({ env: { TERM: "dumb" } });
+    const p = searchMultiSelect({ title: "Pick", options, initialSelected: ["claude"], what: "hooks" }, t.io);
+    await t.until("Enter to keep current:");
+    t.input.write(typed);
+    assert.deepEqual(await p, expected, JSON.stringify(typed));
+    assert.doesNotMatch(t.raw(), /\x1b/);
+  }
+
+  // SIGINT exits 130 and removes listener; EOF exits 1.
+  const tSig = terminal({ env: { TERM: "dumb" } });
+  const pSig = settled(searchMultiSelect({ title: "Pick", options, what: "hooks" }, tSig.io));
+  await tSig.until("Enter to keep current:");
+  process.emit("SIGINT");
+  assert.ok(ended((await pSig).error, true));
+  assert.equal(process.listenerCount("SIGINT"), 0);
+
+  const tEof = terminal({ env: { TERM: "dumb" } });
+  const pEof = settled(searchMultiSelect({ title: "Pick", options, what: "hooks" }, tEof.io));
+  await tEof.until("Enter to keep current:");
+  tEof.input.end();
+  assert.ok(ended((await pEof).error, false));
+});
+
+test("tui.mjs cleans up on resize errors, isolates cleanup failures, and distinguishes Esc from Ctrl-C", LIMIT, async () => {
+  // 1. Esc in singleSelect reports Esc rather than Ctrl-C.
+  const tEsc = terminal();
+  const pEsc = settled(singleSelect({ title: "Pick", options: [{ value: "a", name: "a" }], what: "init" }, tEsc.io));
+  await tEsc.until("> ● a");
+  tEsc.input.write(ESC);
+  const escRes = await pEsc;
+  assert.ok(ended(escRes.error, true));
+  assert.match(escRes.error.message, /stopped at Esc/);
+
+  // 2. Error thrown during resize redraw restores raw mode, cursor, and rejects cleanly.
+  const input1 = new PassThrough();
+  const output1 = new PassThrough();
+  input1.isTTY = true;
+  output1.isTTY = true;
+  let rawState = false;
+  input1.setRawMode = (flag) => { rawState = flag; };
+  let writes1 = 0;
+  const chunks1 = [];
+  output1.write = (chunk) => {
+    chunks1.push(String(chunk));
+    writes1 += 1;
+    // Write 1 = hide cursor, Write 2 = initial render, Write 3 = resize render (fail it!).
+    if (writes1 === 3) throw new Error("resize write failed");
+    return true;
+  };
+  const pResize = settled(singleSelect({ title: "Pick", options: [{ value: "a", name: "a" }] }, { input: input1, output: output1, env: {} }));
+  assert.equal(rawState, true);
+  output1.emit("resize");
+  const resizeRes = await pResize;
+  assert.match(resizeRes.error?.message ?? "", /resize write failed/);
+  assert.equal(rawState, false);
+  assert.ok(chunks1.includes("\x1b[?25h"), "cursor must be restored after resize error");
+
+  // 3. Error thrown by setRawMode during cleanup still restores cursor and settles the Promise.
+  const input2 = new PassThrough();
+  const output2 = new PassThrough();
+  input2.isTTY = true;
+  output2.isTTY = true;
+  const chunks2 = [];
+  output2.write = (chunk) => { chunks2.push(String(chunk)); return true; };
+  input2.setRawMode = (flag) => {
+    if (!flag) throw new Error("raw mode restore EIO");
+  };
+  const pCleanup = singleSelect({ title: "Pick", options: [{ value: "a", name: "a" }] }, { input: input2, output: output2, env: {} });
+  input2.write("\r");
+  assert.equal(await pCleanup, "a");
+  assert.ok(chunks2.includes("\x1b[?25h"), "cursor must still be restored if setRawMode throws");
 });
 
 inProject("docsCompleter completes real subdirectories, skips .git, node_modules, symlinks, hidden and core, and allows browsing core ancestors", async ({ root, at }) => {
@@ -377,6 +483,17 @@ inProject("docsCompleter completes real subdirectories, skips .git, node_modules
   await term.until("doc/dev");
   term.input.write("\r");
   assert.deepEqual(await ans, { docs: "doc/dev" });
+
+  // Unsearchable intermediate directory (EACCES) returns empty completions without throwing.
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    mkdirSync(at("locked/sub"), { recursive: true });
+    chmodSync(at("locked"), 0o000);
+    try {
+      assert.deepEqual(completeDefault("locked/sub/"), [[], "locked/sub/"]);
+    } finally {
+      chmodSync(at("locked"), 0o755);
+    }
+  }
 });
 
 inProject("invalid typed folder prints reason and re-prompts in-place on both TTY and TERM=dumb", async ({ root, at }) => {
@@ -437,6 +554,33 @@ inProject("--core docs at an interactive terminal asks for another documents fol
     assert.equal(t2.shown(), "");
     assert.deepEqual(said, []);
   }
+});
+
+inProject("interactive init detects docs/*.project.md rename collisions before accepting docs/ and succeeds with another folder", async ({ root, at }) => {
+  mkdirSync(at("docs"), { recursive: true });
+  writeFileSync(at("docs/README.md"), "# Existing docs\n");
+  writeFileSync(at("docs/README.project.md"), "# Previous backup\n");
+
+  const term = terminal();
+  const res = initAnswers(root, {}, { terminal: true, io: term.io, say: () => {} });
+  await term.until("Suits:");
+  term.input.write("\r");
+  await term.until(DOCS_QUESTION_NO_DEFAULT);
+  assert.match(term.shown(), /default docs\/ is unavailable/);
+  assert.match(term.shown(), /docs\/README\.project\.md already exists/);
+
+  // Pressing Enter on the unavailable default is refused in-place; entering `manual` succeeds.
+  term.input.write("\r");
+  await term.until("enter another folder");
+  term.input.write("manual\r");
+  const answers = await res;
+  assert.deepEqual(answers, { mode: "direct", docs: "manual", core: "docaxioms" });
+
+  // Running init with the chosen folder succeeds and leaves both existing docs/ files untouched.
+  init(root, "c1", answers);
+  assert.equal(readFileSync(at("docs/README.md"), "utf8"), "# Existing docs\n");
+  assert.equal(readFileSync(at("docs/README.project.md"), "utf8"), "# Previous backup\n");
+  assert.equal(existsSync(at("manual/README.md")), true);
 });
 
 inProject("init refuses before any question, and asks only for what no flag names", async ({ root, at }) => {

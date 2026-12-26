@@ -34,11 +34,11 @@ export const COMMANDS = [
     maxPositionals: 0,
     options: {
       root: ROOT_OPTION,
-      report: { type: "boolean", default: false, description: "Exit 0 on findings; still exits 1 if a check could not run" },
-      "strict-aids": { type: "boolean", default: false, description: "Also exit 1 when a review aid has findings" },
-      "require-base": { type: "boolean", default: false, description: "Also exit 1 when a comparison base commit is missing" },
-      json: { type: "boolean", default: false, description: "Print check results as JSON" },
-      hook: { type: "boolean", default: false, description: "Run as an agent end-of-turn hook" },
+      report: { type: "boolean", default: false, conflicts: ["hook"], description: "Exit 0 on findings; still exits 1 if a check could not run" },
+      "strict-aids": { type: "boolean", default: false, conflicts: ["hook"], description: "Also exit 1 when a review aid has findings" },
+      "require-base": { type: "boolean", default: false, conflicts: ["hook"], description: "Also exit 1 when a comparison base commit is missing" },
+      json: { type: "boolean", default: false, conflicts: ["hook"], description: "Print check results as JSON" },
+      hook: { type: "boolean", default: false, conflicts: ["report", "strict-aids", "require-base", "json"], description: "Run as an agent end-of-turn hook" },
       help: HELP_OPTION,
     },
   },
@@ -51,10 +51,10 @@ export const COMMANDS = [
     minPositionals: 1,
     maxPositionals: 1,
     positionalArg: "<doc>",
-    positionalKind: "doc",
+    positionalKind: "project-doc",
     options: {
       root: ROOT_OPTION,
-      successor: { type: "string", arg: "<doc[#anchor]>", kind: "doc", description: "Document (and optional anchor) that replaces this one" },
+      successor: { type: "string", arg: "<doc[#anchor]>", kind: "project-doc", description: "Document (and optional anchor) that replaces this one" },
       note: { type: "string", arg: "<text>", description: "One-line note saying where the present is described" },
       status: { type: "string", arg: "<text>", description: "Replacement text for an open research status line" },
       apply: { type: "string", arg: "<digest>", description: "Preview digest confirming the retirement edits" },
@@ -76,8 +76,8 @@ export const COMMANDS = [
       root: ROOT_OPTION,
       relocate: { type: "boolean", default: false, description: "Update shifted line numbers or renamed headings without altering hashes" },
       write: { type: "boolean", default: false, description: "Write pin updates for the given scope" },
-      file: { type: "string", multiple: true, default: [], arg: "<doc>", kind: "doc", description: "Refresh every pin in this document (repeatable)" },
-      pin: { type: "string", multiple: true, default: [], arg: "<doc>:<line>", kind: "doc", description: "Refresh every pin on this document line (repeatable)" },
+      file: { type: "string", multiple: true, default: [], arg: "<doc>", kind: "project-doc", description: "Refresh every pin in this document (repeatable)" },
+      pin: { type: "string", multiple: true, default: [], arg: "<doc>:<line>", kind: "project-doc", description: "Refresh every pin on this document line (repeatable)" },
       all: { type: "boolean", default: false, description: "Fill in missing hashes on new pins" },
       help: HELP_OPTION,
     },
@@ -137,8 +137,8 @@ export const COMMANDS = [
     positionalKind: "dir",
     options: {
       mode: { type: "string", arg: "<mode>", choices: MODES, description: "Autonomy mode: direct, balanced or delegated" },
-      docs: { type: "string", arg: "<folder>", kind: "dir", description: "Documents folder inside the project (default: docs)" },
-      core: { type: "string", arg: "<folder>", kind: "dir", description: "Pinned rules folder inside the project (default: docaxioms)" },
+      docs: { type: "string", arg: "<folder>", kind: "project-dir", description: "Documents folder inside the project (default: docs)" },
+      core: { type: "string", arg: "<folder>", kind: "project-dir", description: "Pinned rules folder inside the project (default: docaxioms)" },
       defaults: { type: "boolean", short: "d", default: false, description: "Take direct and docs/ without asking" },
       help: HELP_OPTION,
     },
@@ -291,6 +291,10 @@ export function parseCommand(name, args) {
   const { values, positionals } = parsed;
   if (values.help) return { help: true, values, positionals };
 
+  if (name === "check" && values.hook && (values.report || values["strict-aids"] || values["require-base"] || values.json)) {
+    throw new Error("--hook cannot be combined with --report, --strict-aids, --require-base or --json");
+  }
+
   if (positionals.length < spec.minPositionals) {
     throw commandUsageError(spec, spec.positionalArg ? `missing required argument ${spec.positionalArg}` : undefined);
   }
@@ -314,6 +318,8 @@ const fishEscapeSingle = (text) => text.replace(/\\/g, "\\\\").replace(/'/g, "\\
 function zshActionFor(opt) {
   if (opt.choices?.length) return `:(${opt.choices.join(" ")})`;
   if (opt.kind === "dir") return ":_files -/";
+  if (opt.kind === "project-dir") return ":_docaxioms_project_dirs";
+  if (opt.kind === "project-doc") return ":_docaxioms_project_docs";
   if (opt.kind === "doc") return ':_files -g "*.md"';
   return ": ";
 }
@@ -324,15 +330,19 @@ function zshOptionSpecs(spec) {
     const desc = zshDesc(opt.description ?? optName);
     const repeat = opt.multiple ? "*" : "";
     const arg = opt.type === "string" ? `:${zshDesc((opt.arg ?? optName).replace(/[<>]/g, ""))}${zshActionFor(opt)}` : "";
+    const conflictFlags = (opt.conflicts ?? []).map((c) => `--${c}`);
     if (opt.short) {
       if (repeat) {
-        lines.push(`'${repeat}-${opt.short}[${desc}]${arg}'`);
-        lines.push(`'${repeat}--${optName}[${desc}]${arg}'`);
+        const excl = conflictFlags.length ? `(${conflictFlags.join(" ")})` : "";
+        lines.push(`'${excl}${repeat}-${opt.short}[${desc}]${arg}'`);
+        lines.push(`'${excl}${repeat}--${optName}[${desc}]${arg}'`);
       } else {
-        lines.push(`'(-${opt.short} --${optName})'{-${opt.short},--${optName}}'[${desc}]${arg}'`);
+        const excl = [`-${opt.short}`, `--${optName}`, ...conflictFlags].join(" ");
+        lines.push(`'(${excl})'{-${opt.short},--${optName}}'[${desc}]${arg}'`);
       }
     } else {
-      lines.push(`'${repeat}--${optName}[${desc}]${arg}'`);
+      const excl = conflictFlags.length ? `(${conflictFlags.join(" ")})` : "";
+      lines.push(`'${excl}${repeat}--${optName}[${desc}]${arg}'`);
     }
   }
   if (spec.maxPositionals > 0) {
@@ -341,6 +351,10 @@ function zshOptionSpecs(spec) {
       lines.push(`'1:${posLabel}:(${spec.positionalChoices.join(" ")})'`);
     } else if (spec.positionalKind === "dir") {
       lines.push(`'1:${posLabel}:_files -/'`);
+    } else if (spec.positionalKind === "project-dir") {
+      lines.push(`'1:${posLabel}:_docaxioms_project_dirs'`);
+    } else if (spec.positionalKind === "project-doc") {
+      lines.push(`'1:${posLabel}:_docaxioms_project_docs'`);
     } else if (spec.positionalKind === "doc") {
       lines.push(`'1:${posLabel}:_files -g "*.md"'`);
     }
@@ -361,14 +375,92 @@ function zshCompletion() {
   return `#compdef docaxioms
 
 # Static zsh completion for docaxioms.
-# Load in ~/.zshrc: eval "$(npx --no-install docaxioms completion zsh)"
+# Generate once from a trusted project checkout (re-run after upgrading docaxioms):
+#   mkdir -p ~/.zsh/completions && npx --no-install docaxioms completion zsh > ~/.zsh/completions/_docaxioms
+# Then add to ~/.zshrc before compinit:
+#   fpath=(~/.zsh/completions $fpath)
+
+_docaxioms_unquote_literal() {
+  local _val="$1"
+  if [[ -n "$_val" && ! -d "$_val" && "$_val" == \\'*\\' ]]; then
+    local _unq="\${_val#\\'}"
+    _unq="\${_unq%\\'}"
+    if [[ "$_unq" != *"'"* ]]; then
+      _val="$_unq"
+    fi
+  fi
+  REPLY="$_val"
+}
+
+_docaxioms_find_root() {
+  local _i _tok _root="."
+  for (( _i = 2; _i <= $#words; _i++ )); do
+    (( _i == CURRENT )) && continue
+    _tok="$words[_i]"
+    case "$_tok" in
+      --root)
+        if (( _i + 1 <= $#words && _i + 1 != CURRENT )); then
+          _root="$words[_i+1]"
+          (( _i++ ))
+        else
+          _root=""
+        fi
+        ;;
+      --root=*)
+        _root="\${_tok#--root=}"
+        ;;
+    esac
+  done
+  _docaxioms_unquote_literal "$_root"
+}
+
+_docaxioms_find_init_project() {
+  local _i _tok _after_dd=0
+  REPLY=""
+  for (( _i = 2; _i <= $#words; _i++ )); do
+    (( _i == CURRENT )) && continue
+    _tok="$words[_i]"
+    if (( _after_dd )); then
+      _docaxioms_unquote_literal "$_tok"
+      return 0
+    fi
+    case "$_tok" in
+      --) _after_dd=1 ;;
+      --mode|--docs|--core) (( _i++ )) ;;
+      --mode=*|--docs=*|--core=*|-d|--defaults|-h|--help) ;;
+      -*) ;;
+      *)
+        _docaxioms_unquote_literal "$_tok"
+        return 0
+        ;;
+    esac
+  done
+}
+
+_docaxioms_project_dirs() {
+  local REPLY=""
+  if [[ "$words[1]" == "init" ]]; then
+    _docaxioms_find_init_project
+  else
+    _docaxioms_find_root
+  fi
+  [[ -n "$REPLY" && -d "$REPLY" ]] || return 1
+  _files -W "$REPLY" -/
+}
+
+_docaxioms_project_docs() {
+  local REPLY=""
+  _docaxioms_find_root
+  [[ -n "$REPLY" && -d "$REPLY" ]] || return 1
+  _files -W "$REPLY" -g '*.md'
+}
 
 _docaxioms() {
   local context state state_descr line
   typeset -A opt_args
 
-  local -a commands
-  commands=(
+  local -a _docaxioms_cmds
+  _docaxioms_cmds=(
 ${commandEntries}
   )
 
@@ -379,7 +471,7 @@ ${commandEntries}
 
   case "$state" in
     command)
-      _describe -t commands 'docaxioms command' commands
+      _describe -t commands 'docaxioms command' _docaxioms_cmds
       ;;
     args)
       case "$words[1]" in
@@ -389,10 +481,35 @@ ${cases}
   esac
 }
 
-if (( $+functions[compdef] )); then
+if [[ "$funcstack[1]" == "_docaxioms" ]]; then
+  _docaxioms "$@"
+elif (( $+functions[compdef] )); then
   compdef _docaxioms docaxioms
 fi
 `;
+}
+
+function bashFlagsBlock(spec) {
+  const entries = Object.entries(spec.options);
+  const hasConflicts = entries.some(([, opt]) => opt.conflicts?.length);
+  if (!hasConflicts) {
+    const flagWords = entries
+      .flatMap(([optName, opt]) => (opt.short ? [`-${opt.short}`, `--${optName}`] : [`--${optName}`]))
+      .join(" ");
+    return `_docaxioms_comp_words "${flagWords}" "$cur"`;
+  }
+  const lines = ['local _flags=""'];
+  for (const [optName, opt] of entries) {
+    const tokens = opt.short ? `-${opt.short} --${optName}` : `--${optName}`;
+    if (opt.conflicts?.length) {
+      const checks = opt.conflicts.map((c) => `--${c}`).join(" ");
+      lines.push(`if ! _docaxioms_has_word "$cmd_end" ${checks}; then _flags="$_flags ${tokens}"; fi`);
+    } else {
+      lines.push(`_flags="$_flags ${tokens}"`);
+    }
+  }
+  lines.push('_docaxioms_comp_words "$_flags" "$cur"');
+  return lines.join("\n      ");
 }
 
 function bashCompletion() {
@@ -400,9 +517,8 @@ function bashCompletion() {
   const cmdPattern = COMMAND_NAMES.join("|");
 
   const cases = COMMANDS.map((spec) => {
-    const flagWords = Object.entries(spec.options)
-      .flatMap(([optName, opt]) => (opt.short ? [`-${opt.short}`, `--${optName}`] : [`--${optName}`]))
-      .join(" ");
+    const flagExpr = bashFlagsBlock(spec);
+    const rootFinder = spec.name === "init" ? "_docaxioms_find_init_project" : "_docaxioms_find_root";
 
     const prevBranches = [];
     for (const [optName, opt] of Object.entries(spec.options)) {
@@ -410,15 +526,23 @@ function bashCompletion() {
       const pattern = opt.short ? `-${opt.short}|--${optName}` : `--${optName}`;
       if (opt.choices?.length) {
         prevBranches.push(
-          `        ${pattern})\n          COMPREPLY=( $(compgen -W "${opt.choices.join(" ")}" -- "$cur") )\n          return 0\n          ;;`,
+          `        ${pattern})\n          _docaxioms_comp_words "${opt.choices.join(" ")}" "$cur"\n          return 0\n          ;;`,
         );
       } else if (opt.kind === "dir") {
         prevBranches.push(
-          `        ${pattern})\n          compopt -o filenames 2>/dev/null\n          COMPREPLY=( $(compgen -d -- "$cur") )\n          return 0\n          ;;`,
+          `        ${pattern})\n          _docaxioms_comp_dirs "$cur"\n          return 0\n          ;;`,
+        );
+      } else if (opt.kind === "project-dir") {
+        prevBranches.push(
+          `        ${pattern})\n          _docaxioms_comp_project_dirs "$(${rootFinder} "$cmd_end")" "$cur"\n          return 0\n          ;;`,
+        );
+      } else if (opt.kind === "project-doc") {
+        prevBranches.push(
+          `        ${pattern})\n          _docaxioms_comp_project_docs "$(_docaxioms_find_root "$cmd_end")" "$cur"\n          return 0\n          ;;`,
         );
       } else if (opt.kind === "doc") {
         prevBranches.push(
-          `        ${pattern})\n          compopt -o filenames 2>/dev/null\n          COMPREPLY=( $(compgen -f -X '!*.md' -- "$cur") $(compgen -d -- "$cur") )\n          return 0\n          ;;`,
+          `        ${pattern})\n          _docaxioms_comp_project_docs "." "$cur"\n          return 0\n          ;;`,
         );
       }
     }
@@ -429,33 +553,156 @@ function bashCompletion() {
 
     let positionalBlock = "";
     if (spec.positionalChoices?.length) {
-      positionalBlock = `      if [[ "$cur" == -* ]]; then\n        COMPREPLY=( $(compgen -W "${flagWords}" -- "$cur") )\n      else\n        COMPREPLY=( $(compgen -W "${spec.positionalChoices.join(" ")}" -- "$cur") )\n      fi`;
+      positionalBlock = `      if [[ "$cur" == -* ]]; then\n        ${flagExpr}\n      else\n        _docaxioms_comp_words "${spec.positionalChoices.join(" ")}" "$cur"\n      fi`;
     } else if (spec.positionalKind === "dir") {
-      positionalBlock = `      if [[ "$cur" == -* ]]; then\n        COMPREPLY=( $(compgen -W "${flagWords}" -- "$cur") )\n      else\n        compopt -o filenames 2>/dev/null\n        COMPREPLY=( $(compgen -d -- "$cur") )\n      fi`;
+      positionalBlock = `      if [[ "$cur" == -* ]]; then\n        ${flagExpr}\n      else\n        _docaxioms_comp_dirs "$cur"\n      fi`;
+    } else if (spec.positionalKind === "project-dir") {
+      positionalBlock = `      if [[ "$cur" == -* ]]; then\n        ${flagExpr}\n      else\n        _docaxioms_comp_project_dirs "$(${rootFinder} "$cmd_end")" "$cur"\n      fi`;
+    } else if (spec.positionalKind === "project-doc") {
+      positionalBlock = `      if [[ "$cur" == -* ]]; then\n        ${flagExpr}\n      else\n        _docaxioms_comp_project_docs "$(_docaxioms_find_root "$cmd_end")" "$cur"\n      fi`;
     } else if (spec.positionalKind === "doc") {
-      positionalBlock = `      if [[ "$cur" == -* ]]; then\n        COMPREPLY=( $(compgen -W "${flagWords}" -- "$cur") )\n      else\n        compopt -o filenames 2>/dev/null\n        COMPREPLY=( $(compgen -f -X '!*.md' -- "$cur") $(compgen -d -- "$cur") )\n      fi`;
+      positionalBlock = `      if [[ "$cur" == -* ]]; then\n        ${flagExpr}\n      else\n        _docaxioms_comp_project_docs "." "$cur"\n      fi`;
     } else {
-      positionalBlock = `      COMPREPLY=( $(compgen -W "${flagWords}" -- "$cur") )`;
+      positionalBlock = `      ${flagExpr}`;
     }
 
     return `    ${spec.name})\n${prevBlock}${positionalBlock}\n      ;;`;
   }).join("\n");
 
   return `# Static bash completion for docaxioms.
-# Load in ~/.bashrc: eval "$(npx --no-install docaxioms completion bash)"
+# Generate once from a trusted project checkout (re-run after upgrading docaxioms):
+#   mkdir -p ~/.local/share/bash-completion/completions && npx --no-install docaxioms completion bash > ~/.local/share/bash-completion/completions/docaxioms
+
+_docaxioms_add_lines() {
+  local _item
+  while IFS= read -r _item; do
+    [[ -n "$_item" ]] && COMPREPLY+=("$_item")
+  done
+}
+
+_docaxioms_comp_words() {
+  local _words="$1"
+  local _cur="$2"
+  _docaxioms_add_lines < <(compgen -W "$_words" -- "$_cur")
+}
+
+_docaxioms_comp_dirs() {
+  local _cur="$1"
+  compopt -o filenames 2>/dev/null
+  _docaxioms_add_lines < <(compgen -d -- "$_cur")
+}
+
+_docaxioms_unquote_literal() {
+  local _val="$1"
+  if [[ -n "$_val" && ! -d "$_val" && "$_val" == \\'*\\' ]]; then
+    local _unq="\${_val#\\'}"
+    _unq="\${_unq%\\'}"
+    if [[ "$_unq" != *"'"* ]]; then
+      _val="$_unq"
+    fi
+  fi
+  printf '%s' "$_val"
+}
+
+_docaxioms_find_root() {
+  local _start="$1"
+  local _i _tok _root="."
+  for (( _i = _start; _i < \${#COMP_WORDS[@]}; _i++ )); do
+    (( _i == COMP_CWORD )) && continue
+    _tok="\${COMP_WORDS[_i]}"
+    case "$_tok" in
+      --root)
+        if (( _i + 1 < \${#COMP_WORDS[@]} && _i + 1 != COMP_CWORD )); then
+          _root="\${COMP_WORDS[_i+1]}"
+          (( _i++ ))
+        else
+          _root=""
+        fi
+        ;;
+      --root=*)
+        _root="\${_tok#--root=}"
+        ;;
+    esac
+  done
+  _docaxioms_unquote_literal "$_root"
+}
+
+_docaxioms_find_init_project() {
+  local _start="$1"
+  local _i _tok _after_dd=0
+  for (( _i = _start; _i < \${#COMP_WORDS[@]}; _i++ )); do
+    (( _i == COMP_CWORD )) && continue
+    _tok="\${COMP_WORDS[_i]}"
+    if (( _after_dd )); then
+      _docaxioms_unquote_literal "$_tok"
+      return 0
+    fi
+    case "$_tok" in
+      --) _after_dd=1 ;;
+      --mode|--docs|--core) (( _i++ )) ;;
+      --mode=*|--docs=*|--core=*|-d|--defaults|-h|--help) ;;
+      -*) ;;
+      *)
+        _docaxioms_unquote_literal "$_tok"
+        return 0
+        ;;
+    esac
+  done
+}
+
+_docaxioms_has_word() {
+  local _start="$1"
+  shift
+  local _i _w
+  for (( _i = _start; _i < \${#COMP_WORDS[@]}; _i++ )); do
+    (( _i == COMP_CWORD )) && continue
+    for _w in "$@"; do
+      [[ "\${COMP_WORDS[_i]}" == "$_w" ]] && return 0
+    done
+  done
+  return 1
+}
+
+_docaxioms_comp_project_dirs() {
+  local _root="$1"
+  local _cur="$2"
+  [[ -n "$_root" && -d "$_root" ]] || return 0
+  compopt -o filenames 2>/dev/null
+  _docaxioms_add_lines < <(
+    cd -- "$_root" 2>/dev/null || exit 0
+    compgen -d -- "$_cur"
+  )
+}
+
+_docaxioms_comp_project_docs() {
+  local _root="$1"
+  local _cur="$2"
+  [[ -n "$_root" && -d "$_root" ]] || return 0
+  compopt -o filenames 2>/dev/null
+  _docaxioms_add_lines < <(
+    cd -- "$_root" 2>/dev/null || exit 0
+    local _entry
+    while IFS= read -r _entry; do
+      [[ -n "$_entry" && ! -d "$_entry" ]] && printf '%s\\n' "$_entry"
+    done < <(compgen -f -X '!*.md' -- "$_cur")
+    compgen -d -- "$_cur"
+  )
+}
 
 _docaxioms_completions() {
-  local cur prev cmd i
+  local cur prev cmd cmd_end i
   COMPREPLY=()
   cur="\${COMP_WORDS[COMP_CWORD]}"
   prev="\${COMP_WORDS[COMP_CWORD-1]}"
 
-  local commands="${allCmds}"
+  local _docaxioms_cmds="${allCmds}"
   cmd=""
+  cmd_end=1
   for (( i = 1; i < COMP_CWORD; i++ )); do
     case "\${COMP_WORDS[i]}" in
       ${cmdPattern})
         cmd="\${COMP_WORDS[i]}"
+        cmd_end=$(( i + 1 ))
         break
         ;;
     esac
@@ -463,9 +710,9 @@ _docaxioms_completions() {
 
   if [[ -z "$cmd" ]]; then
     if [[ "$cur" == -* ]]; then
-      COMPREPLY=( $(compgen -W "-h --help" -- "$cur") )
+      _docaxioms_comp_words "-h --help" "$cur"
     else
-      COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
+      _docaxioms_comp_words "$_docaxioms_cmds" "$cur"
     fi
     return 0
   fi
@@ -483,12 +730,100 @@ function fishCompletion() {
   const allCmds = COMMAND_NAMES.join(" ");
   const lines = [
     "# Static fish completion for docaxioms.",
-    "# Load in ~/.config/fish/config.fish: npx --no-install docaxioms completion fish | source",
+    "# Generate once from a trusted project checkout (re-run after upgrading docaxioms):",
+    "#   mkdir -p ~/.config/fish/completions && npx --no-install docaxioms completion fish > ~/.config/fish/completions/docaxioms.fish",
     "",
     "complete -c docaxioms -f",
     "",
     "function __docaxioms_no_subcommand",
     `  not __fish_seen_subcommand_from ${allCmds}`,
+    "end",
+    "",
+    "function __docaxioms_find_root",
+    "  set -l tokens (commandline -opc)",
+    '  set -l root "."',
+    "  set -l n (count $tokens)",
+    "  set -l i 2",
+    "  while test $i -le $n",
+    `    if contains -- "$tokens[$i]" ${allCmds}`,
+    "      set i (math $i + 1)",
+    "      break",
+    "    end",
+    "    set i (math $i + 1)",
+    "  end",
+    "  while test $i -le $n",
+    '    set -l tok "$tokens[$i]"',
+    '    if test "$tok" = "--root"',
+    "      set i (math $i + 1)",
+    "      if test $i -le $n",
+    '        set root "$tokens[$i]"',
+    "      else",
+    '        set root ""',
+    "      end",
+    "    else if string match -q -- '--root=*' \"$tok\"",
+    "      set root (string replace -- '--root=' '' \"$tok\")",
+    "    end",
+    "    set i (math $i + 1)",
+    "  end",
+    '  printf \'%s\\n\' "$root"',
+    "end",
+    "",
+    "function __docaxioms_find_init_project",
+    "  set -l tokens (commandline -opc)",
+    "  set -l n (count $tokens)",
+    "  set -l i 2",
+    "  while test $i -le $n",
+    '    if test "$tokens[$i]" = "init"',
+    "      set i (math $i + 1)",
+    "      break",
+    "    end",
+    "    set i (math $i + 1)",
+    "  end",
+    "  set -l after_dd 0",
+    "  while test $i -le $n",
+    '    set -l tok "$tokens[$i]"',
+    "    if test $after_dd -eq 1",
+    '      printf \'%s\\n\' "$tok"',
+    "      return 0",
+    "    end",
+    '    switch "$tok"',
+    "      case '--'",
+    "        set after_dd 1",
+    "      case '--mode' '--docs' '--core'",
+    "        set i (math $i + 1)",
+    "      case '--mode=*' '--docs=*' '--core=*' '-d' '--defaults' '-h' '--help'",
+    "      case '-*'",
+    "      case '*'",
+    '        printf \'%s\\n\' "$tok"',
+    "        return 0",
+    "    end",
+    "    set i (math $i + 1)",
+    "  end",
+    "  return 1",
+    "end",
+    "",
+    "function __docaxioms_complete_project_dirs",
+    '  set -l root ""',
+    "  if __fish_seen_subcommand_from init",
+    "    set root (__docaxioms_find_init_project)",
+    "  else",
+    "    set root (__docaxioms_find_root)",
+    "  end",
+    '  test -n "$root"; and test -d "$root"; or return 0',
+    '  set -l prev_dir "$PWD"',
+    '  builtin cd -- "$root" 2>/dev/null; or return 0',
+    "  __fish_complete_directories",
+    '  builtin cd -- "$prev_dir" 2>/dev/null',
+    "end",
+    "",
+    "function __docaxioms_complete_project_docs",
+    "  set -l root (__docaxioms_find_root)",
+    '  test -n "$root"; and test -d "$root"; or return 0',
+    '  set -l prev_dir "$PWD"',
+    '  builtin cd -- "$root" 2>/dev/null; or return 0',
+    "  __fish_complete_suffix .md",
+    "  __fish_complete_directories",
+    '  builtin cd -- "$prev_dir" 2>/dev/null',
     "end",
     "",
     `complete -c docaxioms -n '__docaxioms_no_subcommand' -s h -l help -d 'Show usage'`,
@@ -505,30 +840,41 @@ function fishCompletion() {
       .flatMap(([optName, opt]) => (opt.short ? [`-${opt.short}`, `--${optName}`] : [`--${optName}`]))
       .join(" ");
     lines.push("", `# ${spec.name}: ${flagList}`);
-    const cond = `__fish_seen_subcommand_from ${spec.name}`;
+    const baseCond = `__fish_seen_subcommand_from ${spec.name}`;
     for (const [optName, opt] of Object.entries(spec.options)) {
       const shortPart = opt.short ? ` -s ${opt.short}` : "";
       const desc = fishEscapeSingle(opt.description ?? optName);
+      const cond = opt.conflicts?.length
+        ? `${baseCond}; and not __fish_seen_argument ${opt.conflicts.map((c) => `-l ${c}`).join(" ")}`
+        : baseCond;
       if (opt.type === "string") {
         if (opt.choices?.length) {
           lines.push(`complete -c docaxioms -n '${cond}'${shortPart} -l ${optName} -r -f -a '${opt.choices.join(" ")}' -d '${desc}'`);
         } else if (opt.kind === "dir") {
-          lines.push(`complete -c docaxioms -n '${cond}'${shortPart} -l ${optName} -r -F -a '(__fish_complete_directories)' -d '${desc}'`);
+          lines.push(`complete -c docaxioms -n '${cond}'${shortPart} -l ${optName} -r -f -a '(__fish_complete_directories)' -d '${desc}'`);
+        } else if (opt.kind === "project-dir") {
+          lines.push(`complete -c docaxioms -n '${cond}'${shortPart} -l ${optName} -r -f -a '(__docaxioms_complete_project_dirs)' -d '${desc}'`);
+        } else if (opt.kind === "project-doc") {
+          lines.push(`complete -c docaxioms -n '${cond}'${shortPart} -l ${optName} -r -f -a '(__docaxioms_complete_project_docs)' -d '${desc}'`);
         } else if (opt.kind === "doc") {
-          lines.push(`complete -c docaxioms -n '${cond}'${shortPart} -l ${optName} -r -F -a '(__fish_complete_suffix .md)' -d '${desc}'`);
+          lines.push(`complete -c docaxioms -n '${cond}'${shortPart} -l ${optName} -r -f -a '(__fish_complete_suffix .md)' -d '${desc}'`);
         } else {
-          lines.push(`complete -c docaxioms -n '${cond}'${shortPart} -l ${optName} -r -d '${desc}'`);
+          lines.push(`complete -c docaxioms -n '${cond}'${shortPart} -l ${optName} -r -f -d '${desc}'`);
         }
       } else {
-        lines.push(`complete -c docaxioms -n '${cond}'${shortPart} -l ${optName} -d '${desc}'`);
+        lines.push(`complete -c docaxioms -n '${cond}'${shortPart} -l ${optName} -f -d '${desc}'`);
       }
     }
     if (spec.positionalChoices?.length) {
-      lines.push(`complete -c docaxioms -n '${cond}' -f -a '${spec.positionalChoices.join(" ")}'`);
+      lines.push(`complete -c docaxioms -n '${baseCond}' -f -a '${spec.positionalChoices.join(" ")}'`);
     } else if (spec.positionalKind === "dir") {
-      lines.push(`complete -c docaxioms -n '${cond}' -F -a '(__fish_complete_directories)'`);
+      lines.push(`complete -c docaxioms -n '${baseCond}' -f -a '(__fish_complete_directories)'`);
+    } else if (spec.positionalKind === "project-dir") {
+      lines.push(`complete -c docaxioms -n '${baseCond}' -f -a '(__docaxioms_complete_project_dirs)'`);
+    } else if (spec.positionalKind === "project-doc") {
+      lines.push(`complete -c docaxioms -n '${baseCond}' -f -a '(__docaxioms_complete_project_docs)'`);
     } else if (spec.positionalKind === "doc") {
-      lines.push(`complete -c docaxioms -n '${cond}' -F -a '(__fish_complete_suffix .md)'`);
+      lines.push(`complete -c docaxioms -n '${baseCond}' -f -a '(__fish_complete_suffix .md)'`);
     }
   }
 

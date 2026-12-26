@@ -708,4 +708,27 @@ test("hooks -i: fails cleanly without a TTY, and supports searchMultiSelect togg
     assert.equal(summary2.agents.find((a) => a.agent === "claude-code").state, "installed");
     assert.match(rendered2, /\(already installed\)/);
   });
+
+  // 3. TERM=dumb line-based fallback works cleanly for hooks -i with zero ANSI escapes.
+  await repo(async ({ root, hooks, profile }) => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let rendered = "";
+    output.on("data", (chunk) => { rendered += chunk.toString("utf8"); });
+
+    const promise = installHooksInteractive(root, profile, {
+      terminal: true,
+      io: { input, output },
+      env: { TERM: "dumb" },
+    });
+
+    input.write("git, opencode\n");
+    const summary = await promise;
+    assert.deepEqual(summary.selected, ["git", "opencode"]);
+    assert.equal(summary.git.state, "installed");
+    assert.deepEqual(summary.agents, [{ agent: "opencode", target: ".opencode/plugins/docaxioms.js", state: "installed" }]);
+    assert.ok(existsSync(join(hooks, "pre-commit")));
+    assert.ok(existsSync(join(root, ".opencode/plugins/docaxioms.js")));
+    assert.doesNotMatch(rendered, /\x1b/);
+  });
 });

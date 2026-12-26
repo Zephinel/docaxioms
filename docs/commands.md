@@ -152,4 +152,15 @@ Without `--agent`, `-i` or `--print`, writes `pre-commit` and `pre-push` hooks t
 docaxioms completion <zsh|bash|fish>
 ```
 
-Prints a static shell completion script for `zsh`, `bash` or `fish`, and changes no file. Load it in your shell startup file, for example `eval "$(npx --no-install docaxioms completion zsh)"`.
+Prints a static shell completion script for `zsh`, `bash` or `fish`, and changes no file. Generate it once from a trusted project checkout into a user-owned completion file, and re-run after upgrading `docaxioms` — do not run `npx` from a shell startup file:
+
+```sh
+# zsh (add `fpath=(~/.zsh/completions $fpath)` before `compinit` in ~/.zshrc)
+mkdir -p ~/.zsh/completions && npx --no-install docaxioms completion zsh > ~/.zsh/completions/_docaxioms
+
+# bash
+mkdir -p ~/.local/share/bash-completion/completions && npx --no-install docaxioms completion bash > ~/.local/share/bash-completion/completions/docaxioms
+
+# fish
+mkdir -p ~/.config/fish/completions && npx --no-install docaxioms completion fish > ~/.config/fish/completions/docaxioms.fish
+```
