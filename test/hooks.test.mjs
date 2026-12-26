@@ -3,13 +3,13 @@
 // row records the mode; it sets no git setting, never overwrites, and turns no other hook on or off.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { AGENT_HOOKS, AGENT_HOOK_NAMES, agentHookContent, formatHooksSummary, hookScript, inspectHooks, installAgentHooks, installHooks, installHooksInteractive } from "../src/hooks.mjs";
+import { AGENT_HOOKS, AGENT_HOOK_NAMES, agentHookContent, canRoundTripLosslessly, formatHooksSummary, hookScript, inspectHooks, installAgentHooks, installHooks, installHooksInteractive, writeExistingFileAtomic, writeNewFileSafe } from "../src/hooks.mjs";
 import { COMMAND_MAP } from "../src/commands.mjs";
 import { onboardingGuide } from "../src/manage.mjs";
 
@@ -422,7 +422,7 @@ test("hooks --agent all: installs all 5 project agent hooks cleanly and is idemp
       const expected = readFileSync(join(AGENT_HOOKS_DIR, spec.file));
       assert.equal(Buffer.compare(readFileSync(join(root, spec.target)), expected), 0, spec.id);
     }
-    assert.match(first.out, /Tracked project files: review and commit/);
+    assert.match(first.out, /Project hook files written \(review and git add to commit\):/);
     assert.match(first.out, /Trust the folder in Claude Code/);
     assert.match(first.out, /approve both hooks in `\/hooks`/);
 
@@ -448,7 +448,7 @@ test("hooks --agent with comma-separated & repeatable flags plus --git installs 
     assert.ok(existsSync(join(root, ".pi/extensions/docaxioms.js")));
     assert.equal(existsSync(join(root, ".agents/hooks.json")), false);
     assert.equal(existsSync(join(root, ".opencode/plugins/docaxioms.js")), false);
-    assert.match(res.out, /Tracked project files:/);
+    assert.match(res.out, /Project hook files written \(review and git add to commit\):/);
     assert.match(res.out, /Untracked git hooks \(\.git\/hooks\/\*\): nothing to commit/);
   });
 });
@@ -681,7 +681,7 @@ test("hooks -i: fails cleanly without a TTY, and supports searchMultiSelect togg
 
     const formatted = formatHooksSummary(summary1, { includeDshNote: true }).join("\n");
     assert.match(formatted, /made \.opencode\/plugins\/docaxioms\.js \(opencode\)/);
-    assert.match(formatted, /Tracked project files: review and commit \.opencode\/plugins\/docaxioms\.js/);
+    assert.match(formatted, /Project hook files written \(review and git add to commit\): \.opencode\/plugins\/docaxioms\.js/);
     assert.match(formatted, /Untracked git hooks \(\.git\/hooks\/\*\)/);
     assert.match(formatted, /dsh plugin --profile <name> add docaxioms@alpha/);
 
@@ -730,5 +730,359 @@ test("hooks -i: fails cleanly without a TTY, and supports searchMultiSelect togg
     assert.ok(existsSync(join(hooks, "pre-commit")));
     assert.ok(existsSync(join(root, ".opencode/plugins/docaxioms.js")));
     assert.doesNotMatch(rendered, /\x1b/);
+  });
+});
+
+// --- Wave 3c Hardening Regression Tests (Codex P1/P2/P3) -------------------------------------------------------
+
+test("hooks hardening (P1 #1): refuses hardlinked configs, replaces atomically preserving mode, and cleans up on write or concurrent failure", { skip: !POSIX }, () => {
+  // 1. Multiple hard links: skip with zero mutations on either link.
+  repo(({ top, root, put, profile }) => {
+    const initial = `${JSON.stringify({ permissions: { allow: ["Read"] } }, null, 2)}\n`;
+    put(".claude/settings.json", initial, root, false);
+    const target = join(root, ".claude/settings.json");
+    const alias = join(top, "claude-hardlink.json");
+    linkSync(target, alias);
+    assert.equal(lstatSync(target).nlink, 2);
+
+    const inspected = inspectHooks(root, profile);
+    const claudePlan = inspected.agents.find((a) => a.agent === "claude-code");
+    assert.equal(claudePlan.state, "skipped");
+    assert.match(claudePlan.reason, /multiple hard links/);
+
+    const results = installAgentHooks(root, profile, ["claude-code"]);
+    assert.equal(results[0].state, "skipped");
+    assert.match(results[0].reason, /multiple hard links/);
+    assert.equal(readFileSync(target, "utf8"), initial);
+    assert.equal(readFileSync(alias, "utf8"), initial);
+    assert.equal(lstatSync(target).ino, lstatSync(alias).ino);
+  });
+
+  // 2. Atomic replace preserves custom file mode (0o600), leaves no .tmp file, and protects original on write error or concurrent edit.
+  repo(({ root, put, profile }) => {
+    const initial = `${JSON.stringify({ permissions: { deny: [] } }, null, 2)}\n`;
+    put(".claude/settings.json", initial, root, false);
+    const target = join(root, ".claude/settings.json");
+    chmodSync(target, 0o600);
+
+    const results = installAgentHooks(root, profile, ["claude-code"]);
+    assert.equal(results[0].state, "merged");
+    assert.equal(lstatSync(target).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(join(root, ".claude")), ["settings.json"]);
+
+    // Simulated mid-write ENOSPC error leaves original bytes untouched and cleans up temp file.
+    const beforeErrBytes = readFileSync(target);
+    const beforeErrStat = lstatSync(target);
+    assert.throws(
+      () => writeExistingFileAtomic(root, ".claude/settings.json", target, beforeErrStat, beforeErrBytes, '{"broken":true}\n', {
+        writeFn: () => { throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); },
+      }),
+      /ENOSPC/,
+    );
+    assert.equal(Buffer.compare(readFileSync(target), beforeErrBytes), 0);
+    assert.deepEqual(readdirSync(join(root, ".claude")), ["settings.json"]);
+
+    // Simulated concurrent edit right before rename aborts cleanly, preserves concurrent edit, and cleans up temp file.
+    const concurrentText = '{"concurrent": "user-edit"}\n';
+    assert.throws(
+      () => writeExistingFileAtomic(root, ".claude/settings.json", target, beforeErrStat, beforeErrBytes, '{"stale":true}\n', {
+        beforeRename: () => { writeFileSync(target, concurrentText); },
+      }),
+      /changed while docaxioms hooks was running/,
+    );
+    assert.equal(readFileSync(target, "utf8"), concurrentText);
+    assert.deepEqual(readdirSync(join(root, ".claude")), ["settings.json"]);
+
+    // Simulated write failure during new file creation removes the partial file.
+    const newTarget = join(root, ".pi/extensions/docaxioms.js");
+    assert.throws(
+      () => writeNewFileSafe(root, ".pi/extensions/docaxioms.js", newTarget, Buffer.from("partial"), {
+        writeFn: () => { throw new Error("EIO: simulated disk write error"); },
+      }),
+      /EIO/,
+    );
+    assert.equal(existsSync(newTarget), false);
+  });
+});
+
+test("hooks hardening (P1 #2): skips JSON files with unsafe integers, overflows, or duplicate keys with zero byte changes", () => {
+  // Unit assertions on canRoundTripLosslessly.
+  assert.equal(canRoundTripLosslessly('{"ok": 42, "neg": -3.5, "safe": 9007199254740991}').ok, true);
+  assert.equal(canRoundTripLosslessly('{"big": 9007199254740993}').ok, false);
+  assert.equal(canRoundTripLosslessly('{"overflow": 1e400}').ok, false);
+  assert.equal(canRoundTripLosslessly('{"underflow": 1e-400}').ok, false);
+  assert.equal(canRoundTripLosslessly('{"negZero": -0}').ok, false);
+  assert.equal(canRoundTripLosslessly('{"a": 1, "a": 2}').ok, false);
+  assert.equal(canRoundTripLosslessly('{"\\u0061": 1, "a": 2}').ok, false);
+  assert.equal(canRoundTripLosslessly('{"nested": {"x": 1, "x": 2}}').ok, false);
+
+  const cases = [
+    ['{ "big": 9007199254740993 }\n', "unsafe integer"],
+    ['{ "overflow": 1e400 }\n', "overflow"],
+    ['{ "a": 1, "a": 2 }\n', "top-level duplicate key"],
+    ['{ "nested": { "a": 1, "a": 2 } }\n', "nested duplicate key"],
+  ];
+
+  for (const [rawJson, label] of cases) {
+    repo(({ top, root, put, profile }) => {
+      put(".claude/settings.json", rawJson, root, false);
+      put(".codex/hooks.json", rawJson, root, false);
+      put(".agents/hooks.json", rawJson, root, false);
+
+      const was = snapshot(top);
+      const inspected = inspectHooks(root, profile);
+      for (const id of ["claude-code", "codex", "agy"]) {
+        const plan = inspected.agents.find((a) => a.agent === id);
+        assert.equal(plan.state, "skipped", `${label} inspect ${id}`);
+        assert.match(plan.reason, /losslessly/, `${label} inspect ${id}`);
+      }
+
+      const results = installAgentHooks(root, profile, ["claude-code", "codex", "agy"]);
+      for (const res of results) {
+        assert.equal(res.state, "skipped", `${label} install ${res.agent}`);
+        assert.match(res.reason, /losslessly/, `${label} install ${res.agent}`);
+      }
+      assert.deepEqual(snapshot(top), was, label);
+    });
+  }
+});
+
+test("hooks hardening (P2 #3): .codex/config.toml conservatively skips symlinks, directories, unreadable files, and broad TOML hooks syntax", () => {
+  const tomlCases = [
+    ["[ hooks ]\n", "spaced table header"],
+    ["[ hooks . SessionStart ]\n", "spaced dotted table header"],
+    ["hooks = { SessionStart = [] }\n", "inline table hooks = {...}"],
+    ["hooks.SessionStart = []\n", "dotted key hooks.SessionStart"],
+  ];
+  for (const [content, label] of tomlCases) {
+    repo(({ top, root, put, profile }) => {
+      put(".codex/config.toml", content, root, false);
+      const was = snapshot(top);
+      const plan = inspectHooks(root, profile).agents.find((a) => a.agent === "codex");
+      assert.equal(plan.state, "skipped", label);
+      assert.match(plan.reason, /\.codex\/config\.toml already configures hooks/, label);
+      const res = installAgentHooks(root, profile, ["codex"]);
+      assert.equal(res[0].state, "skipped", label);
+      assert.deepEqual(snapshot(top), was, label);
+    });
+  }
+
+  // Unrelated config.toml still allows installing .codex/hooks.json.
+  repo(({ root, put, profile }) => {
+    put(".codex/config.toml", 'model = "o3"\napproval_policy = "on-request"\n', root, false);
+    const plan = inspectHooks(root, profile).agents.find((a) => a.agent === "codex");
+    assert.equal(plan.state, "installed");
+    const res = installAgentHooks(root, profile, ["codex"]);
+    assert.equal(res[0].state, "installed");
+  });
+
+  // Directory at .codex/config.toml -> skipped conservatively.
+  repo(({ top, root, profile }) => {
+    mkdirSync(join(root, ".codex/config.toml"), { recursive: true });
+    const was = snapshot(top);
+    const plan = inspectHooks(root, profile).agents.find((a) => a.agent === "codex");
+    assert.equal(plan.state, "skipped");
+    assert.match(plan.reason, /not a regular file/);
+    const res = installAgentHooks(root, profile, ["codex"]);
+    assert.equal(res[0].state, "skipped");
+    assert.deepEqual(snapshot(top), was);
+  });
+
+  // Symlinked .codex/config.toml -> skipped without following symlink (in both inspect and install).
+  if (POSIX) {
+    repo(({ top, root, profile }) => {
+      const outside = join(dirname(top), "outside-codex.toml");
+      writeFileSync(outside, 'model = "o3"\n');
+      mkdirSync(join(root, ".codex"), { recursive: true });
+      symlinkSync(outside, join(root, ".codex/config.toml"));
+      const was = snapshot(top);
+      const plan = inspectHooks(root, profile).agents.find((a) => a.agent === "codex");
+      assert.equal(plan.state, "skipped");
+      assert.match(plan.reason, /not a regular file/);
+      const res = installAgentHooks(root, profile, ["codex"]);
+      assert.equal(res[0].state, "skipped");
+      assert.deepEqual(snapshot(top), was);
+    });
+
+    // Unreadable .codex/config.toml -> skipped conservatively.
+    if (process.getuid?.() !== 0) {
+      repo(({ root, put, profile }) => {
+        put(".codex/config.toml", 'model = "o3"\n', root, false);
+        const tomlPath = join(root, ".codex/config.toml");
+        chmodSync(tomlPath, 0o000);
+        try {
+          const plan = inspectHooks(root, profile).agents.find((a) => a.agent === "codex");
+          assert.equal(plan.state, "skipped");
+          assert.match(plan.reason, /could not be read/);
+          const res = installAgentHooks(root, profile, ["codex"]);
+          assert.equal(res[0].state, "skipped");
+          assert.equal(existsSync(join(root, ".codex/hooks.json")), false);
+        } finally {
+          chmodSync(tomlPath, 0o644);
+        }
+      });
+    }
+  }
+});
+
+test("hooks hardening (P2 #4): non-git project skips codex in inspect/install and excludes git & codex from interactive defaults", async () => {
+  await repo(async ({ root, profile }) => {
+    const inspected = inspectHooks(root, profile);
+    assert.equal(inspected.git.state, "no-git");
+    const codexPlan = inspected.agents.find((a) => a.agent === "codex");
+    assert.equal(codexPlan.state, "skipped");
+    assert.match(codexPlan.reason, /Codex hooks require a git work tree/);
+
+    // Interactive default Enter confirms default selection: must NOT include git or codex.
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const promise = installHooksInteractive(root, profile, {
+      terminal: true,
+      io: { input, output },
+      env: { NO_COLOR: "1" },
+    });
+    input.write("\r");
+    const summary = await promise;
+    assert.equal(summary.selected.includes("git"), false);
+    assert.equal(summary.selected.includes("codex"), false);
+    assert.deepEqual(summary.selected, ["claude-code", "agy", "pi"]);
+    assert.equal(existsSync(join(root, ".codex/hooks.json")), false);
+
+    // Direct installAgentHooks also skips codex outside git.
+    const codexRes = installAgentHooks(root, profile, ["codex"]);
+    assert.equal(codexRes[0].state, "skipped");
+    assert.match(codexRes[0].reason, /Codex hooks require a git work tree/);
+    assert.equal(existsSync(join(root, ".codex/hooks.json")), false);
+  }, { inGit: false });
+});
+
+test("hooks hardening (P2 #5): hooks -i excludes conflicted dirs from pre-selection and aborts on profile or target TOCTOU changes", async () => {
+  // 1. Detected .claude/ with invalid JSON (conflict) is NOT pre-selected.
+  await repo(async ({ root, put, profile }) => {
+    put(".claude/settings.json", "{ broken", root, false);
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const promise = installHooksInteractive(root, profile, {
+      terminal: true,
+      io: { input, output },
+      env: { NO_COLOR: "1" },
+    });
+    input.write("\r");
+    const summary = await promise;
+    assert.equal(summary.selected.includes("claude-code"), false);
+    assert.deepEqual(summary.selected, ["git"]);
+    assert.equal(readFileSync(join(root, ".claude/settings.json"), "utf8"), "{ broken");
+  });
+
+  // 2. Profile autonomy mode changes from direct -> balanced while prompt is open -> aborts with zero writes.
+  await repo(async ({ top, root, profile }) => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const promise = installHooksInteractive(root, profile, {
+      terminal: true,
+      io: { input, output },
+      env: { TERM: "dumb" },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const changedProfile = { ...profile, autonomy: "balanced" };
+    writeFileSync(join(root, "docaxioms.json"), `${JSON.stringify(changedProfile, null, 2)}\n`);
+    const snapAfterEdit = snapshot(top);
+    input.write("claude-code\n");
+    await assert.rejects(promise, /mode changed|mode holds only once/);
+    assert.deepEqual(snapshot(top), snapAfterEdit);
+  });
+
+  // 3. Target state changes from new -> merge while prompt is open -> aborts with zero writes.
+  await repo(async ({ top, root, put, profile }) => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const promise = installHooksInteractive(root, profile, {
+      terminal: true,
+      io: { input, output },
+      env: { TERM: "dumb" },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    put(".claude/settings.json", '{"permissions": {}}\n', root, false);
+    const snapAfterEdit = snapshot(top);
+    input.write("claude-code\n");
+    await assert.rejects(promise, /target state changed while the prompt was open \(claude-code\).*Re-run docaxioms hooks -i/);
+    assert.deepEqual(snapshot(top), snapAfterEdit);
+  });
+});
+
+test("hooks hardening (P2 #6): batch failure midway reports completed, failed, and not-attempted targets and exits 1", { skip: !POSIX || process.getuid?.() === 0 }, () => {
+  repo(({ root, hooks }) => {
+    // Make .codex read-only so claude-code succeeds, codex fails with EACCES, and pi is not attempted.
+    mkdirSync(join(root, ".codex"), { recursive: true });
+    chmodSync(join(root, ".codex"), 0o555);
+    try {
+      const res = runHooksCli(["--root", root, "--git", "--agent", "claude-code,codex,pi"]);
+      assert.equal(res.status, 1);
+      assert.ok(existsSync(join(hooks, "pre-commit")));
+      assert.ok(existsSync(join(root, ".claude/settings.json")));
+      assert.equal(existsSync(join(root, ".codex/hooks.json")), false);
+      assert.equal(existsSync(join(root, ".pi/extensions/docaxioms.js")), false);
+      assert.match(res.err, /hooks installation failed on codex:/);
+      assert.match(res.err, /completed before failure:/);
+      assert.match(res.err, /made .*pre-commit/);
+      assert.match(res.err, /made \.claude\/settings\.json \(claude-code\)/);
+      assert.match(res.err, /not attempted: pi/);
+    } finally {
+      chmodSync(join(root, ".codex"), 0o755);
+    }
+  });
+});
+
+test("hooks hardening (P3 #9 & #10): rejects duplicate --print, splits hooks --help usage, and flags duplicate docaxioms entries", () => {
+  // P3 #9: duplicate --print rejected (including when first value is bogus).
+  const dup1 = runHooksCli(["--print", "claude-code", "--print", "codex"]);
+  assert.equal(dup1.status, 1);
+  assert.equal(dup1.out, "");
+  assert.match(dup1.err, /--print may only be given once/);
+
+  const dup2 = runHooksCli(["--print", "bogus", "--print", "codex"]);
+  assert.equal(dup2.status, 1);
+  assert.equal(dup2.out, "");
+  assert.match(dup2.err, /--print may only be given once/);
+
+  // Split usage lines in `hooks --help`.
+  const help = runHooksCli(["--help"]);
+  assert.equal(help.status, 0, help.err);
+  assert.match(help.out, /docaxioms hooks\s+\[--root <dir>\] \[--git\] \[--agent <name\|all>\.\.\.\]\n/);
+  assert.match(help.out, /docaxioms hooks\s+-i \[--root <dir>\]\n/);
+  assert.match(help.out, /docaxioms hooks\s+--print <claude-code\|codex\|agy\|pi\|opencode>\n/);
+
+  // P3 #10: duplicate identical template entries in SessionStart or Stop -> skipped, not already.
+  repo(({ top, root, put, profile }) => {
+    const claudeTpl = JSON.parse(agentHookContent("claude-code").toString("utf8"));
+    const dupClaude = {
+      hooks: {
+        SessionStart: [claudeTpl.hooks.SessionStart[0], claudeTpl.hooks.SessionStart[0]],
+        Stop: [claudeTpl.hooks.Stop[0]],
+      },
+    };
+    const codexTpl = JSON.parse(agentHookContent("codex").toString("utf8"));
+    const dupCodex = {
+      hooks: {
+        SessionStart: [codexTpl.hooks.SessionStart[0]],
+        Stop: [codexTpl.hooks.Stop[0], codexTpl.hooks.Stop[0]],
+      },
+    };
+    put(".claude/settings.json", `${JSON.stringify(dupClaude, null, 2)}\n`, root, false);
+    put(".codex/hooks.json", `${JSON.stringify(dupCodex, null, 2)}\n`, root, false);
+
+    const was = snapshot(top);
+    const inspected = inspectHooks(root, profile);
+    for (const id of ["claude-code", "codex"]) {
+      const plan = inspected.agents.find((a) => a.agent === id);
+      assert.equal(plan.state, "skipped", `inspect ${id}`);
+      assert.match(plan.reason, /already has multiple docaxioms hook entries; deduplicate manually/, `inspect ${id}`);
+    }
+    const results = installAgentHooks(root, profile, ["claude-code", "codex"]);
+    for (const res of results) {
+      assert.equal(res.state, "skipped", `install ${res.agent}`);
+      assert.match(res.reason, /already has multiple docaxioms hook entries; deduplicate manually/, `install ${res.agent}`);
+    }
+    assert.deepEqual(snapshot(top), was);
   });
 });
