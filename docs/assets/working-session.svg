@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1034" width="920" height="1034" role="img" aria-labelledby="working-session-title working-session-desc">
   <title id="working-session-title">One change as a sequence: who does what</title>
-  <desc id="working-session-desc">A sequence diagram with five participants: you, the coding agent, docaxioms, the code and documents, and git with CI. Today a failed call is tried 10 times, 2 seconds each time: decisions.md, retry.py and retry.md say 10, and limits.md says up to 20 seconds. 1, look: the agent runs docaxioms start and gets back what is active and unfinished. 2, decide: you tell the agent to change 10 tries to 5. 3, change: the agent edits decisions.md, retry.py, retry.md and log.md together, and misses limits.md. 4, read again: docaxioms impact compares text and code and answers that retry.md and limits.md are to be read. The agent corrects the longest wait in limits.md: 10 tries of 2 seconds were 20 seconds, and 5 tries are 10 seconds, and docaxioms pin renews the ties. 5, check: docaxioms check answers ok, or FAIL, which leads back to step 4. The agent opens a pull request, CI runs docaxioms check again, a FAIL blocks the merge, and otherwise the change is merged. CI does this once you set it up.</desc>
+  <desc id="working-session-desc">A sequence diagram with five participants: you, the coding agent, docaxioms, the code and documents, and git with CI. Today a failed call is tried 10 times, 2 seconds each time: decisions.md, retry.py and retry.md say 10, and limits.md says up to 20 seconds. 1, look: the agent runs docaxioms start and gets back what is active and unfinished. 2, decide: you tell the agent to change 10 tries to 5. 3, change: the agent edits decisions.md, retry.py, retry.md and log.md together, and misses limits.md. 4, read again: docaxioms impact compares text and code and answers that retry.md and limits.md are to be read. The agent corrects the longest wait in limits.md: 10 tries of 2 seconds were 20 seconds, and 5 tries are 10 seconds, and docaxioms pin --write --pin &lt;doc&gt;:&lt;line&gt; renews the ties. 5, check: docaxioms check answers ok, or FAIL, which leads back to step 4. The agent opens a pull request, CI runs docaxioms check again, a FAIL blocks the merge, and otherwise the change is merged. CI does this once you set it up.</desc>
   <style>
     svg {
       --canvas: #fbfaf7; --panel: #ffffff; --line: #d5d2c9; --ink: #1f2328; --muted: #59606b; --accent: #2f5fb3;
@@ -123,7 +123,7 @@
   <text class="small" x="617" y="663"><tspan class="old">10 tries × 2 s = 20 s</tspan></text>
   <text class="small" x="617" y="682"><tspan class="good new">5 tries × 2 s = 10 s</tspan></text>
   <path class="edge" d="M312 726H518" marker-end="url(#tip)"/>
-  <text class="small halo mid" x="415.0" y="718"><tspan class="mono accent">docaxioms pin</tspan> renews ties</text>
+  <text class="small halo mid" x="415.0" y="718"><tspan class="mono accent">pin --write --pin …</tspan></text>
 
   <!-- 5 Check -->
   <path class="rule" d="M28 744H892"/>

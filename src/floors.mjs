@@ -24,6 +24,28 @@ const PROFILE = "docaxioms.json";
 const DELEGATING = new Set(["balanced", "delegated"]);
 /** The mode now, when it is balanced or delegated; undefined under direct mode (a value not valid is read as direct). */
 export const delegating = (p) => (DELEGATING.has(p.profile.autonomy) ? p.profile.autonomy : undefined);
+
+/**
+ * How an unwired description that describes no code can be handled under `p`'s autonomy setting:
+ * Floor 3 forbids adding to `garden.exempt` under `balanced` or `delegated`, and an invalid `autonomy` leaves the
+ * active mode unknown (A6) so `garden.exempt` is not recommended until `autonomy` is fixed.
+ */
+export function wiringNoCodeAdvice(p, { forOnboard = false } = {}) {
+  const mode = delegating(p);
+  if (mode) {
+    return forOnboard
+      ? `leave it as is (the check only reports it as an aid), because under ${mode} mode garden.exempt cannot list more`
+      : `or map it in codeToDocs; if it describes no code, leave this aid finding as is, because under ${mode} mode garden.exempt cannot list more`;
+  }
+  if (p.unknown(["autonomy"]).length) {
+    return forOnboard
+      ? "fix autonomy in docaxioms.json first (garden.exempt can list more only under direct mode; otherwise leave this aid finding as is)"
+      : "or map it in codeToDocs; if it describes no code, fix autonomy in docaxioms.json first (garden.exempt can list more only under direct mode, and this finding is an aid)";
+  }
+  return forOnboard
+    ? "list it in garden.exempt (a change listed for the owner to confirm)"
+    : "map it in codeToDocs, or list it in garden.exempt when it describes no code";
+}
 /** A floor's level: a gate under balanced or delegated mode, an aid under direct mode. */
 export const floorLevel = (p) => (delegating(p) ? "gate" : "aid");
 /** Floor 6 compares a first onboarding with the template in every mode, and then only reports (mode-agreed §3). */

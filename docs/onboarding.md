@@ -8,7 +8,7 @@ Mechanical acceptance passes when `npx --no-install docaxioms onboard` exits 0. 
 
 ## Set up with a coding agent
 
-You can paste the prompt below directly into Claude Code, Codex, agy, Pi, or OpenCode. It works both in a fresh repository — where the agent installs `docaxioms`, asks for your mode and documents folder, and runs `init` — and right after you have run `docaxioms init .` yourself.
+You can paste the prompt below directly into Claude Code, Codex, agy, Pi, or OpenCode. It works both in a fresh repository (where the agent installs `docaxioms`, asks for your mode and documents folder, and runs `init`) and right after you have run `docaxioms init .` yourself.
 
 <!-- agent-prompt-start -->
 ```text
@@ -44,7 +44,7 @@ Even when a coding agent runs the move, these decisions belong to the owner (wit
 | **Git & coding-agent hooks** | Under direct, decide whether to install git and agent hooks (`docaxioms hooks -i` or `--git --agent ...`), knowing the per-turn check cost (under balanced and delegated, install once the owner's decision row records the mode) |
 | **Spot-check & merge** | Verify `AGENTS.md` rules and sampled current descriptions against the code before merging the onboarding branch |
 
-**Non-JavaScript projects.** `docaxioms` checks projects in any language. Running `npm install --save-dev docaxioms@alpha` creates `package.json` and `package-lock.json` at the root — commit them and add `node_modules/` to `.gitignore`.
+**Non-JavaScript projects.** `docaxioms` checks projects in any language. Running `npm install --save-dev docaxioms@alpha` creates `package.json` and `package-lock.json` at the root: commit them and add `node_modules/` to `.gitignore`.
 
 ## Rules
 
@@ -98,7 +98,7 @@ Under `suggestions`, `onboard` gives values for `codeExtensions`, `commands`, `p
 
 - The whole document describes the code: map it in `codeToDocs`.
 - Only a passage describes it: pin the lines there.
-- The document describes no code: list it in `garden.exempt`. `onboard` lists that change for the owner.
+- The document describes no code: under direct, list it in `garden.exempt`. `onboard` lists that change for the owner. Under balanced or delegated, a floor forbids that, so leave the finding, which is only a review aid.
 
 A document that names no source file in backticks, or that `pathExempt` matches, is not listed here. Once the project has source files, the check still reports an unwired description.
 
@@ -311,7 +311,7 @@ Make it executable (`chmod +x .git/hooks/pre-commit`). It is a reminder, not a g
 
 Some agents can run a command at fixed moments of a session. `src/agent-hooks/` in the docaxioms package has two hooks for six of these agents. The packaged hook files need docaxioms 0.1.0-alpha.4 or newer in the project and, for dsh, in the profile too (an older one has neither `--hook` nor the dsh plugin); `docaxioms hooks --agent`, `-i`, and `--print` require 0.1.0-alpha.7 or newer (`main`).
 
-- **When a session starts**, `docaxioms start` gives its report, even to an agent that overlooks the entry's line. The report comes again when a session is resumed or cleared, after its context was compacted, and in a fork.
+- **When a session starts**, `docaxioms start` gives its report, even to an agent that overlooks the entry's line. The report comes again when a session is resumed or cleared, after its context was compacted, and in a fork, except as noted below the table.
 - **When the agent ends a turn**, `docaxioms check --hook` runs the check. If something fails that the session has not been told, the agent works on for one more round. It repairs what its own changes caused and leaves the rest. Nothing happens if git shows that no file changed and no commit was made since the session began.
 
 For projects worked on across multiple coding agents, `docaxioms hooks` can install the project-level hook files in one step, merging existing JSON safely and never overwriting custom entries or symlinks:
@@ -332,7 +332,7 @@ For projects worked on across multiple coding agents, `docaxioms hooks` can inst
 They were tried on macOS on 2026-12-22. opencode had scripted answers in place of a model. opencode must be 2.6 or newer: an older one gives no report and does not say so. agy gives the report only to a new session, because none of its events tells a resumed session from the next turn. dsh's web server and opencode's background service keep sessions open. Going back to such a session brings no new report. With `-p`, Claude Code and agy run a project's hooks without asking anyone.
 
 - Under balanced or delegated, add the hooks for the agents in use once the owner's row records the mode. Under direct, ask the owner once: "Give each session the report of `docaxioms start`, and check the documents each time the agent ends a turn? For which of these agents?" The default answer is yes, for the agents in use. Add them only after a yes. The dsh plugin is part of a person's own configuration, so in every mode ask that person.
-- Before you ask, tell the owner what it costs. Once something changed since the session began, every turn ends with a full check. `time npx --no-install docaxioms check` shows how long that takes.
+- Before you ask, tell the owner what it costs. Once something changed since the session began, almost every turn ends with a full check. `time npx --no-install docaxioms check` shows how long that takes.
 - Keep what is there. If the JSON file exists, add the entries to it, once. If `.codex/config.toml` holds hooks, write the entries there instead. If another Pi extension or opencode plugin has the name, choose a new one. Commit what goes into the project.
 - Put the file in the folder where sessions start, and for Codex at the root of the repository. The hooks expect the project there. If it is in a subfolder, change the folder after `cd`, `folder` in `pi.js`, or `ROOT` in `opencode.js`.
 - Install the dependencies in each work tree that lies outside the main folder. Without docaxioms there, a session in it gets neither the report nor the check. In dsh the report still comes, and for the check, list that folder too.

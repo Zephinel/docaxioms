@@ -57,10 +57,21 @@ try {
       await agentCheck(root);
       process.exit(0);
     }
-    const results = await check(root, loadProfile(root), { requireBase: values["require-base"] });
+    // The project's own checks can print, and with --json stdout holds only the list.
+    let results;
     if (values.json) {
-      console.log(JSON.stringify(results, null, 2));
+      const hadOwnWrite = Object.hasOwn(process.stdout, "write");
+      const savedWrite = process.stdout.write;
+      process.stdout.write = process.stderr.write.bind(process.stderr);
+      try {
+        results = await check(root, loadProfile(root), { requireBase: values["require-base"] });
+      } finally {
+        if (hadOwnWrite) process.stdout.write = savedWrite;
+        else delete process.stdout.write;
+      }
+      await writeStdout(`${JSON.stringify(results, null, 2)}\n`);
     } else {
+      results = await check(root, loadProfile(root), { requireBase: values["require-base"] });
       const missed = results[0]?.missed;
       if (missed) console.log(`Not everything was read, so no check covers it, and "part" stands for "ok": ${missed}`);
       for (const { name, axioms, level, problems, notes = [], errors = [] } of results) {
@@ -149,7 +160,7 @@ try {
     const root = resolve(values.root);
     const manifest = gardenManifest(root, loadProfile(root));
     if (values.json) {
-      console.log(JSON.stringify(manifest, null, 2));
+      await writeStdout(`${JSON.stringify(manifest, null, 2)}\n`);
       process.exit(0);
     }
     if (manifest.missed) console.log(`Not everything was read: ${manifest.missed}`);
@@ -350,11 +361,13 @@ try {
     let unread = null;
     try { profile = loadProfile(root); } catch (error) { unread = error.message; }
     const report = start(root, profile, unread);
-    console.log(values.json ? JSON.stringify(report, null, 2) : formatStart(report));
+    if (values.json) await writeStdout(`${JSON.stringify(report, null, 2)}\n`);
+    else console.log(formatStart(report));
   } else if (command === "impact") {
     const root = resolve(values.root);
     const report = impact(root, loadProfile(root), { base: values.base });
-    console.log(values.json ? JSON.stringify(report, null, 2) : formatImpact(report));
+    if (values.json) await writeStdout(`${JSON.stringify(report, null, 2)}\n`);
+    else console.log(formatImpact(report));
   }
 } catch (error) {
   console.error(error.message);

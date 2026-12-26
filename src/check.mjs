@@ -14,7 +14,7 @@ import { citing, decisionRows, landedOffset, rewrittenRows, statusForm } from ".
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import {
   baseRefSound, budgetsKept, codeKept, coreKept, coreVersionKept, coverageKept, delegating, exemptionsKept, floorLevel, prepareHidden,
-  protectedLevel, protectedRead, rolesKept, rulesKept, sameBatchKept, unreadMarkdown,
+  protectedLevel, protectedRead, rolesKept, rulesKept, sameBatchKept, unreadMarkdown, wiringNoCodeAdvice,
 } from "./floors.mjs";
 import { gardenDue } from "./garden.mjs";
 import { commitOf, git } from "./git.mjs";
@@ -835,8 +835,10 @@ const CHECKS = [
         return { findings, notes: [p.asRead("there is no source code the checks read (none at all, or all of it left out by ignore or git), so whether descriptions are wired to code was not looked at")], checked: 0 };
       }
       const { docs, unwired } = descriptionWiring(p);
+      // Floor 3 forbids more of garden.exempt under balanced/delegated, and an invalid autonomy leaves the mode unknown.
+      const rest = wiringNoCodeAdvice(p);
       for (const file of unwired) {
-        findings.push(found("doc-unwired", `${file}: has no pin and is in no codeToDocs mapping, so no mechanical dependency is registered (this does not say it is out of date); pin the code or passage it describes, map it in codeToDocs, or list it in garden.exempt when it describes no code`, file));
+        findings.push(found("doc-unwired", `${file}: has no pin and is in no codeToDocs mapping, so no mechanical dependency is registered (this does not say it is out of date); pin the code or passage it describes, ${rest}`, file));
       }
       // The setting codeExtensions is one thing looked at, and each description another.
       return { findings, notes: [], checked: docs.length + 1 };

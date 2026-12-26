@@ -1,6 +1,6 @@
 # How docaxioms works
 
-Documents go out of date without anyone noticing. A new colleague, or an agent in a new session, has only the documents and takes them as true. docaxioms brings rules that give each fact one place and record who decided what, and a check that names what to read again after a change.
+Documents can go out of date without anyone noticing. Code shows what the software does, but not what was decided, or why. A new colleague, or an agent in a new session, may take an outdated statement as true. docaxioms brings rules that give each fact one place and record who decided what, and a check that names what to read again after a change.
 
 This page explains the parts. [The guide](../core/GUIDE.md) holds the rules, and [Commands](commands.md) and [Checks](checks.md) are the reference.
 
@@ -31,13 +31,13 @@ docs/
 - **The profile** says where this project keeps things and what to check. [The guide lists every key](../core/GUIDE.md#the-profile).
 - **The check** tests what a program can decide.
 
-The project pins the rules: the profile records the docaxioms version and the SHA-256 of each of these files. A local edit of them, or another docaxioms version, fails the check. `docaxioms update` moves the project to a new version. A docaxioms that runs from a git checkout also records its commit, and compares it.
+The project pins the rules: the profile records the docaxioms version and the SHA-256 of each file in `docaxioms/` except `.gitattributes`. A local edit of one of these files, or another docaxioms version, fails the check. `docaxioms update` moves the project to a new version. A docaxioms that runs from a git checkout also records its commit, and compares it.
 
 By default, an entry must lead to every current document (not history) in the documents folder and in any nested folder of that name. With `--docs <folder>`, an entry covers `<folder>/` and any nested `<folder>/` or `docs/` outside a root `docs/` folder. The profile's `reachable` changes this.
 
 ## Four kinds of text
 
-A sentence is one of four kinds, and each kind goes out of date in its own way:
+A sentence is one of four kinds, and each kind is kept in its own way:
 
 | Kind | Example | How it is kept |
 |---|---|---|
@@ -59,7 +59,7 @@ There are two ways to tie a document to code:
 - **A pin** ties one passage to a file or to lines of it. It is a comment that readers do not see: `<!-- pin: src/retry.py#L1-L4@ffed70bc5080 -->`. The last part is a hash of those lines, or of the whole file if the pin names no lines. When they change, the check fails and names the passage. A pin can also name another passage. When that passage changes, the check only reports it.
 - **A mapping** in the profile (`codeToDocs`) ties a whole document to files. If the files change and the document does not, the check reports it and does not fail.
 
-To add a pin, write the comment without the hash, `<!-- pin: src/retry.py#L1-L4 -->`, and run `docaxioms pin --write --all`. If the lines only move, `docaxioms pin --relocate` corrects the numbers. If they change, read the passage, correct it if needed, and refresh the pin with `docaxioms pin --write --pin <doc>:<line>`. That refreshes every pin on the line. `docaxioms impact` lists the passages to read.
+To add a pin, write the comment without the hash, `<!-- pin: src/retry.py#L1-L4 -->`, and run `docaxioms pin --write --all`. If the lines only move, `docaxioms pin --relocate` corrects the numbers, unless the same lines are now in more than one place: then correct them by hand. If they change, read the passage, correct it if needed, and refresh the pin with `docaxioms pin --write --pin <doc>:<line>`. That refreshes every pin on the line. `docaxioms impact` lists the passages to read.
 
 ## The base
 
@@ -81,15 +81,15 @@ The rules of `balanced` and `delegated` apply as soon as the profile names the m
 
 ## A working session
 
-![One change, step by step: who does what across the five-step cycle — Look, Decide, Change, Read again, Check](assets/working-session.svg)
+![One change, step by step: who does what across the five-step cycle (Look, Decide, Change, Read again, Check)](assets/working-session.svg)
 
 1. **Look.** `docaxioms start` shows uncommitted changes, the stage card, paused or delivered items, and what waits for review. Read the entry, then only what the task needs.
-2. **Decide.** You decide what should change (or the agent decides where your mode allows it), and each decision gets a number in the decisions table.
+2. **Decide.** You decide what should change (or the agent decides where your mode allows it), and the decision gets a number in the decisions table. An agent's decision gets a number only when it binds later work and rules out a reasonable alternative.
 3. **Change.** Edit the code, update the owning document for each fact that changed, and record the decision in the table, and what was run in the log.
-4. **Read again.** `docaxioms impact` lists passages that may now be wrong, from upstream down. Read each one against its code or upstream passage, fix what changed, and renew the ties with `docaxioms pin`. [The guide](../core/GUIDE.md#code-pins-review-aids-and-gardening) gives the order under "After a change".
-5. **Check.** Run `docaxioms check` before committing and pushing — and `docaxioms check --require-base` in CI to block merges on failures. If anything fails, go back to step 4.
+4. **Read again.** `docaxioms impact` lists passages that may now be wrong, from upstream down. Read each one against its code or upstream passage, fix what changed, and refresh its pin with `docaxioms pin --write --pin <doc>:<line>`. [The guide](../core/GUIDE.md#code-pins-review-aids-and-gardening) gives the order under "After a change".
+5. **Check.** Run `docaxioms check` before committing and pushing, and `docaxioms check --require-base` in CI to block merges on failures. If anything fails, go back to step 4.
 
-[Hooks for six coding agents](onboarding.md#coding-agent-hooks) give each session the report of step 1 and run the check when the agent ends a turn. Install Git and project-level agent hooks together with `docaxioms hooks -i` or `docaxioms hooks --git --agent claude-code,codex,agy,pi`. Agent hooks do not stop a commit or a push; Git hooks and CI do.
+[Hooks for six coding agents](onboarding.md#coding-agent-hooks) give a new session the report of step 1, and run the check when the agent ends a turn after something changed. That page says how the agents differ. Install Git and project-level agent hooks together with `docaxioms hooks -i` or `docaxioms hooks --git --agent claude-code,codex,agy,pi`. Agent hooks do not stop a commit or a push. A Git hook does, but `--no-verify` skips it. CI runs after a push, and can block the merge.
 
 ## What it cannot tell
 
