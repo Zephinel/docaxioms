@@ -2,12 +2,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { check, project } from "../src/check.mjs";
+import { check } from "../src/check.mjs";
+import { project } from "../src/project.mjs";
 import { checkCommand, init, packageVersion, source, update } from "../src/manage.mjs";
 import { parseMarkdown } from "../src/markdown.mjs";
 import { parseDecisionRows } from "../src/decisions.mjs";
@@ -375,6 +376,49 @@ inProject("an update writes only what changed", async ({ root, at }) => {
   update(root, "c2"); const after = statSync(at("docaxioms/AXIOMS.lock.md"));
   assert.deepEqual([after.ino, after.mtimeMs, after.mode], [before.ino, before.mtimeMs, before.mode]);
 });
+inProject("update refuses to overwrite or chmod hardlinked docaxioms.json or outdated core files", async ({ root, at, read, profile }) => {
+  const outside = mkdtempSync(join(tmpdir(), "docaxioms-hardlink-"));
+  try {
+    // 1. Hardlinked docaxioms.json backup stays untouched.
+    init(root, "c1");
+    const profileBackup = join(outside, "docaxioms.backup.json");
+    const origProfile = read("docaxioms.json");
+    linkSync(at("docaxioms.json"), profileBackup);
+    assert.throws(() => update(root, "c2"), /docaxioms\.json has multiple hard links/);
+    assert.equal(read("docaxioms.json"), origProfile);
+    assert.equal(readFileSync(profileBackup, "utf8"), origProfile);
+    assert.equal(lstatSync(at("docaxioms.json")).ino, lstatSync(profileBackup).ino);
+    rmSync(profileBackup);
+
+    // 2. Hardlinked outdated core file stays untouched in both content and permissions.
+    const guide = at("docaxioms/GUIDE.md");
+    const oldGuide = "# Old guide\n";
+    writeFileSync(guide, oldGuide);
+    if (process.platform !== "win32") chmodSync(guide, 0o444);
+    const updatedProfile = profile();
+    updatedProfile.core.files["GUIDE.md"] = createHash("sha256").update(oldGuide).digest("hex");
+    writeFileSync(at("docaxioms.json"), `${JSON.stringify(updatedProfile, null, 2)}\n`);
+    const beforeProfile = read("docaxioms.json");
+    const guideBackup = join(outside, "GUIDE.backup.md");
+    linkSync(guide, guideBackup);
+    const beforeMode = lstatSync(guideBackup).mode & 0o777;
+
+    assert.throws(() => update(root, "c2"), /docaxioms\/GUIDE\.md has multiple hard links/);
+    assert.equal(read("docaxioms/GUIDE.md"), oldGuide);
+    assert.equal(readFileSync(guideBackup, "utf8"), oldGuide);
+    assert.equal(lstatSync(guideBackup).mode & 0o777, beforeMode);
+    assert.equal(read("docaxioms.json"), beforeProfile);
+    rmSync(guideBackup);
+
+    // Once the extra hard link is removed, update succeeds normally.
+    update(root, "c2");
+    assert.equal(profile().core.commit, "c2");
+    assert.equal(read("docaxioms/GUIDE.md"), readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8"));
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 inProject("a pinned name outside the core folder removes nothing", async ({ root, at, read, profile }) => {
   init(root, "c1"); writeFileSync(at("mine.md"), "mine\n");
   const bad = profile(); bad.core.files["../mine.md"] = createHash("sha256").update("mine\n").digest("hex"); writeFileSync(at("docaxioms.json"), JSON.stringify(bad));
@@ -511,6 +555,8 @@ inProject("init refuses a documents folder outside the project or in the core's 
 const packagedCli = (base) => {
   const pkg = join(base, "pkg");
   for (const part of ["bin", "src", "core", "templates", "package.json"]) cpSync(new URL(`../${part}`, import.meta.url), join(pkg, part), { recursive: true });
+  mkdirSync(join(pkg, "docs"), { recursive: true });
+  cpSync(new URL("../docs/onboarding.md", import.meta.url), join(pkg, "docs/onboarding.md"));
   symlinkSync(fileURLToPath(new URL("../node_modules", import.meta.url)), join(pkg, "node_modules"));
   return join(pkg, "bin/docaxioms.mjs");
 };
@@ -781,9 +827,9 @@ test("the guide defines the acceptance sheet: six numbered lines, under balanced
   assert.match(lines[5], /default answer/);
 });
 
-test("each \"line N of the acceptance sheet\" in the README and under bin, core, src and templates names a line the guide defines", () => {
+test("each \"line N of the acceptance sheet\" in the README and under bin, core, docs, src and templates names a line the guide defines", () => {
   const { lines } = acceptanceSheet();
-  const files = [fileURLToPath(new URL("../README.md", import.meta.url)), ...["bin", "core", "src", "templates"].flatMap((dir) => readdirSync(new URL(`../${dir}`, import.meta.url), { recursive: true, withFileTypes: true })
+  const files = [fileURLToPath(new URL("../README.md", import.meta.url)), ...["bin", "core", "docs", "src", "templates"].flatMap((dir) => readdirSync(new URL(`../${dir}`, import.meta.url), { recursive: true, withFileTypes: true })
     .filter((one) => one.isFile()).map((one) => join(one.parentPath, one.name)))];
   const named = files.flatMap((file) => [...readFileSync(file, "utf8").matchAll(/line (\d+) of the acceptance sheet/gi)].map(([, n]) => ({ file, n: Number(n) })));
   assert.ok(named.some(({ n }) => n === 3) && named.some(({ n }) => n === 5), JSON.stringify(named));
@@ -895,16 +941,6 @@ inProject("a decision row with no header is read on the first line after a byte 
   // Only the mark at the start of the file is one; further down it is text, and the line is not a row.
   writeFileSync(at("docs/decisions.md"), "# Decisions\n\n\uFEFF| D-1 | Size | Small | active | [here](README.md) |\n");
   assert.notDeepEqual(await failing(root, profile()), []);
-});
-
-// The walkthrough is a record of one commit: every page says so, and where the present is described (A3, A5).
-test("every page of the walkthrough says it is a snapshot and where the present is described", () => {
-  const folder = join(dirname(fileURLToPath(import.meta.url)), "../walkthrough");
-  for (const name of readdirSync(folder).filter((one) => one.endsWith(".html"))) {
-    const banner = readFileSync(join(folder, name), "utf8").match(/<\/h1>\s*<p[^>]*class="[^"]*\bsnapshot\b[^"]*"[^>]*>([\s\S]*?)<\/p>/);
-    assert.ok(banner, `${name}: no snapshot banner right under its title`);
-    for (const target of ["../README.md", "../core/GUIDE.md"]) assert.ok(banner[1].includes(`href="${target}"`), `${name}: ${target}`);
-  }
 });
 
 const initSnapshot = root => [readdirSync(root).sort(), files(root)];

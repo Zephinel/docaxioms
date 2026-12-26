@@ -1,42 +1,26 @@
 #!/usr/bin/env node
-// Unified CLI for docaxioms:
-//   docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
-//   docaxioms pin    [--root <dir>] [--relocate] [--write --file <doc>... | --pin <doc>:<line>... | --all]
-//   docaxioms start  [--root <dir>] [--json]
-//   docaxioms impact [--root <dir>] [--base <ref>] [--json]
-//   docaxioms garden [--root <dir>] [--json]
-//   docaxioms init   <project> [-d | [--mode <direct|balanced|delegated>] [--docs <folder>]] [--core <folder>]
-//   docaxioms update [<project>] [--accept-axioms]
-//   docaxioms onboard [--root <dir> | --guide]
-//   docaxioms hooks  [--root <dir>]
+// Unified CLI for docaxioms; command specs and shell completions live in src/commands.mjs.
 import { join, resolve } from "node:path";
-import { parseArgs } from "node:util";
 import { agentCheck } from "../src/agent-check.mjs";
 import { initAnswers } from "../src/ask.mjs";
-import { check, exists, project } from "../src/check.mjs";
+import { check } from "../src/check.mjs";
+import { COMMAND_MAP, completionScript, formatCommandHelp, formatUsage, parseCommand } from "../src/commands.mjs";
+import { exists, project } from "../src/project.mjs";
 import { gardenManifest } from "../src/garden.mjs";
 import { formatImpact, impact } from "../src/impact.mjs";
-import { HOOKS, installHooks } from "../src/hooks.mjs";
-import { checkCommand, init, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
+import { HOOKS, agentHookContent, formatHooksSummary, installHooks, installHooksInteractive, installSelectedHooks, parseAgentSelection } from "../src/hooks.mjs";
+import { checkCommand, init, onboardingGuide, onboardingPrompt, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
 import { MODES, readProfile, refuseInvalid } from "../src/profile.mjs";
 import { retire } from "../src/retire.mjs";
 import { formatStart, start } from "../src/start.mjs";
 
-const USAGE = `usage:
-  docaxioms check  [--root <dir>] [--report] [--strict-aids] [--require-base] [--json]
-  docaxioms check  --hook [--root <dir>]    for an agent's hook at the end of a turn
-  docaxioms retire <doc> (--successor <doc[#anchor]> | --note <text>) [--status <text>] [--apply <digest>] [--root <dir>]
-  docaxioms pin    [--root <dir>] [--relocate] [--write (--file <doc> | --pin <doc>:<line> | --all)...]
-    --all fills only missing hashes; --file and --pin also refresh the pins they name
-  docaxioms start  [--root <dir>] [--json]
-  docaxioms impact [--root <dir>] [--base <ref>] [--json]
-  docaxioms garden [--root <dir>] [--json]
-  docaxioms init   <project> [-d | [--mode <direct|balanced|delegated>] [--docs <folder>]] [--core <folder>]
-  docaxioms update [<project>] [--accept-axioms]
-  docaxioms onboard [--root <dir> | --guide]
-  docaxioms hooks  [--root <dir>]`;
+const USAGE = formatUsage();
+
+const writeStdout = (chunk) => new Promise((resolveWrite, rejectWrite) => {
+  process.stdout.write(chunk, (error) => (error ? rejectWrite(error) : resolveWrite()));
+});
 
 function loadProfile(root, { strict = false } = {}) {
   const file = join(root, "docaxioms.json");
@@ -55,18 +39,19 @@ try {
     process.exit(0);
   }
 
-  if (command === "check") {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        root: { type: "string", default: "." },
-        report: { type: "boolean", default: false },
-        "strict-aids": { type: "boolean", default: false },
-        "require-base": { type: "boolean", default: false },
-        json: { type: "boolean", default: false },
-        hook: { type: "boolean", default: false },
-      },
-    });
+  if (!COMMAND_MAP.has(command)) {
+    throw new Error(USAGE);
+  }
+
+  const { help, values, positionals } = parseCommand(command, rest);
+  if (help) {
+    console.log(formatCommandHelp(command));
+    process.exit(0);
+  }
+
+  if (command === "completion") {
+    await writeStdout(completionScript(positionals[0]));
+  } else if (command === "check") {
     const root = resolve(values.root);
     if (values.hook) {
       await agentCheck(root);
@@ -93,17 +78,6 @@ try {
   }
 
   if (command === "pin") {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        root: { type: "string", default: "." },
-        relocate: { type: "boolean", default: false },
-        write: { type: "boolean", default: false },
-        file: { type: "string", multiple: true, default: [] },
-        pin: { type: "string", multiple: true, default: [] },
-        all: { type: "boolean", default: false },
-      },
-    });
     if (values.write && !values.file.length && !values.pin.length && !values.all) {
       throw new Error(
         "pin --write requires an explicit scope (--file <doc>, --pin <doc>:<line>, or --all) so changed pins are only refreshed after review (A7); use --relocate for unchanged shifts or renames",
@@ -172,13 +146,6 @@ try {
   }
 
   if (command === "garden") {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        root: { type: "string", default: "." },
-        json: { type: "boolean", default: false },
-      },
-    });
     const root = resolve(values.root);
     const manifest = gardenManifest(root, loadProfile(root));
     if (values.json) {
@@ -199,14 +166,13 @@ try {
   }
 
   if (command === "onboard") {
-    const { values } = parseArgs({ args: rest, options: { root: { type: "string" }, guide: { type: "boolean", default: false } } });
     if (values.guide) {
       if (values.root !== undefined) throw new Error("pass --guide or --root <dir>, not both: the guide is the same for every project");
-      process.stdout.write(onboardingGuide());
+      await writeStdout(onboardingGuide());
       process.exit(0);
     }
     const root = resolve(values.root ?? ".");
-    const { replaced, failing, pending, recorded, notes, inferred, governance, suggestions, enabled, askFirst, changedChecks } = await onboard(root, loadProfile(root));
+    const { replaced, failing, pending, recorded, notes, inferred, governance, suggestions, suggestedProfile, enabled, askFirst, changedChecks } = await onboard(root, loadProfile(root));
     // First, what init replaced: a record that was cut short shows here and in the diff, nowhere else.
     const where = ({ from, to, archive, state }) => `${from} (${{ here: `still at ${to}`, retired: `retired to ${archive}`, unread: `at ${archive}, unread`, gone: `${to} is gone` }[state]})`;
     console.log(`replaced at init: ${replaced === null ? "unknown (see the FAIL lines)" : replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
@@ -220,6 +186,13 @@ try {
     console.log(`suggestions: ${suggestions.length}`);
     // One line each: a line break in a name or a value the repository holds is shown, not printed.
     for (const { message } of suggestions) console.log(`  ${message.replace(/\r\n|\r|\n/g, "\\n")}`);
+    if (suggestedProfile) {
+      console.log("  suggested keys for docaxioms.json (merge after review):");
+      for (const line of JSON.stringify(suggestedProfile, null, 2).split("\n")) console.log(`    ${line}`);
+      if (suggestions.some((one) => one.code === "suggest-base" || one.code === "suggest-entries")) {
+        console.log("  note: history.base and entries are listed above separately because changing them waits for the owner to confirm");
+      }
+    }
     console.log(`enabled beyond the template, read only: ${enabled === null ? "unknown (see the notes)" : enabled.length}`);
     for (const line of enabled ?? []) console.log(`  enabled: ${JSON.stringify(line)}`);
     // Reported, never a failure: whether to allow them is the owner's.
@@ -268,9 +241,34 @@ try {
   }
 
   if (command === "hooks") {
-    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { root: { type: "string", default: "." } } });
-    if (positionals.length) throw new Error(USAGE);
-    const root = resolve(values.root);
+    if (values.print !== undefined) {
+      if (values.root !== undefined || values.git || values.agent.length > 0 || values.interactive) {
+        throw new Error("pass --print <agent> alone: it cannot be combined with --root, --git, --agent or -i");
+      }
+      await writeStdout(agentHookContent(values.print));
+      process.exit(0);
+    }
+    if (values.interactive && (values.git || values.agent.length > 0)) {
+      throw new Error("pass -i or --git/--agent, not both");
+    }
+    const root = resolve(values.root ?? ".");
+    if (values.interactive) {
+      const profile = loadProfile(root, { strict: true });
+      const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+      const summary = await installHooksInteractive(root, profile, {
+        terminal,
+        io: { input: process.stdin, output: process.stdout },
+      });
+      for (const line of formatHooksSummary(summary, { includeDshNote: true })) console.log(line);
+      process.exit(0);
+    }
+    if (values.agent.length > 0) {
+      const agents = parseAgentSelection(values.agent);
+      const profile = loadProfile(root, { strict: true });
+      const summary = installSelectedHooks(root, profile, { wantGit: values.git, wantAgents: agents });
+      for (const line of formatHooksSummary(summary)) console.log(line);
+      process.exit(0);
+    }
     const { state, folder, wrote, reasons } = installHooks(root, loadProfile(root, { strict: true }));
     if (state === "own") {
       // The line for the owner: line 3 of the acceptance sheet, or the log under direct.
@@ -286,78 +284,67 @@ try {
     process.exit(0);
   }
 
-  if (command === "init" || command === "update") {
-    const { values, positionals } = parseArgs({
-      args: rest,
-      allowPositionals: true,
-      options: {
-        "accept-axioms": { type: "boolean", default: false },
-        docs: { type: "string" },
-        core: { type: "string" },
-        mode: { type: "string" },
-        defaults: { type: "boolean", short: "d", default: false },
-      },
-    });
-    if (command === "update" && (values.docs !== undefined || values.core !== undefined || values.mode !== undefined || values.defaults)) {
-      throw new Error("--docs, --core, --mode and -d are only for init");
-    }
-    // update needs a project that is there, so it takes the current folder, as the messages that name it do. init makes files.
-    const target = positionals[0] ?? (command === "update" ? "." : undefined);
-    if (!target) throw new Error(USAGE);
+  if (command === "init") {
+    const target = positionals[0];
     if (!exists(target)) throw new Error(`${target} does not exist`);
     const root = resolve(target);
     const commit = source();
     const version = packageVersion();
     const label = commit ? `v${version} (${commit.slice(0, 8)})` : `v${version}`;
     const run = checkCommand(root);
-    if (command === "init") {
-      const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-      const { mode, docs, core } = await initAnswers(root, values, { terminal, io: { input: process.stdin, output: process.stdout }, say: console.log });
-      const made = init(root, commit, { docs, core, mode });
-      const renamed = loadProfile(root).init.replaced ?? {};
-      for (const [from, to] of Object.entries(renamed)) console.log(`renamed ${from} to ${to}`);
-      for (const one of made) console.log(`made ${one}`);
-      if (mode === MODES[0]) {
-        console.log(`${core}/ is pinned to ${label}; run: ${run}`);
-      } else {
-        // Until a decision of the owner records the mode, the check fails on purpose: nothing to run yet.
-        console.log(`${core}/ is pinned to ${label}`);
-        console.log(`mode ${mode} is written in docaxioms.json and takes effect once a decision of the owner records it; until then the check fails. How: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
-      }
-      console.log("Nothing runs the check for you yet: call `docaxioms check` from the project's verify command, require it");
-      console.log("in CI, and optionally from git hooks: docaxioms hooks installs them, once the owner agrees (onboard --guide, step 8).");
-      console.log("\"Run the check\" in the docaxioms README says what each holds.");
-      console.log(`To move the project's own documents to docaxioms, put this and the move on a branch, merge it once the move is done, and follow: ${checkCommand(root, process.cwd(), "onboard --guide")}`);
+    const onboardCmd = checkCommand(root, process.cwd(), "onboard");
+    const guideCmd = checkCommand(root, process.cwd(), "onboard --guide");
+    const hooksCmd = checkCommand(root, process.cwd(), "hooks");
+    const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+    const { mode, docs, core } = await initAnswers(root, values, { terminal, io: { input: process.stdin, output: process.stdout }, say: console.log });
+    const made = init(root, commit, { docs, core, mode });
+    const renamed = loadProfile(root).init.replaced ?? {};
+    for (const [from, to] of Object.entries(renamed)) console.log(`renamed ${from} to ${to}`);
+    for (const one of made) console.log(`made ${one}`);
+    if (mode === MODES[0]) {
+      console.log(`${core}/ is pinned to ${label}; run: ${run}`);
     } else {
-      const note = update(root, commit, { acceptAxioms: values["accept-axioms"] });
-      console.log(`${loadProfile(root).core.dir}/ is pinned to ${label}; run: ${run}`);
-      if (note) console.log(note);
+      // Until a decision of the owner records the mode, the check fails on purpose: nothing to run yet.
+      console.log(`${core}/ is pinned to ${label}`);
+      console.log(`mode ${mode} is written in docaxioms.json and takes effect once a decision of the owner records it; until then the check fails. How: ${guideCmd}`);
+    }
+    const hasRenamed = Object.keys(renamed).length > 0;
+    console.log(hasRenamed
+      ? `Next, inspect renamed files and suggested settings (codeExtensions, commands, pathPrefixes): ${onboardCmd}`
+      : `Next, see suggested settings for this repository (codeExtensions, commands, pathPrefixes): ${onboardCmd}`);
+    const hooksNote = mode === MODES[0]
+      ? "optionally install git hooks once checks pass and the owner agrees"
+      : "optionally install git and coding-agent hooks once a decision of the owner records the mode";
+    console.log(`Nothing runs the check for you yet: call \`docaxioms check\` from the project's verify command, require it in CI, and ${hooksNote} (\`${hooksCmd}\`; onboard --guide, step 8).`);
+    console.log("\"Run the check\" in the docaxioms README says what each holds.");
+    console.log(hasRenamed
+      ? `Put this and the move of the renamed files on a branch, merge once the move is done, and follow: ${guideCmd}`
+      : `To move the project's own documents to docaxioms, put this and the move on a branch, merge it once the move is done, and follow: ${guideCmd}`);
+    if (terminal && (hasRenamed || mode !== MODES[0])) {
+      console.log("\nOr paste this prompt into your coding agent to finish onboarding:\n");
+      console.log(onboardingPrompt());
     }
     process.exit(0);
   }
 
+  if (command === "update") {
+    const target = positionals[0] ?? ".";
+    if (!exists(target)) throw new Error(`${target} does not exist`);
+    const root = resolve(target);
+    const commit = source();
+    const version = packageVersion();
+    const label = commit ? `v${version} (${commit.slice(0, 8)})` : `v${version}`;
+    const run = checkCommand(root);
+    const note = update(root, commit, { acceptAxioms: values["accept-axioms"] });
+    console.log(`${loadProfile(root).core.dir}/ is pinned to ${label}; run: ${run}`);
+    if (note) console.log(note);
+    process.exit(0);
+  }
+
   if (command === "retire") {
-    const { positionals, values } = parseArgs({
-      args: rest, allowPositionals: true,
-      options: {
-        root: { type: "string", default: "." },
-        successor: { type: "string" },
-        note: { type: "string" },
-        status: { type: "string" },
-        apply: { type: "string" },
-      },
-    });
-    if (positionals.length !== 1) throw new Error(USAGE);
     const { root, successor, note, status, apply } = values;
     retire(resolve(root), { source: positionals[0], successor, note, status }, apply);
   } else if (command === "start") {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        root: { type: "string", default: "." },
-        json: { type: "boolean", default: false },
-      },
-    });
     const root = resolve(values.root);
     let profile;
     let unread = null;
@@ -365,18 +352,10 @@ try {
     const report = start(root, profile, unread);
     console.log(values.json ? JSON.stringify(report, null, 2) : formatStart(report));
   } else if (command === "impact") {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        root: { type: "string", default: "." },
-        base: { type: "string" },
-        json: { type: "boolean", default: false },
-      },
-    });
     const root = resolve(values.root);
     const report = impact(root, loadProfile(root), { base: values.base });
     console.log(values.json ? JSON.stringify(report, null, 2) : formatImpact(report));
-  } else throw new Error(USAGE);
+  }
 } catch (error) {
   console.error(error.message);
   // Ctrl-C at a question exits as an interrupted command does.

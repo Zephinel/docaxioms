@@ -7,7 +7,8 @@ import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { check, project, withoutFences } from "../src/check.mjs";
+import { check } from "../src/check.mjs";
+import { project, withoutFences } from "../src/project.mjs";
 import { gardenManifest } from "../src/garden.mjs";
 import { hashSourceSlice, syncPins } from "../src/pins.mjs";
 import { profileProblems, usableProfile, withoutNulls } from "../src/profile.mjs";

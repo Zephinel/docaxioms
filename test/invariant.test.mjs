@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { check, semver, semverOrder } from "../src/check.mjs";
+import { check } from "../src/check.mjs";
+import { semver, semverOrder } from "../src/project.mjs";
 
 const KEPT = "a current document of the base is still read, or retired into history, or left out by a decision of the owner";
 const VERSION = "the core version of the base is kept and does not go down, and under balanced or delegated mode it is set";

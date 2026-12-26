@@ -6,7 +6,8 @@
   },
   "entries": [
     "README.md",
-    "AGENTS.md"
+    "AGENTS.md",
+    "docs/index.md"
   ],
   "reachable": "^(docs|core)/",
   "codeExtensions": [
@@ -24,6 +25,7 @@
     "file": "docs/decisions.md",
     "id": "AD-"
   },
+  "log": "docs/log.md",
   "commands": [
     {
       "prefix": "npm run ",
@@ -52,21 +54,49 @@
       ]
     },
     {
-      "code": "src/check.mjs",
+      "code": [
+        "src/check.mjs",
+        "src/project.mjs",
+        "src/steps.mjs"
+      ],
       "docs": [
         "docs/checks.md"
       ]
     },
     {
-      "code": "bin/docaxioms.mjs",
+      "code": [
+        "bin/docaxioms.mjs",
+        "src/commands.mjs"
+      ],
       "docs": [
         "docs/commands.md"
+      ]
+    },
+    {
+      "code": [
+        "src/onboard.mjs",
+        "src/hooks.mjs",
+        "src/ask.mjs",
+        "src/tui.mjs"
+      ],
+      "docs": [
+        "docs/onboarding.md"
       ]
     },
     {
       "code": "src/manage.mjs",
       "docs": [
         "docs/concepts.md"
+      ]
+    },
+    {
+      "code": [
+        "src/retire.mjs",
+        "src/decisions.mjs",
+        "src/relaxations.mjs"
+      ],
+      "docs": [
+        "docs/design.md"
       ]
     },
     {
@@ -77,10 +107,13 @@
     }
   ],
   "codeDocExempt": "^test/",
+  "garden": {
+    "exempt": [
+      "CONTRIBUTING.md",
+      "core/GARDEN.md"
+    ]
+  },
   "ignore": [
-    "templates",
-    "research/design",
-    "research/fact-check",
-    "research/sources"
+    "templates"
   ]
 }

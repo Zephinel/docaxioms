@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { changedFiles, git as read, scratchRepository } from "../src/git.mjs";
-import { mappingOutcome } from "../src/check.mjs";
+import { mappingOutcome } from "../src/project.mjs";
 import * as api from "../src/index.mjs";
 import { source, update } from "../src/manage.mjs";
 
