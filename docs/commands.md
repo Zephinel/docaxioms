@@ -20,7 +20,7 @@ Runs every check and prints one line for each. [Checks](checks.md) explains the 
 | `--require-base` | Also exits 1 if a commit that the checks compare with is missing. Use it in CI |
 | `--report` | Exits 0 whatever the checks find, also with `--strict-aids`. Still exits 1 if a check could not run |
 | `--json` | Prints [the results as JSON](checks.md#json) |
-| `--hook` | Is for an agent's hook at the end of a turn. Reads what the agent gives the hook on stdin, and prints an answer only if the agent is to go on. Exits 0. [The onboarding guide](../src/onboarding.md#coding-agent-hooks) says how to set it up |
+| `--hook` | Is for an agent's hook at the end of a turn. Reads what the agent gives the hook on stdin, and prints an answer only if the agent is to go on. Exits 0. [The onboarding guide](onboarding.md#coding-agent-hooks) says how to set it up |
 
 ## start
 
@@ -73,7 +73,7 @@ A pin is a comment that ties a passage to the code or to another passage that it
 docaxioms retire <doc> (--successor <doc[#anchor]> | --note <text>) [--status <text>] [--apply <digest>] [--root <dir>]
 ```
 
-Moves a document that no longer describes the present into the history folder, and puts the banner under its title. It rewrites the links that it can rewrite safely, and names the others for you to fix first. While you move a project to docaxioms, follow [step 4 of the onboarding guide](../src/onboarding.md#4-retire-each-renamed-file) instead.
+Moves a document that no longer describes the present into the history folder, and puts the banner under its title. It rewrites the links that it can rewrite safely, and names the others for you to fix first. While you move a project to docaxioms, follow [step 4 of the onboarding guide](onboarding.md#4-retire-each-renamed-file) instead.
 
 1. Move what is still true to the document that owns it.
 2. Run `retire` with `--successor`, the document that replaces this one, or with `--note`, one line that says where the present is described. It writes nothing. It prints each edit and ends with a complete command, or it names what you must settle first and exits 1.
@@ -113,7 +113,7 @@ It checks every place that it writes to before it writes, and overwrites nothing
 docaxioms onboard [--root <dir> | --guide]
 ```
 
-Checks how far the move of a project's own documents is. It prints what `init` renamed, what still fails, suggested settings, and the looser settings that still have to be confirmed. It exits 1 until the mechanical steps are done. `--guide` prints [the onboarding guide](../src/onboarding.md).
+Checks how far the move of a project's own documents is. It prints what `init` renamed, what still fails, suggested settings, and the looser settings that still have to be confirmed. It exits 1 until the mechanical steps are done. `--guide` prints [the onboarding guide](onboarding.md).
 
 ## update
 

@@ -6,6 +6,46 @@ Names used here: the profile is `docaxioms.json`. `GUIDE.md`, `GARDEN.md` and th
 
 Mechanical acceptance passes when `npx --no-install docaxioms onboard` exits 0. The move is done when two more things are true. Each line of step 7 is allowed or refused by someone who can decide it in the project's mode, and the owner has checked samples of what you moved. Until then, say that the move waits for the owner. (A0, A6)
 
+## Set up with a coding agent
+
+You can paste the prompt below directly into Claude Code, Codex, agy, Pi, or OpenCode. It works both in a fresh repository — where the agent installs `docaxioms`, asks for your mode and documents folder, and runs `init` — and right after you have run `docaxioms init .` yourself.
+
+<!-- agent-prompt-start -->
+```text
+Set up docaxioms in this project.
+
+1. If there is no docaxioms.json yet: install docaxioms@alpha as a dev dependency
+   (in a non-JS project, package.json is expected; add node_modules/ to .gitignore).
+   Explain direct, balanced and delegated modes in one line each, ask me which mode
+   and documents folder (docs by default) I want, then run:
+   npx --no-install docaxioms init . --mode <mode> --docs <folder>
+2. Run `npx --no-install docaxioms onboard --guide` and follow it on a branch.
+   Ask me once before committing on that branch, and always ask before pushing or
+   changing settings outside this project.
+3. Ask me, in my language, about everything that is mine to decide, and wait for my
+   answer. Never loosen a setting just to get a pass.
+
+Stop when `npx --no-install docaxioms onboard` exits 0 and `npx --no-install
+docaxioms check` and the project's own tests pass. Then list what still waits for
+my decision and what I should spot-check.
+```
+<!-- agent-prompt-end -->
+
+## What the owner decides
+
+Even when a coding agent runs the move, six decisions always belong to the owner:
+
+| Decision | What the owner settles |
+|---|---|
+| **Mode** | Choose `direct`, `balanced`, or `delegated` (outside `direct`, record it in a decision row) |
+| **Files outside project docs** | Confirm `ignore` entries for generated, vendored, or sample files that were never project documentation |
+| **Past decisions** | Confirm which statements in old documents were truly decided by the owner before adding them to the decisions table |
+| **Looser settings** | Approve or refuse each `docaxioms-allow` relaxation line reported by `onboard` |
+| **Git & coding-agent hooks** | Decide whether to install git and agent hooks (`docaxioms hooks -i` or `--git --agent ...`), knowing the per-turn check cost |
+| **Spot-check & merge** | Verify `AGENTS.md` rules and sampled current descriptions against the code before merging the onboarding branch |
+
+**Non-JavaScript projects.** `docaxioms` checks projects in any language. Running `npm install --save-dev docaxioms@alpha` creates `package.json` and `package-lock.json` at the root — commit them and add `node_modules/` to `.gitignore`.
+
 ## Rules
 
 - Do not make a setting looser to get a pass. `onboard` lists looser settings for the owner. (A0, A6)
@@ -248,7 +288,7 @@ Make the check run by itself, in the project's verify command and in CI. Under b
 Git hooks can run the check too, before each commit and push. `npx --no-install docaxioms hooks` writes `pre-commit` and `pre-push` into git's own hooks folder of the repository, which git does not track, and changes no git setting. There is nothing to commit. In each new clone, run the command again. Work trees of the repository that use that folder share the hooks. A work tree whose `core.hooksPath` names another folder runs none of them. Each hook runs the check of the project folder that the command was run for. It skips a work tree where that folder or its `docaxioms.json` is missing, or where the folder leads out of the work tree.
 
 - Under balanced or delegated, run it once the owner's row records the mode. Before that, it refuses.
-- Under direct, ask the owner once, with yes as the default answer: "Install git hooks that run the check before each commit and push?" Run it only after a yes. After a no, install nothing. Show the owner the local hook in "Run the check" instead.
+- Under direct, ask the owner once, with yes as the default answer: "Install git hooks that run the check before each commit and push?" Run it only after a yes. After a no, install nothing. Show the owner the local hook below instead.
 - It never overwrites a hook, and it turns no other hook on or off. Hooks that it made for this project count as installed when they are as the command writes them.
 - It changes nothing, prints `hooks not installed: this repository has its own hooks or hooks setting` and says why, in these cases:
   - another `pre-commit` or `pre-push` is there (only one project of a repository can have these hooks);
@@ -258,12 +298,27 @@ Git hooks can run the check too, before each commit and push. `npx --no-install 
   Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet. Under direct, write them in the log.
 - A hook is a reminder on this machine, not a gate. `--no-verify` skips it. A failed check stops the commit or push, and so does npx when it finds no docaxioms. npx can also run a global or cached copy instead of the project's. (A0, A6)
 
+By hand (`.git/hooks/pre-commit`, root project):
+
+```sh
+#!/bin/sh
+npx --no-install docaxioms check
+```
+
+Make it executable (`chmod +x .git/hooks/pre-commit`). It is a reminder, not a gate, because `--no-verify` skips it. Install it in each clone. It checks the working tree, not the index.
+
 ### Coding-agent hooks
 
 Some agents can run a command at fixed moments of a session. `src/agent-hooks/` in the docaxioms package has two hooks for six of these agents. They need docaxioms 0.1.0-alpha.4 or newer in the project and, for dsh, in the profile too. An older one has neither `--hook` nor the dsh plugin.
 
 - **When a session starts**, `docaxioms start` gives its report, even to an agent that overlooks the entry's line. The report comes again when a session is resumed or cleared, after its context was compacted, and in a fork.
 - **When the agent ends a turn**, `docaxioms check --hook` runs the check. If something fails that the session has not been told, the agent works on for one more round. It repairs what its own changes caused and leaves the rest. Nothing happens if git shows that no file changed and no commit was made since the session began.
+
+For projects worked on across multiple coding agents, `docaxioms hooks` can install the project-level hook files in one step, merging existing JSON safely and never overwriting custom entries or symlinks:
+
+- Interactive picker: `npx --no-install docaxioms hooks -i`
+- Batch install: `npx --no-install docaxioms hooks --git --agent claude-code,codex,agy,pi` (or `--agent all`)
+- Read-only print: `npx --no-install docaxioms hooks --print <agent>` (or inspect `node_modules/docaxioms/src/agent-hooks/`)
 
 | Agent, version tried | File | Goes to | In an interactive session, a person must first |
 |---|---|---|---|
@@ -296,6 +351,6 @@ That file holds one YAML list. Add to it, and replace an empty `[]`. The check u
 
 For another agent that can run a command when a session starts and read what it prints, set it to run `npx --no-install --offline docaxioms start` in the project's folder. Without `--offline`, npx can wait over a minute for a registry that it cannot reach, and the session waits with it. `docaxioms check --hook` reads on stdin what a `Stop` hook of Claude Code, Codex or agy is given, and prints the answer that such a hook gives.
 
-docaxioms installs none of this itself, and no check looks for it. The lines in the entry stay, because a hook can fail without the agent being told.
+No check looks for agent hooks, and docaxioms never edits a person's own configuration such as dsh's profile. The lines in the entry stay, because a hook can fail without the agent being told.
 
 To audit what descriptions say, run `npx --no-install docaxioms garden` for the list, and follow `GARDEN.md`. (A6)

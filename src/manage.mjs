@@ -62,7 +62,14 @@ export function checkCommand(project, cwd = process.cwd(), args = "check") {
 
 const CORE = () => readdirSync(join(HERE, "core")).filter((name) => !name.startsWith(".")).sort();
 /** The guide to moving a project's own documents to docaxioms, shipped with the package and not copied into projects. */
-export const onboardingGuide = () => readFileSync(join(HERE, "src", "onboarding.md"), "utf8");
+export const onboardingGuide = () => readFileSync(join(HERE, "docs", "onboarding.md"), "utf8");
+/** The canonical coding-agent onboarding prompt extracted from docs/onboarding.md (without fences). */
+export function onboardingPrompt() {
+  const guide = onboardingGuide();
+  const match = /<!--\s*agent-prompt-start\s*-->\s*```[^\n]*\n([\s\S]*?)\n```\s*<!--\s*agent-prompt-end\s*-->/.exec(guide);
+  if (!match) stop("docs/onboarding.md is missing the agent prompt markers");
+  return match[1];
+}
 /** The files of the specification a project pins. */
 export const coreFiles = () => CORE();
 

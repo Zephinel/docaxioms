@@ -9,7 +9,7 @@ import { exists, project } from "../src/project.mjs";
 import { gardenManifest } from "../src/garden.mjs";
 import { formatImpact, impact } from "../src/impact.mjs";
 import { HOOKS, agentHookContent, formatHooksSummary, installHooks, installHooksInteractive, installSelectedHooks, parseAgentSelection } from "../src/hooks.mjs";
-import { checkCommand, init, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
+import { checkCommand, init, onboardingGuide, onboardingPrompt, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
 import { MODES, readProfile, refuseInvalid } from "../src/profile.mjs";
@@ -317,6 +317,10 @@ try {
     console.log(hasRenamed
       ? `Put this and the move of the renamed files on a branch, merge once the move is done, and follow: ${guideCmd}`
       : `To move the project's own documents to docaxioms, put this and the move on a branch, merge it once the move is done, and follow: ${guideCmd}`);
+    if (terminal && (hasRenamed || mode !== MODES[0])) {
+      console.log("\nOr paste this prompt into your coding agent to finish onboarding:\n");
+      console.log(onboardingPrompt());
+    }
     process.exit(0);
   }
 

@@ -26,9 +26,11 @@
   "files": [
     "bin/",
     "core/",
+    "docs/assets/",
     "docs/checks.md",
     "docs/commands.md",
     "docs/concepts.md",
+    "docs/onboarding.md",
     "src/",
     "templates/",
     "LICENSE",

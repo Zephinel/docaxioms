@@ -1,0 +1,35 @@
+# Work on docaxioms
+
+```bash
+git clone https://github.com/Zephinel/docaxioms.git
+cd docaxioms
+npm ci
+npm run check
+```
+
+## Verification and CI
+
+`npm run check` runs the full test suite — which includes this repository's blocking checks (links, paths, commands and the axiom pin) — and then runs all of docaxioms' checks on this repository as a report (AD-7). Findings in the report do not fail `npm run check`, though any error running a check still fails. CI must pass to merge.
+
+## Branches
+
+- **`dev`**: day-to-day integration branch where changes land and are verified before release.
+- **`main`**: release branch; changes merge from `dev` into `main` for release.
+- **`archive/pre-release-research`**: historical pre-release design transcripts and research records.
+
+## Releases and axioms
+
+[A release](.agents/skills/release/SKILL.md) is staged from `main` by npm's trusted publishing (OIDC) and approved at npm with two-factor authentication (AD-29). Once npm serves the version, tag the commit and publish the GitHub release as the release skill describes.
+
+A change to `core/AXIOMS.lock.md` follows its "Changing this file" rules and updates its pin in `docaxioms.json` in the same commit.
+
+## Repository layout
+
+| Part | What it is |
+|---|---|
+| [`AGENTS.md`](AGENTS.md) | The rules for work on this repository |
+| [`docs/decisions.md`](docs/decisions.md) | What was decided about docaxioms, and why |
+| [`core/`](core) | The pure-text rules that projects pin |
+| [`src/`](src), [`bin/`](bin) | The engine, whose JavaScript exports can still change, and the command line |
+| [`templates/`](templates) | What `init` copies into a project |
+| [`test/`](test) | Tests, with seeded faults |

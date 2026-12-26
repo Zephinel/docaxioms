@@ -351,11 +351,10 @@ test("hooks: the onboarding guide says to ask the owner once under direct and in
   const part = guide.slice(guide.indexOf("## 8."));
   assert.match(part, /`npx --no-install docaxioms hooks` writes `pre-commit` and `pre-push` into git's own hooks folder of the repository, which git does not track, and changes no git setting\./);
   assert.match(part, /- Under balanced or delegated, run it once the owner's row records the mode\. Before that, it refuses\./);
-  assert.match(part, /- Under direct, ask the owner once, with yes as the default answer: "[^"]+\?" Run it only after a yes\. After a no, install nothing\. Show the owner the local hook in "Run the check" instead\./);
+  assert.match(part, /- Under direct, ask the owner once, with yes as the default answer: "[^"]+\?" Run it only after a yes\. After a no, install nothing\. Show the owner the local hook below instead\./);
   assert.match(part, /prints `hooks not installed: this repository has its own hooks or hooks setting` and says why, in these cases:\n(?: {2}- [^\n]+\n)+\n {2}Under balanced or delegated, write that line and the reasons in line 3 of the acceptance sheet\. Under direct, write them in the log\./);
-  // The README's local hook, which the guide shows after a no.
-  const readme = readFileSync(fileURLToPath(new URL("../README.md", import.meta.url)), "utf8");
-  assert.match(readme, /\*\*A local hook, optional\.\*\* `docaxioms hooks` adds `pre-commit` and `pre-push` to git's hooks folder[^\n]*By hand \(`\.git\/hooks\/pre-commit`, root project\):\n\n  ```sh\n  #!\/bin\/sh\n  npx --no-install docaxioms check\n  ```\n/);
+  // The handwritten local hook fallback, which the guide shows after a no.
+  assert.match(part, /By hand \(`\.git\/hooks\/pre-commit`, root project\):\n\n```sh\n#!\/bin\/sh\nnpx --no-install docaxioms check\n```\n/);
 });
 
 // --- Multi-agent hooks (--print, --agent, --git, -i) ------------------------------------------------------------

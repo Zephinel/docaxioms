@@ -699,6 +699,8 @@ test("the CLI takes --mode, says how the mode takes effect, guides to onboard/ho
   try {
     const pkg = join(base, "pkg");
     for (const part of ["bin", "src", "core", "templates", "package.json"]) cpSync(new URL(`../${part}`, import.meta.url), join(pkg, part), { recursive: true });
+    mkdirSync(join(pkg, "docs"), { recursive: true });
+    cpSync(new URL("../docs/onboarding.md", import.meta.url), join(pkg, "docs/onboarding.md"));
     symlinkSync(fileURLToPath(new URL("../node_modules", import.meta.url)), join(pkg, "node_modules"));
     const run = (...args) => execFileSync(process.execPath, [join(pkg, "bin/docaxioms.mjs"), ...args], { cwd: base, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     const failed = (...args) => { try { run(...args); } catch (error) { return error; } assert.fail(args.join(" ")); };
