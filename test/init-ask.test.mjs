@@ -1,5 +1,5 @@
-// Interactive init: the mode, then the documents folder, asked on injected streams; refusals before any question;
-// flags; what each mode writes.
+// Interactive init: the mode, then the documents folder, asked on injected streams; TUI primitives; Tab completion;
+// in-place validation re-prompt; refusals before any question; flags; what each mode writes.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -9,16 +9,21 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import { ABOUT, DOCS_QUESTION, MODE_QUESTION, Stopped, ask, initAnswers } from "../src/ask.mjs";
+import { ABOUT, DOCS_QUESTION, DOCS_QUESTION_NO_DEFAULT, MODE_QUESTION, Stopped, ask, docsCompleter, initAnswers } from "../src/ask.mjs";
 import { check } from "../src/check.mjs";
 import { init } from "../src/manage.mjs";
+import { searchMultiSelect } from "../src/tui.mjs";
 
 // A question that is never answered fails the test instead of hanging it.
 const LIMIT = { timeout: 20000 };
 const UP = "\x1b[A";
 const DOWN = "\x1b[B";
+const CTRL_A = "\x01";
 const CTRL_C = "\x03";
 const CTRL_D = "\x04";
+const CTRL_U = "\x15";
+const ESC = "\x1b";
+const TAB = "\t";
 
 /** An injected terminal: what was written to it, and a way to type into it once something has been shown. */
 function terminal({ columns = 80, env = {}, now } = {}) {
@@ -32,7 +37,7 @@ function terminal({ columns = 80, env = {}, now } = {}) {
   output.on("data", (chunk) => { text += chunk; });
   const shown = () => stripVTControlCharacters(text);
   // What was shown, read as the words it shows: the menu wraps its lines to the width of the window.
-  const flat = (words) => words.replace(/\s+/g, " ");
+  const flat = (words) => words.replace(/│/g, " ").replace(/\s+/g, " ");
   const has = (what) => flat(shown()).includes(flat(what));
   // Waits until `what` has been shown, at least `times` times, so that keys reach the question meant.
   const until = async (what, times = 1) => {
@@ -54,11 +59,17 @@ const inProject = (name, run) => test(name, LIMIT, async () => {
 });
 const files = (root) => readdirSync(root, { recursive: true }).sort().map((file) => [file, statSync(join(root, file)).isFile() ? readFileSync(join(root, file), "utf8") : "/"]);
 
-test("init asks the mode first, then the documents folder, and folds the menu to one line", LIMIT, async () => {
+test("init asks the mode first in rail layout, then the documents folder, and folds the menu to one line", LIMIT, async () => {
   const term = terminal();
   const answers = ask(term.io, { mode: true, docs: true });
   await term.until("Suits:");
   assert.equal(term.shown().includes(DOCS_QUESTION), false);
+  assert.match(term.shown(), /◆  Choose a mode: who decides what/);
+  assert.match(term.shown(), /│  ↑↓ move, enter confirm/);
+  assert.match(term.shown(), /│ > ● direct/);
+  assert.match(term.shown(), /│   ○ balanced/);
+  assert.match(term.shown(), /│  Description/);
+  assert.match(term.shown(), /\n└\n/);
   term.input.write(DOWN);
   await term.until(ABOUT.balanced.split("\n")[0]);
   term.input.write("\r");
@@ -66,15 +77,16 @@ test("init asks the mode first, then the documents folder, and folds the menu to
   term.input.write("notes\r");
   assert.deepEqual(await answers, { mode: "balanced", docs: "notes" });
   assert.ok(term.shown().indexOf(MODE_QUESTION) < term.shown().indexOf(DOCS_QUESTION));
-  assert.match(term.shown(), /Mode: balanced\n/);
+  assert.match(term.shown(), /◇  Mode: balanced\n/);
+  assert.match(term.shown(), /◇  Documents folder: notes\/\n/);
 });
 
 test("Enter takes direct and the default folder; the arrows move the cursor and the explanation with it", LIMIT, async () => {
   const term = terminal();
   const answers = ask(term.io, { mode: true, docs: true });
   await term.until("Suits:");
-  // The cursor starts on direct, and is a > whether or not there is colour.
-  assert.match(term.shown(), /> direct/);
+  // The cursor starts on direct, and is a > ● whether or not there is colour.
+  assert.match(term.shown(), /> ● direct/);
   assert.ok(term.has(ABOUT.direct.split("\n")[0]));
   assert.equal(term.has(ABOUT.balanced.split("\n")[0]), false);
   term.input.write(DOWN);
@@ -162,7 +174,6 @@ test("Ctrl-C stops either question with 130, and the end of the input with 1; th
   }
 });
 
-// The library draws again only at the next key, not when the window is resized.
 test("a narrow window wraps the menu to its width, and after a resize the next drawing uses the new width", LIMIT, async () => {
   const term = terminal({ columns: 30 });
   const answers = ask(term.io, { mode: true });
@@ -220,7 +231,7 @@ test("TERM=dumb gets a numbered list and lines the terminal reads itself, and as
   assert.equal(process.listenerCount("SIGINT"), 0);
 });
 
-test("with NO_COLOR the menu has no colour and still shows its cursor", LIMIT, () => {
+test("with NO_COLOR the menu has no colour and still shows its structural glyphs and cursor", LIMIT, () => {
   const script = `
     import { PassThrough } from "node:stream";
     import { ask } from ${JSON.stringify(new URL("../src/ask.mjs", import.meta.url).href)};
@@ -230,20 +241,202 @@ test("with NO_COLOR the menu has no colour and still shows its cursor", LIMIT, (
     output.on("data", (chunk) => { text += chunk; });
     let step = 0;
     output.on("data", () => {
-      // A key is typed once what it answers is shown, after the drawing is done.
       if (step === 0 && text.includes("Suits:")) { step = 1; setImmediate(() => input.write("\\x1b[B")); }
       if (step === 1 && text.includes("new to you")) { step = 2; setImmediate(() => input.write("\\r")); }
     });
-    const answers = ask({ input, output, env: {} }, { mode: true });
+    const answers = ask({ input, output, env: process.env }, { mode: true });
     console.log(JSON.stringify({ answers: await answers, text }));`;
   const run = (env) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, FORCE_COLOR: undefined, NO_COLOR: undefined, NODE_DISABLE_COLORS: undefined, ...env } }));
   const colour = /\x1b\[(?:3\d|9\d|1|2)m/;
   const plain = run({ NO_COLOR: "1", TERM: "xterm-256color" });
   assert.deepEqual(plain.answers, { mode: "balanced" });
   assert.doesNotMatch(plain.text, colour);
-  assert.match(stripVTControlCharacters(plain.text), /> balanced/);
+  assert.match(stripVTControlCharacters(plain.text), /◆  Choose a mode/);
+  assert.match(stripVTControlCharacters(plain.text), /> ● balanced/);
+  assert.match(stripVTControlCharacters(plain.text), /◇  Mode: balanced/);
   // The same terminal without NO_COLOR has colour, so the first run tells something.
   assert.match(run({ TERM: "xterm-256color" }).text, colour);
+});
+
+test("searchMultiSelect supports search filtering, Select All, space, ctrl+a, scrolling, ctrl+u/esc, and clean folding", LIMIT, async () => {
+  const options = [
+    { value: "claude", name: "Claude Code", badge: ".claude/settings.json", description: "Session start and stop hooks for Claude Code." },
+    { value: "codex", name: "Codex", badge: ".codex/hooks.json", description: "Hooks for Codex CLI." },
+    { value: "agy", name: "agy", badge: ".gemini/settings.json", description: "Hooks for agy." },
+    { value: "pi", name: "Pi", badge: ".pi/extensions/", description: "Extension for Pi." },
+    { value: "opencode", name: "opencode", badge: ".opencode/plugins/", description: "Plugin for opencode." },
+  ];
+
+  // Filter, select, clear query with ctrl+u, toggle Select All, scroll with maxVisible: 2, confirm.
+  const term = terminal();
+  const picked = searchMultiSelect(
+    {
+      title: "Choose coding agents to configure",
+      foundLabel: "agent integrations",
+      options,
+      initialSelected: ["claude"],
+      maxVisible: 2,
+      what: "hooks",
+    },
+    term.io,
+  );
+  await term.until("Select All (1/5)");
+  assert.match(term.shown(), /◇  Found 5 agent integrations/);
+  assert.match(term.shown(), /◆  Choose coding agents to configure/);
+  assert.match(term.shown(), /│  Search: █/);
+  assert.match(term.shown(), /│ > ◐ Select All \(1\/5\)/);
+  assert.match(term.shown(), /↓ 3 more/);
+  assert.match(term.shown(), /│  Selected: Claude Code/);
+
+  // Type "cod" -> matches Claude Code, Codex and opencode; move to Codex and select it.
+  term.input.write("cod");
+  await term.until("Search: cod█");
+  await term.until("Select All (1/3)");
+  term.input.write(DOWN);
+  await term.until("Hooks for Codex CLI.");
+  term.input.write(" "); // toggles Codex
+  await term.until("Select All (2/3)");
+  assert.match(term.shown(), /Selected: Claude Code, Codex/);
+
+  // ctrl+a selects all matching items (Claude Code + Codex + opencode)
+  term.input.write(CTRL_A);
+  await term.until("Select All (3/3)");
+
+  // Escape with non-empty query clears the query instead of cancelling!
+  term.input.write(ESC);
+  await term.until("Select All (3/5)");
+
+  // Type "pi", backspace to "p", ctrl+u clears again
+  term.input.write("pi");
+  await term.until("Search: pi█");
+  term.input.write("\x7f");
+  await term.until("Search: p█");
+  term.input.write(CTRL_U);
+  await term.until("Select All (3/5)", 2);
+
+  // Confirm with Enter
+  term.input.write("\r");
+  assert.deepEqual(await picked, ["claude", "codex", "opencode"]);
+  assert.match(term.shown(), /◇  Choose coding agents to configure\n│  Claude Code, Codex, opencode\n/);
+
+  // Escape with empty query and Ctrl-C exit 130; Ctrl-D exits 1
+  for (const [key, interrupted] of [[ESC, true], [CTRL_C, true], [CTRL_D, false]]) {
+    const t2 = terminal();
+    const res = settled(searchMultiSelect({ title: "Pick", options, what: "hooks" }, t2.io));
+    await t2.until("Select All (0/5)");
+    t2.input.write(key);
+    assert.ok(ended((await res).error, interrupted), JSON.stringify(key));
+  }
+});
+
+inProject("docsCompleter completes real subdirectories, skips .git, node_modules, symlinks, hidden and core, and allows browsing core ancestors", async ({ root, at }) => {
+  mkdirSync(at("doc/dev"), { recursive: true });
+  mkdirSync(at("docs"));
+  mkdirSync(at(".git/hooks"), { recursive: true });
+  mkdirSync(at("node_modules/pkg"), { recursive: true });
+  mkdirSync(at(".hidden"));
+  mkdirSync(at("docaxioms/sub"), { recursive: true });
+  mkdirSync(at("spec/core"), { recursive: true });
+  mkdirSync(at("spec/notes"), { recursive: true });
+  mkdirSync(at("solo/core"), { recursive: true });
+  writeFileSync(at("README.md"), "# R\n");
+  if (process.platform !== "win32") {
+    symlinkSync(at("docs"), at("linkdir"));
+  }
+
+  const completeDefault = docsCompleter(root, "docaxioms");
+  // Root listing: skips .git, node_modules, .hidden, docaxioms (core), linkdir (symlink), README.md (file).
+  assert.deepEqual(completeDefault(""), [["doc/", "docs", "solo/", "spec/"], ""]);
+  assert.deepEqual(completeDefault("doc"), [["doc/", "docs"], "doc"]);
+  assert.deepEqual(completeDefault("doc/"), [["doc/dev"], "doc/"]);
+  assert.deepEqual(completeDefault("."), [[".hidden"], "."]);
+  assert.deepEqual(completeDefault(".g"), [[], ".g"]);
+  assert.deepEqual(completeDefault(".."), [[], ".."]);
+  assert.deepEqual(completeDefault("../"), [[], "../"]);
+  assert.deepEqual(completeDefault("node_"), [[], "node_"]);
+  assert.deepEqual(completeDefault("docaxioms/"), [[], "docaxioms/"]);
+  if (process.platform !== "win32") {
+    assert.deepEqual(completeDefault("link"), [[], "link"]);
+  }
+
+  // With core = "spec/core": spec/ has sibling notes/ so spec/ is browsable; with core = "solo/core", solo/ has no valid sibling so solo/ is skipped.
+  const completeSpec = docsCompleter(root, "spec/core");
+  assert.deepEqual(completeSpec("sp"), [["spec/"], "sp"]);
+  assert.deepEqual(completeSpec("spec/"), [["spec/notes"], "spec/"]);
+
+  const completeSolo = docsCompleter(root, "solo/core");
+  assert.deepEqual(completeSolo("so"), [[], "so"]);
+
+  // Live Tab completion inside ask() on injected streams.
+  const term = terminal();
+  const ans = ask(term.io, { docs: true }, { project: root, core: "docaxioms" });
+  await term.until(DOCS_QUESTION);
+  term.input.write("doc/");
+  await term.until("doc/");
+  term.input.write(TAB);
+  await term.until("doc/dev");
+  term.input.write("\r");
+  assert.deepEqual(await ans, { docs: "doc/dev" });
+});
+
+inProject("invalid typed folder prints reason and re-prompts in-place on both TTY and TERM=dumb", async ({ root, at }) => {
+  writeFileSync(at("plain"), "not a directory\n");
+
+  for (const env of [{}, { TERM: "dumb" }]) {
+    const term = terminal({ env });
+    const ans = ask(term.io, { docs: true }, { project: root, core: "docaxioms" });
+    await term.until(DOCS_QUESTION);
+    const eol = env.TERM === "dumb" ? "\n" : "\r";
+
+    // Invalid relative traversal
+    term.input.write(`../out${eol}`);
+    await term.until("not a folder inside the project");
+
+    // Skipped folder
+    term.input.write(`node_modules/docs${eol}`);
+    await term.until("cannot be in node_modules/");
+
+    // Core overlap
+    term.input.write(`docaxioms${eol}`);
+    await term.until("cannot be in docaxioms/");
+
+    // Existing file where folder must be
+    term.input.write(`plain${eol}`);
+    await term.until("plain is not a folder");
+
+    // Valid folder succeeds
+    term.input.write(`notes${eol}`);
+    assert.deepEqual(await ans, { docs: "notes" }, JSON.stringify(env));
+  }
+});
+
+inProject("--core docs at an interactive terminal asks for another documents folder instead of refusing before the prompt", async ({ root }) => {
+  // Interactive with --core docs: asks mode, notes docs/ is unavailable, rejects empty Enter, accepts notes.
+  const term = terminal();
+  const res = initAnswers(root, { core: "docs" }, { terminal: true, io: term.io, say: () => {} });
+  await term.until("Suits:");
+  term.input.write("\r");
+  await term.until(DOCS_QUESTION_NO_DEFAULT);
+  assert.match(term.shown(), /default docs\/ is unavailable/);
+  term.input.write("\r");
+  await term.until("enter another folder");
+  term.input.write("notes\r");
+  assert.deepEqual(await res, { mode: "direct", docs: "notes", core: "docs" });
+
+  // Non-TTY or -d with --core docs or --core docs/spec still refuses immediately before any output.
+  for (const [values, terminalToo] of [
+    [{ core: "docs" }, false],
+    [{ core: "docs/spec" }, false],
+    [{ core: "docs", defaults: true }, true],
+    [{ core: "docs/spec", defaults: true }, true],
+  ]) {
+    const t2 = terminal();
+    const said = [];
+    const out = await settled(initAnswers(root, values, { terminal: terminalToo, io: t2.io, say: (line) => said.push(line) }));
+    assert.match(out.error?.message ?? "", /cannot be in/, JSON.stringify({ values, terminalToo }));
+    assert.equal(t2.shown(), "");
+    assert.deepEqual(said, []);
+  }
 });
 
 inProject("init refuses before any question, and asks only for what no flag names", async ({ root, at }) => {
@@ -270,8 +463,7 @@ inProject("init refuses before any question, and asks only for what no flag name
     [{ mode: "Direct" }, /not "Direct"/],
     [{ docs: "../out" }, /documents folder/],
     [{ core: "a b" }, /core folder/],
-    // The default folder cannot go with this core folder, so it is not offered.
-    [{ core: "docs" }, /cannot be in docs\//],
+    [{ core: "docs", docs: "docs" }, /cannot be in docs\//],
     [{ defaults: true, mode: "direct" }, /-d takes direct/],
     [{ defaults: true, docs: "docs" }, /-d takes the default folder/],
   ]) {
@@ -358,7 +550,7 @@ inProject("a project's own decisions stay word for word, and a refused or failed
   }
 });
 
-test("the CLI takes --mode, says how the mode takes effect, and refuses it with -d or for update", LIMIT, () => {
+test("the CLI takes --mode, says how the mode takes effect, guides to onboard/hooks, and refuses --mode with -d or for update", LIMIT, () => {
   const base = mkdtempSync(join(tmpdir(), "docaxioms-cli-mode-"));
   try {
     const pkg = join(base, "pkg");
@@ -373,6 +565,8 @@ test("the CLI takes --mode, says how the mode takes effect, and refuses it with 
     assert.doesNotMatch(said, /^mode: direct/m);
     assert.doesNotMatch(said, /run: /);
     assert.match(said, /mode balanced is written in docaxioms\.json and takes effect once a decision of the owner records it; until then the check fails\. How: cd \.\/one && npx --no-install docaxioms onboard --guide/);
+    assert.match(said, /cd \.\/one && npx --no-install docaxioms onboard\n/);
+    assert.match(said, /cd \.\/one && npx --no-install docaxioms hooks/);
     const plain = run("init", "two");
     assert.match(plain, /^mode: direct \(nothing to ask with no terminal; choose another with --mode/m);
     assert.match(plain, /run: cd \.\/two && npx --no-install docaxioms check/);

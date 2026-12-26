@@ -142,6 +142,33 @@ export function docsFolder(value = DOCS, core = DIR) {
   return dir;
 }
 
+/**
+ * Validates `value` as a documents folder in `project` against `core` and the paths `init` writes inside it,
+ * without touching disk. Throws with `init`'s own refusal reason when the folder cannot be used.
+ */
+export function checkDocsFolder(project, value = DOCS, core = DIR) {
+  const dir = docsFolder(value, core);
+  const rootFiles = ["AGENTS.md", "CLAUDE.md", "CURRENT.md", "docaxioms.json"];
+  const ancestors = dir.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"));
+  for (const file of rootFiles) {
+    if (ancestors.some((folder) => folder.toLowerCase() === file.toLowerCase())) {
+      stop(`${file} would be both a file and the folder ${dir}/; choose another documents folder`);
+    }
+  }
+  if (!project || !exists(project) || !statSync(project).isDirectory()) return dir;
+  const docFiles = [];
+  const walk = (from, to) => {
+    for (const entry of readdirSync(from, { withFileTypes: true })) {
+      const next = `${to}/${entry.name}`;
+      if (entry.isDirectory()) walk(join(from, entry.name), next);
+      else docFiles.push(next);
+    }
+  };
+  walk(join(HERE, "templates", DOCS), dir);
+  preflight(project, docFiles);
+  return dir;
+}
+
 /** The folder a project chooses at init for the pinned rules. */
 export function coreFolder(value = DIR) {
   return chosen(value, "core", "docaxioms or spec/docaxioms");

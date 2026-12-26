@@ -136,3 +136,11 @@ docaxioms hooks [--root <dir>]
 ```
 
 Writes `pre-commit` and `pre-push` hooks that run the check into git's own hooks folder. Run it again in each new clone. If the repository has other hooks with these names or sets `core.hooksPath`, it changes nothing, says why and exits 0. Under `balanced` or `delegated`, it refuses until a decision of the owner records the mode.
+
+## completion
+
+```text
+docaxioms completion <zsh|bash|fish>
+```
+
+Prints a static shell completion script for `zsh`, `bash` or `fish`, and changes no file. Load it in your shell startup file, for example `eval "$(npx --no-install docaxioms completion zsh)"`.

@@ -46,10 +46,12 @@ const DOCS = {
   "src/a.mjs": "export const a = 1;\n",
 };
 
-test("source code with no code extensions set is named once, with what looks like source", async () => {
+test("source code with no code extensions set is named once, with what looks like source and onboard pointer", async () => {
   const { codes, messages } = await wiring(DOCS, { entries: ["README.md"] });
   assert.ok(codes.includes("code-extensions-empty docaxioms.json"));
-  assert.match(messages.find((one) => one.includes("codeExtensions")), /src\/a\.mjs/);
+  const msg = messages.find((one) => one.includes("codeExtensions"));
+  assert.match(msg, /src\/a\.mjs/);
+  assert.match(msg, /docaxioms onboard/);
   const set = await wiring(DOCS, { entries: ["README.md"], codeExtensions: [".mjs"] });
   assert.ok(!set.codes.includes("code-extensions-empty docaxioms.json"));
 });

@@ -79,6 +79,7 @@ The check fails under `balanced` and `delegated` until a decision of yours recor
 | `init`, `onboard` | Set up a project, and check that the move is complete |
 | `update` | Updates the pinned rules to the installed version |
 | `hooks` | Adds git hooks that run the check |
+| `completion` | Prints a shell completion script for zsh, bash or fish |
 
 [Options, exit codes and what each command writes](docs/commands.md).
 
