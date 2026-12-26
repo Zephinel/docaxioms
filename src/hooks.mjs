@@ -2,11 +2,12 @@
 // Git hooks write `pre-commit` and `pre-push` into git's own hooks folder without touching git config.
 // Agent hooks install or safely merge packaged templates from src/agent-hooks/, never overwriting custom content
 // or writing through symlinks, and enforcing mode authorization under balanced/delegated before writing anything.
-import { accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { modeAuthorized } from "./authority.mjs";
 import { git, inGitRepo } from "./git.mjs";
+import { readProfile, refuseInvalid } from "./profile.mjs";
 import { project } from "./project.mjs";
 import { searchMultiSelect } from "./tui.mjs";
 
@@ -259,11 +260,12 @@ export function installHooks(root, profile) {
 function checkPathSafety(root, relTarget) {
   const parts = relTarget.split("/");
   let current = root;
+  let finalStat = null;
   for (let i = 0; i < parts.length; i += 1) {
     current = join(current, parts[i]);
     const st = statOf(current);
     if (!st) {
-      return { ok: true, exists: false, fullPath: join(root, ...parts) };
+      return { ok: true, exists: false, fullPath: join(root, ...parts), stat: null };
     }
     const relSoFar = parts.slice(0, i + 1).join("/");
     if (st.isSymbolicLink()) {
@@ -276,8 +278,9 @@ function checkPathSafety(root, relTarget) {
     if (isLast && !st.isFile()) {
       return { ok: false, reason: `${relTarget} is not a regular file` };
     }
+    if (isLast) finalStat = st;
   }
-  return { ok: true, exists: true, fullPath: join(root, ...parts) };
+  return { ok: true, exists: true, fullPath: join(root, ...parts), stat: finalStat };
 }
 
 /** Whether `root` is inside a git work tree and is not the work-tree top. */
@@ -288,25 +291,225 @@ function isGitSubfolder(root) {
   return real !== top;
 }
 
-/** Writes a new file exclusively (`wx`, mode 0o644), creating parent directories first. */
-function writeNewFile(fullPath, bytes) {
+/** Canonical exact decimal representation of a valid JSON number token: `{ zero, neg, digits, exp }`. */
+function canonicalDecimal(token) {
+  const neg = token.startsWith("-");
+  const body = neg ? token.slice(1) : token;
+  const [mantissa, expStr] = body.split(/[eE]/);
+  const [intPart, fracPart = ""] = mantissa.split(".");
+  let digits = (intPart + fracPart).replace(/^0+/, "");
+  if (!digits) return { zero: true, neg, digits: "0", exp: 0n };
+  let exp = (expStr ? BigInt(expStr) : 0n) - BigInt(fracPart.length);
+  let trailing = 0;
+  while (trailing < digits.length && digits[digits.length - 1 - trailing] === "0") trailing += 1;
+  if (trailing > 0) {
+    digits = digits.slice(0, -trailing);
+    exp += BigInt(trailing);
+  }
+  return { zero: false, neg, digits, exp };
+}
+
+/**
+ * Verifies whether a JSON document can round-trip through `JSON.parse` + `JSON.stringify` without losing
+ * duplicate object keys or altering numeric values (unsafe integers, overflows, underflows, precision loss, `-0`).
+ */
+export function canRoundTripLosslessly(rawText) {
+  const len = rawText.length;
+  let pos = 0;
+  const skipWs = () => {
+    while (pos < len) {
+      const ch = rawText[pos];
+      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") pos += 1;
+      else break;
+    }
+  };
+  const scanString = () => {
+    if (rawText[pos] !== '"') return null;
+    const start = pos;
+    pos += 1;
+    while (pos < len) {
+      const ch = rawText[pos];
+      if (ch === "\\") {
+        pos += 2;
+        continue;
+      }
+      if (ch === '"') {
+        pos += 1;
+        return rawText.slice(start, pos);
+      }
+      if (ch.charCodeAt(0) < 0x20) return null;
+      pos += 1;
+    }
+    return null;
+  };
+  const parseValue = () => {
+    skipWs();
+    if (pos >= len) return { ok: false, kind: "invalid-json", reason: "unexpected end of JSON" };
+    const ch = rawText[pos];
+    if (ch === "{") {
+      pos += 1;
+      skipWs();
+      const keys = new Set();
+      if (rawText[pos] === "}") {
+        pos += 1;
+        return { ok: true };
+      }
+      while (true) {
+        skipWs();
+        const rawKey = scanString();
+        if (rawKey === null) return { ok: false, kind: "invalid-json", reason: "expected JSON object key" };
+        let key;
+        try { key = JSON.parse(rawKey); } catch { return { ok: false, kind: "invalid-json", reason: "invalid JSON string" }; }
+        if (keys.has(key)) {
+          return { ok: false, kind: "duplicate-key", reason: `duplicate JSON key ${JSON.stringify(key)}` };
+        }
+        keys.add(key);
+        skipWs();
+        if (rawText[pos] !== ":") return { ok: false, kind: "invalid-json", reason: "expected ':'" };
+        pos += 1;
+        const valRes = parseValue();
+        if (!valRes.ok) return valRes;
+        skipWs();
+        if (rawText[pos] === ",") {
+          pos += 1;
+          continue;
+        }
+        if (rawText[pos] === "}") {
+          pos += 1;
+          return { ok: true };
+        }
+        return { ok: false, kind: "invalid-json", reason: "expected ',' or '}'" };
+      }
+    }
+    if (ch === "[") {
+      pos += 1;
+      skipWs();
+      if (rawText[pos] === "]") {
+        pos += 1;
+        return { ok: true };
+      }
+      while (true) {
+        const valRes = parseValue();
+        if (!valRes.ok) return valRes;
+        skipWs();
+        if (rawText[pos] === ",") {
+          pos += 1;
+          continue;
+        }
+        if (rawText[pos] === "]") {
+          pos += 1;
+          return { ok: true };
+        }
+        return { ok: false, kind: "invalid-json", reason: "expected ',' or ']'" };
+      }
+    }
+    if (ch === '"') {
+      const rawStr = scanString();
+      if (rawStr === null) return { ok: false, kind: "invalid-json", reason: "unterminated JSON string" };
+      try { JSON.parse(rawStr); } catch { return { ok: false, kind: "invalid-json", reason: "invalid JSON string" }; }
+      return { ok: true };
+    }
+    if (rawText.startsWith("true", pos)) { pos += 4; return { ok: true }; }
+    if (rawText.startsWith("false", pos)) { pos += 5; return { ok: true }; }
+    if (rawText.startsWith("null", pos)) { pos += 4; return { ok: true }; }
+    if (ch === "-" || (ch >= "0" && ch <= "9")) {
+      const slice = rawText.slice(pos);
+      const match = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(slice);
+      if (!match) return { ok: false, kind: "invalid-json", reason: "invalid JSON number" };
+      const rawNum = match[0];
+      pos += rawNum.length;
+      const num = Number(rawNum);
+      if (!Number.isFinite(num)) {
+        return { ok: false, kind: "lossy-number", reason: `number ${rawNum} overflows IEEE-754 double` };
+      }
+      const roundTripped = JSON.stringify(num);
+      const a = canonicalDecimal(rawNum);
+      const b = canonicalDecimal(roundTripped);
+      if (a.zero !== b.zero || a.neg !== b.neg || a.digits !== b.digits || a.exp !== b.exp) {
+        return { ok: false, kind: "lossy-number", reason: `number ${rawNum} cannot be rewritten losslessly` };
+      }
+      return { ok: true };
+    }
+    return { ok: false, kind: "invalid-json", reason: `unexpected token "${ch}"` };
+  };
+
+  const res = parseValue();
+  if (!res.ok) return res;
+  skipWs();
+  if (pos !== len) return { ok: false, kind: "invalid-json", reason: "trailing characters after JSON value" };
+  return { ok: true };
+}
+
+/** Writes a new file exclusively (`wx`, mode 0o644), unlinking any partial file on write error. */
+export function writeNewFileSafe(root, relTarget, fullPath, bytes, { writeFn = writeFileSync } = {}) {
   mkdirSync(dirname(fullPath), { recursive: true });
+  const recheck = checkPathSafety(root, relTarget);
+  if (!recheck.ok) throw new Error(recheck.reason);
+  if (recheck.exists) throw new Error(`${relTarget} appeared while docaxioms hooks was running; nothing was written`);
   const handle = openSync(fullPath, "wx", 0o644);
+  let closed = false;
   try {
-    writeFileSync(handle, bytes);
-  } finally {
+    writeFn(handle, bytes);
     closeSync(handle);
+    closed = true;
+  } catch (error) {
+    if (!closed) {
+      try { closeSync(handle); } catch { /* ignore close error */ }
+    }
+    try { unlinkSync(fullPath); } catch { /* best-effort cleanup */ }
+    throw error;
   }
 }
 
-/** Overwrites an existing verified regular file without following symlinks on POSIX. */
-function writeExistingFile(fullPath, text) {
-  const flags = constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
-  const handle = openSync(fullPath, flags);
+/**
+ * Atomically replaces an existing verified regular file (`nlink === 1`) via an exclusive temp file
+ * in the same directory, preserving permissions and re-verifying parent path safety, target identity,
+ * and original bytes right before `renameSync`. Never opens the target with `O_TRUNC`.
+ */
+export function writeExistingFileAtomic(
+  root,
+  relTarget,
+  fullPath,
+  expectedStat,
+  expectedBytes,
+  nextText,
+  { writeFn = writeFileSync, beforeRename = null } = {},
+) {
+  if (!expectedStat?.isFile() || expectedStat.nlink > 1) {
+    throw new Error(`${relTarget} is not a single-link regular file; nothing was written`);
+  }
+  const tmp = `${fullPath}.${process.pid}.tmp`;
+  const handle = openSync(tmp, "wx", 0o600);
+  let closed = false;
   try {
-    writeFileSync(handle, text, "utf8");
-  } finally {
-    closeSync(handle);
+    try {
+      writeFn(handle, Buffer.from(nextText, "utf8"));
+    } finally {
+      closeSync(handle);
+      closed = true;
+    }
+    chmodSync(tmp, expectedStat.mode & 0o777);
+    if (beforeRename) beforeRename();
+    const recheck = checkPathSafety(root, relTarget);
+    if (!recheck.ok) throw new Error(recheck.reason);
+    if (!recheck.exists) throw new Error(`${relTarget} disappeared while docaxioms hooks was running; nothing was written`);
+    const curStat = lstatSync(fullPath);
+    if (
+      !curStat.isFile()
+      || curStat.nlink !== 1
+      || (expectedStat.ino !== 0 && curStat.ino !== expectedStat.ino)
+      || (expectedStat.dev !== 0 && curStat.dev !== expectedStat.dev)
+      || !readFileSync(fullPath).equals(expectedBytes)
+    ) {
+      throw new Error(`${relTarget} changed while docaxioms hooks was running; nothing was written`);
+    }
+    renameSync(tmp, fullPath);
+  } catch (error) {
+    if (!closed) {
+      try { closeSync(handle); } catch { /* ignore close error */ }
+    }
+    rmSync(tmp, { force: true });
+    throw error;
   }
 }
 
@@ -320,8 +523,35 @@ function entryMentionsDocaxioms(entry) {
   return false;
 }
 
+const CODEX_TOML_HOOKS_RE = /docaxioms|^\s*\[+\s*["']?hooks["']?(?:\s*\]|\s*\.)|^\s*["']?hooks["']?\s*(?:=|\.)/m;
+
+/** Conservative check of `.codex/config.toml` that never follows symlinks and skips on any ambiguity or read error. */
+function checkCodexConfigToml(root) {
+  const tomlPath = join(root, ".codex", "config.toml");
+  let tomlStat;
+  try {
+    tomlStat = statOf(tomlPath);
+  } catch {
+    return { ok: false, reason: ".codex/config.toml could not be inspected; configure Codex hooks manually from docaxioms hooks --print codex" };
+  }
+  if (!tomlStat) return { ok: true };
+  if (!tomlStat.isFile()) {
+    return { ok: false, reason: ".codex/config.toml is not a regular file; configure Codex hooks manually from docaxioms hooks --print codex" };
+  }
+  let tomlText;
+  try {
+    tomlText = readFileSync(tomlPath, "utf8");
+  } catch {
+    return { ok: false, reason: ".codex/config.toml could not be read; configure Codex hooks manually from docaxioms hooks --print codex" };
+  }
+  if (CODEX_TOML_HOOKS_RE.test(tomlText)) {
+    return { ok: false, reason: ".codex/config.toml already configures hooks; add entries manually from docaxioms hooks --print codex" };
+  }
+  return { ok: true };
+}
+
 /** Plans (when `dryRun` is true) or installs/merges one agent hook target safely and idempotently. */
-function runAgentHook(root, spec, { dryRun = false, subfolder = false } = {}) {
+function runAgentHook(root, spec, { dryRun = false, inGit = true, subfolder = false } = {}) {
   if (subfolder) {
     return {
       agent: spec.id,
@@ -331,24 +561,24 @@ function runAgentHook(root, spec, { dryRun = false, subfolder = false } = {}) {
     };
   }
 
+  if (spec.id === "codex" && !inGit) {
+    return {
+      agent: spec.id,
+      target: spec.target,
+      state: "skipped",
+      reason: "Codex hooks require a git work tree",
+    };
+  }
+
   const safety = checkPathSafety(root, spec.target);
   if (!safety.ok) {
     return { agent: spec.id, target: spec.target, state: "skipped", reason: safety.reason };
   }
 
   if (spec.id === "codex") {
-    const tomlPath = join(root, ".codex", "config.toml");
-    const tomlStat = statOf(tomlPath);
-    if (tomlStat?.isFile()) {
-      const tomlText = readFileSync(tomlPath, "utf8");
-      if (/(?:docaxioms|\[hooks|\bhooks\.)/.test(tomlText)) {
-        return {
-          agent: spec.id,
-          target: spec.target,
-          state: "skipped",
-          reason: ".codex/config.toml already configures hooks; add entries manually from docaxioms hooks --print codex",
-        };
-      }
+    const tomlCheck = checkCodexConfigToml(root);
+    if (!tomlCheck.ok) {
+      return { agent: spec.id, target: spec.target, state: "skipped", reason: tomlCheck.reason };
     }
   }
 
@@ -356,12 +586,13 @@ function runAgentHook(root, spec, { dryRun = false, subfolder = false } = {}) {
   const rawText = rawBytes.toString("utf8");
 
   if (!safety.exists) {
-    if (!dryRun) writeNewFile(safety.fullPath, rawBytes);
+    if (!dryRun) writeNewFileSafe(root, spec.target, safety.fullPath, rawBytes);
     return { agent: spec.id, target: spec.target, state: "installed" };
   }
 
+  const existingBytes = readFileSync(safety.fullPath);
+
   if (spec.kind === "standalone-file") {
-    const existingBytes = readFileSync(safety.fullPath);
     const sameBytes = existingBytes.equals(rawBytes)
       || existingBytes.toString("utf8").replace(/\r\n/g, "\n") === rawText.replace(/\r\n/g, "\n");
     if (sameBytes) return { agent: spec.id, target: spec.target, state: "already" };
@@ -373,9 +604,10 @@ function runAgentHook(root, spec, { dryRun = false, subfolder = false } = {}) {
     };
   }
 
+  const existingText = existingBytes.toString("utf8");
   let existing;
   try {
-    existing = JSON.parse(readFileSync(safety.fullPath, "utf8"));
+    existing = JSON.parse(existingText);
   } catch {
     return {
       agent: spec.id,
@@ -393,6 +625,36 @@ function runAgentHook(root, spec, { dryRun = false, subfolder = false } = {}) {
     };
   }
 
+  const lossless = canRoundTripLosslessly(existingText);
+  if (!lossless.ok && lossless.kind === "duplicate-key") {
+    return {
+      agent: spec.id,
+      target: spec.target,
+      state: "skipped",
+      reason: `${spec.target} contains duplicate keys or numbers that cannot be rewritten losslessly (${lossless.reason}); merge manually from docaxioms hooks --print ${spec.id}`,
+    };
+  }
+
+  const mergeGuard = () => {
+    if (!lossless.ok) {
+      return {
+        agent: spec.id,
+        target: spec.target,
+        state: "skipped",
+        reason: `${spec.target} contains duplicate keys or numbers that cannot be rewritten losslessly (${lossless.reason}); merge manually from docaxioms hooks --print ${spec.id}`,
+      };
+    }
+    if (safety.stat.nlink > 1) {
+      return {
+        agent: spec.id,
+        target: spec.target,
+        state: "skipped",
+        reason: `${spec.target} has multiple hard links; update it manually from docaxioms hooks --print ${spec.id}`,
+      };
+    }
+    return null;
+  };
+
   const template = JSON.parse(rawText);
 
   if (spec.kind === "docaxioms-key-json") {
@@ -400,9 +662,11 @@ function runAgentHook(root, spec, { dryRun = false, subfolder = false } = {}) {
       return { agent: spec.id, target: spec.target, state: "already" };
     }
     if (existing.docaxioms === undefined) {
+      const blocked = mergeGuard();
+      if (blocked) return blocked;
       if (!dryRun) {
         const merged = { ...existing, docaxioms: template.docaxioms };
-        writeExistingFile(safety.fullPath, `${JSON.stringify(merged, null, 2)}\n`);
+        writeExistingFileAtomic(root, spec.target, safety.fullPath, safety.stat, existingBytes, `${JSON.stringify(merged, null, 2)}\n`);
       }
       return { agent: spec.id, target: spec.target, state: "merged" };
     }
@@ -447,19 +711,21 @@ function runAgentHook(root, spec, { dryRun = false, subfolder = false } = {}) {
     const tplStop = template.hooks.Stop[0];
     const startDoc = startArr.filter(entryMentionsDocaxioms);
     const stopDoc = stopArr.filter(entryMentionsDocaxioms);
+    const startExact = startArr.filter((entry) => isDeepStrictEqual(entry, tplStart));
+    const stopExact = stopArr.filter((entry) => isDeepStrictEqual(entry, tplStop));
 
     if (
-      startDoc.length > 0
-      && stopDoc.length > 0
-      && startArr.some((entry) => isDeepStrictEqual(entry, tplStart))
-      && stopArr.some((entry) => isDeepStrictEqual(entry, tplStop))
-      && startDoc.every((entry) => isDeepStrictEqual(entry, tplStart))
-      && stopDoc.every((entry) => isDeepStrictEqual(entry, tplStop))
+      startDoc.length === 1
+      && stopDoc.length === 1
+      && startExact.length === 1
+      && stopExact.length === 1
     ) {
       return { agent: spec.id, target: spec.target, state: "already" };
     }
 
     if (startDoc.length === 0 && stopDoc.length === 0) {
+      const blocked = mergeGuard();
+      if (blocked) return blocked;
       if (!dryRun) {
         const merged = {
           ...existing,
@@ -469,9 +735,18 @@ function runAgentHook(root, spec, { dryRun = false, subfolder = false } = {}) {
             Stop: [...stopArr, structuredClone(tplStop)],
           },
         };
-        writeExistingFile(safety.fullPath, `${JSON.stringify(merged, null, 2)}\n`);
+        writeExistingFileAtomic(root, spec.target, safety.fullPath, safety.stat, existingBytes, `${JSON.stringify(merged, null, 2)}\n`);
       }
       return { agent: spec.id, target: spec.target, state: "merged" };
+    }
+
+    if (startDoc.length > 1 || stopDoc.length > 1) {
+      return {
+        agent: spec.id,
+        target: spec.target,
+        state: "skipped",
+        reason: `${spec.target} already has multiple docaxioms hook entries; deduplicate manually (see docaxioms hooks --print ${spec.id})`,
+      };
     }
 
     return {
@@ -485,25 +760,103 @@ function runAgentHook(root, spec, { dryRun = false, subfolder = false } = {}) {
   throw new Error(`unsupported hook kind: ${spec.kind}`);
 }
 
+/** Builds a rich error carrying completed, failed, and not-attempted hook targets when a batch fails midway. */
+function partialHooksError(error, completed, failedTarget, notAttempted) {
+  const lines = [`hooks installation failed on ${failedTarget}: ${error.message}`];
+  const hasCompleted = Boolean(completed.git) || completed.agents.length > 0;
+  if (hasCompleted) {
+    lines.push("completed before failure:");
+    for (const line of formatHooksSummary(completed)) lines.push(`  ${line}`);
+  } else {
+    lines.push("completed before failure: none");
+  }
+  lines.push(`not attempted: ${notAttempted.length ? notAttempted.join(", ") : "none"}`);
+  const wrapped = new Error(lines.join("\n"), { cause: error });
+  wrapped.partial = {
+    completed,
+    failed: { target: failedTarget, message: error.message },
+    notAttempted,
+  };
+  return wrapped;
+}
+
+/**
+ * Installs selected Git and/or coding-agent hooks sequentially, reporting any already-completed targets,
+ * the failing target, and unattempted targets if an unexpected error interrupts the run midway.
+ */
+export function installSelectedHooks(root, profile, { wantGit = false, wantAgents = [], skipNoGit = false } = {}) {
+  const ids = wantAgents.length ? parseAgentSelection(wantAgents) : [];
+  assertHooksAuthorized(root, profile);
+
+  let gitResult = null;
+  if (wantGit) {
+    if (skipNoGit && !inGitRepo(root)) {
+      gitResult = { state: "skipped", folder: null, wrote: [], reasons: [`${root} is not in a git work tree`] };
+    } else {
+      try {
+        gitResult = installHooks(root, profile);
+      } catch (error) {
+        if (ids.length === 0) throw error;
+        throw partialHooksError(error, { git: null, agents: [] }, "git", ids);
+      }
+    }
+  }
+
+  const completedAgents = [];
+  if (ids.length > 0) {
+    const inGit = inGitRepo(root);
+    const subfolder = inGit ? isGitSubfolder(root) : false;
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i];
+      try {
+        completedAgents.push(runAgentHook(root, AGENT_HOOK_MAP.get(id), { dryRun: false, inGit, subfolder }));
+      } catch (error) {
+        throw partialHooksError(error, { git: gitResult, agents: completedAgents }, id, ids.slice(i + 1));
+      }
+    }
+  }
+
+  return { git: gitResult, agents: completedAgents };
+}
+
 /**
  * Installs or safely merges project-level coding-agent hooks for `agents` in `root`.
  * Enforces mode authorization before writing anything and returns an array of per-agent results.
  */
 export function installAgentHooks(root, profile, agents) {
   const ids = parseAgentSelection(agents);
-  assertHooksAuthorized(root, profile);
-  const subfolder = isGitSubfolder(root);
-  return ids.map((id) => runAgentHook(root, AGENT_HOOK_MAP.get(id), { dryRun: false, subfolder }));
+  return installSelectedHooks(root, profile, { wantGit: false, wantAgents: ids }).agents;
 }
 
 /** Pre-inspects git hooks and all 5 coding-agent hooks without writing any file. */
 export function inspectHooks(root, profile) {
   assertHooksAuthorized(root, profile);
   const gitPlan = planGitHooks(root);
-  const subfolder = isGitSubfolder(root);
-  const agents = AGENT_HOOKS.map((spec) => runAgentHook(root, spec, { dryRun: true, subfolder }));
+  const inGit = gitPlan.state !== "no-git";
+  const subfolder = inGit ? isGitSubfolder(root) : false;
+  const agents = AGENT_HOOKS.map((spec) => runAgentHook(root, spec, { dryRun: true, inGit, subfolder }));
   return { git: gitPlan, agents };
 }
+
+/** Captures a target's current existence, file identity, and bytes for interactive TOCTOU verification. */
+function snapshotAgentTarget(root, spec) {
+  const safety = checkPathSafety(root, spec.target);
+  if (!safety.ok) return { ok: false, reason: safety.reason };
+  if (!safety.exists) return { ok: true, exists: false, bytes: null };
+  try {
+    return { ok: true, exists: true, bytes: readFileSync(safety.fullPath) };
+  } catch (error) {
+    return { ok: false, reason: error.message };
+  }
+}
+
+const sameAgentSnapshot = (a, b) => {
+  if (a.ok !== b.ok) return false;
+  if (!a.ok) return a.reason === b.reason;
+  if (a.exists !== b.exists) return false;
+  if (!a.exists) return true;
+  return a.bytes.equals(b.bytes);
+};
 
 const badgeForGit = (gitPlan) => {
   if (gitPlan.state === "already") return "(already installed)";
@@ -522,27 +875,33 @@ const badgeForAgent = (result) => {
 /** Computes initial selected hook targets for `hooks -i` based on installed hooks and detected agent folders. */
 function defaultInteractiveSelection(root, inspected) {
   const gitUsable = inspected.git.state === "ready" || inspected.git.state === "already";
+  const usableAgents = new Set(
+    inspected.agents.filter((one) => one.state !== "skipped").map((one) => one.agent),
+  );
   const alreadyIds = [
     ...(inspected.git.state === "already" ? ["git"] : []),
     ...inspected.agents.filter((one) => one.state === "already").map((one) => one.agent),
   ];
-  const detectedAgents = AGENT_HOOKS.filter((spec) => Boolean(statOf(join(root, spec.detectDir))?.isDirectory())).map((spec) => spec.id);
+  const detectedDirs = AGENT_HOOKS.filter((spec) => Boolean(statOf(join(root, spec.detectDir))?.isDirectory())).map((spec) => spec.id);
 
-  if (alreadyIds.length > 0 || detectedAgents.length > 0) {
+  if (alreadyIds.length > 0 || detectedDirs.length > 0) {
     const selected = new Set(alreadyIds);
     if (gitUsable) selected.add("git");
-    for (const id of detectedAgents) selected.add(id);
+    for (const id of detectedDirs) {
+      if (usableAgents.has(id)) selected.add(id);
+    }
     return [...selected];
   }
   return [
     ...(gitUsable ? ["git"] : []),
-    ...DEFAULT_INTERACTIVE_AGENTS,
+    ...DEFAULT_INTERACTIVE_AGENTS.filter((id) => usableAgents.has(id)),
   ];
 }
 
 /**
  * Interactive multi-select picker and installer for `docaxioms hooks -i`.
- * Uses `searchMultiSelect` from `src/tui.mjs` and installs all chosen targets safely.
+ * Uses `searchMultiSelect` from `src/tui.mjs`, re-verifies `docaxioms.json` and target states
+ * after confirmation before writing, and installs all chosen targets safely.
  */
 export async function installHooksInteractive(
   root,
@@ -556,7 +915,9 @@ export async function installHooksInteractive(
   if (!terminal) {
     throw new Error("hooks -i requires an interactive terminal; pass --git and/or --agent <name|all> instead");
   }
+  const initialMode = profile.autonomy ?? "direct";
   const inspected = inspectHooks(root, profile);
+  const initialSnapshots = new Map(AGENT_HOOKS.map((spec) => [spec.id, snapshotAgentTarget(root, spec)]));
   const gitDesc = inspected.git.state === "own" || inspected.git.state === "no-git"
     ? `Git pre-commit & pre-push hooks (.git/hooks/*). Conflict: ${inspected.git.reasons.join("; ")}`
     : "Git pre-commit & pre-push hooks (.git/hooks/*): untracked local reminders that run docaxioms check.";
@@ -596,17 +957,58 @@ export async function installHooksInteractive(
     { input: io.input, output: io.output, env },
   );
 
+  if (chosen.length === 0) {
+    return { selected: [], git: null, agents: [] };
+  }
+
+  // Re-read docaxioms.json strictly and re-inspect selected targets before writing anything (TOCTOU guard).
+  const freshProfile = readProfile(root);
+  refuseInvalid(freshProfile);
+  assertHooksAuthorized(root, freshProfile);
+  const freshMode = freshProfile.autonomy ?? "direct";
+  if (freshMode !== initialMode) {
+    throw new Error(`docaxioms.json autonomy mode changed from "${initialMode}" to "${freshMode}" while the prompt was open; nothing was written. Re-run docaxioms hooks -i`);
+  }
+
+  const freshInspected = inspectHooks(root, freshProfile);
+  const changed = [];
   const wantGit = chosen.includes("git");
   const wantAgents = chosen.filter((id) => id !== "git");
-  let gitResult = null;
+
   if (wantGit) {
-    if (inspected.git.state === "no-git") {
-      gitResult = { state: "skipped", folder: null, wrote: [], reasons: inspected.git.reasons };
-    } else {
-      gitResult = installHooks(root, profile);
+    const before = inspected.git;
+    const after = freshInspected.git;
+    if (
+      before.state !== after.state
+      || before.folder !== after.folder
+      || !isDeepStrictEqual(before.write, after.write)
+      || !isDeepStrictEqual(before.reasons, after.reasons)
+    ) {
+      changed.push("git");
     }
   }
-  const agentResults = wantAgents.length ? installAgentHooks(root, profile, wantAgents) : [];
+  const initialAgentsById = new Map(inspected.agents.map((one) => [one.agent, one]));
+  const freshAgentsById = new Map(freshInspected.agents.map((one) => [one.agent, one]));
+  for (const id of wantAgents) {
+    const before = initialAgentsById.get(id);
+    const after = freshAgentsById.get(id);
+    const snapAfter = snapshotAgentTarget(root, AGENT_HOOK_MAP.get(id));
+    if (
+      !isDeepStrictEqual(before, after)
+      || !sameAgentSnapshot(initialSnapshots.get(id), snapAfter)
+    ) {
+      changed.push(id);
+    }
+  }
+  if (changed.length > 0) {
+    throw new Error(`target state changed while the prompt was open (${changed.join(", ")}); nothing was written. Re-run docaxioms hooks -i`);
+  }
+
+  const { git: gitResult, agents: agentResults } = installSelectedHooks(root, freshProfile, {
+    wantGit,
+    wantAgents,
+    skipNoGit: true,
+  });
   return { selected: chosen, git: gitResult, agents: agentResults };
 }
 
@@ -645,7 +1047,7 @@ export function formatHooksSummary({ git: gitResult = null, agents = [] }, { inc
 
   const writtenAgents = agents.filter((one) => one.state === "installed" || one.state === "merged");
   if (writtenAgents.length > 0) {
-    lines.push(`Tracked project files: review and commit ${writtenAgents.map((one) => one.target).join(", ")}.`);
+    lines.push(`Project hook files written (review and git add to commit): ${writtenAgents.map((one) => one.target).join(", ")}.`);
   }
   if (gitResult?.state === "installed") {
     lines.push("Untracked git hooks (.git/hooks/*): nothing to commit; run docaxioms hooks again in each new clone.");

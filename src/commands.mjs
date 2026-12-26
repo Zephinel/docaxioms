@@ -176,7 +176,8 @@ export const COMMANDS = [
     name: "hooks",
     summary: "Adds git or coding-agent hooks that run the check",
     usage: [
-      "docaxioms hooks  [--root <dir>] [--git] [--agent <name|all>...] [-i]",
+      "docaxioms hooks  [--root <dir>] [--git] [--agent <name|all>...]",
+      "docaxioms hooks  -i [--root <dir>]",
       "docaxioms hooks  --print <claude-code|codex|agy|pi|opencode>",
     ],
     minPositionals: 0,
@@ -186,7 +187,7 @@ export const COMMANDS = [
       git: { type: "boolean", default: false, description: "Install Git pre-commit and pre-push hooks" },
       agent: { type: "string", multiple: true, default: [], arg: "<name|all>", choices: [...AGENT_HOOK_NAMES, "all"], description: "Install coding-agent hooks (comma-separated or repeatable; or all)" },
       interactive: { type: "boolean", short: "i", default: false, description: "Choose Git and coding-agent hooks interactively" },
-      print: { type: "string", arg: "<agent>", choices: AGENT_HOOK_NAMES, description: "Print a packaged coding-agent hook file to stdout" },
+      print: { type: "string", noDuplicate: true, arg: "<agent>", choices: AGENT_HOOK_NAMES, description: "Print a packaged coding-agent hook file to stdout" },
       help: HELP_OPTION,
     },
   },
@@ -273,7 +274,7 @@ export function parseCommand(name, args) {
 
   let parsed;
   try {
-    parsed = parseArgs({ args, options: parseOptions, strict: true, allowPositionals: true });
+    parsed = parseArgs({ args, options: parseOptions, strict: true, allowPositionals: true, tokens: true });
   } catch (error) {
     if (error?.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") {
       const match = /Unknown option '([^']+)'/.exec(error.message);
@@ -288,8 +289,18 @@ export function parseCommand(name, args) {
     throw error;
   }
 
-  const { values, positionals } = parsed;
+  const { values, positionals, tokens } = parsed;
   if (values.help) return { help: true, values, positionals };
+
+  const seenOptions = new Set();
+  for (const token of tokens) {
+    if (token.kind !== "option") continue;
+    if (!spec.options[token.name]?.noDuplicate) continue;
+    if (seenOptions.has(token.name)) {
+      throw new Error(`--${token.name} may only be given once`);
+    }
+    seenOptions.add(token.name);
+  }
 
   if (name === "check" && values.hook && (values.report || values["strict-aids"] || values["require-base"] || values.json)) {
     throw new Error("--hook cannot be combined with --report, --strict-aids, --require-base or --json");

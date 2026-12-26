@@ -132,7 +132,8 @@ It refuses if the project changed the text of a pinned file. If only its line en
 ## hooks
 
 ```text
-docaxioms hooks [--root <dir>] [--git] [--agent <name|all>...] [-i]
+docaxioms hooks [--root <dir>] [--git] [--agent <name|all>...]
+docaxioms hooks -i [--root <dir>]
 docaxioms hooks --print <claude-code|codex|agy|pi|opencode>
 ```
 

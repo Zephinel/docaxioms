@@ -23,23 +23,79 @@ function mjsFiles(dir, out = []) {
 const REGEX_PREV_KEYWORDS = new Set([
   "return", "case", "throw", "typeof", "void", "delete", "in", "instanceof", "of", "new", "yield", "await", "else", "do",
 ]);
+const CONTROL_FLOW_KEYWORDS = new Set(["if", "while", "for", "with", "catch"]);
+const EXPR_BRACE_KEYWORDS = new Set([
+  "return", "throw", "yield", "await", "typeof", "void", "delete", "in", "instanceof", "of", "new",
+]);
+const EXPR_BRACE_PUNCTS = new Set([
+  "(", "[", ",", "?", "=", "+", "-", "*", "/", "%", "<", ">", "&", "|", "^", "!", "~", "??", "??=",
+]);
 
 function canStartRegex(prev) {
   if (!prev) return true;
   if (prev.type === "ident") return REGEX_PREV_KEYWORDS.has(prev.value);
-  if (prev.type === "punct") return prev.value !== ")" && prev.value !== "]" && prev.value !== "++" && prev.value !== "--";
+  if (prev.type === "punct") {
+    if (prev.value === ")") return Boolean(prev.afterControlHeader);
+    if (prev.value === "}") return !prev.closesExpr;
+    return prev.value !== "]" && prev.value !== "++" && prev.value !== "--";
+  }
   return false;
+}
+
+const SINGLE_ESCAPES = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v", 0: "\0" };
+
+function scanStringLiteral(source, start) {
+  const quote = source[start];
+  let pos = start + 1;
+  let value = "";
+  while (pos < source.length && source[pos] !== quote && source[pos] !== "\n") {
+    if (source[pos] === "\\") {
+      const next = source[pos + 1];
+      if (next === undefined) { pos += 1; break; }
+      if (next === "\n") { pos += 2; continue; }
+      if (next === "\r") { pos += source[pos + 2] === "\n" ? 3 : 2; continue; }
+      if (next === "x" && /^[0-9a-fA-F]{2}/.test(source.slice(pos + 2, pos + 4))) {
+        value += String.fromCharCode(parseInt(source.slice(pos + 2, pos + 4), 16));
+        pos += 4;
+        continue;
+      }
+      if (next === "u") {
+        if (source[pos + 2] === "{") {
+          const end = source.indexOf("}", pos + 3);
+          if (end !== -1 && /^[0-9a-fA-F]+$/.test(source.slice(pos + 3, end))) {
+            value += String.fromCodePoint(parseInt(source.slice(pos + 3, end), 16));
+            pos = end + 1;
+            continue;
+          }
+        } else if (/^[0-9a-fA-F]{4}/.test(source.slice(pos + 2, pos + 6))) {
+          value += String.fromCharCode(parseInt(source.slice(pos + 2, pos + 6), 16));
+          pos += 6;
+          continue;
+        }
+      }
+      value += Object.hasOwn(SINGLE_ESCAPES, next) ? SINGLE_ESCAPES[next] : next;
+      pos += 2;
+    } else {
+      value += source[pos];
+      pos += 1;
+    }
+  }
+  return { value, end: pos < source.length && source[pos] === quote ? pos + 1 : pos };
 }
 
 /**
  * Single-pass JS tokenizer that strips comments, masks non-specifier template/string bodies,
+ * tracks control-flow headers and object-literal vs block braces for regex vs division disambiguation,
  * and tracks brace depth so static import/re-export specifiers are parsed without false edges.
  */
 function tokenize(source) {
   const tokens = [];
   let i = 0;
   let braceDepth = 0;
+  let ternaryDepth = 0;
   const templateBraceStack = [];
+  const parenStack = [];
+  const braceStack = [];
 
   const emit = (token) => {
     tokens.push(token);
@@ -62,6 +118,7 @@ function tokenize(source) {
         emit({ type: "template", depth: braceDepth });
         emit({ type: "punct", value: "{", depth: braceDepth });
         templateBraceStack.push(braceDepth);
+        braceStack.push({ isExpr: false, isTemplate: true });
         braceDepth += 1;
         return pos + 2;
       }
@@ -89,20 +146,9 @@ function tokenize(source) {
       continue;
     }
     if (ch === "'" || ch === '"') {
-      const quote = ch;
-      let pos = i + 1;
-      let value = "";
-      while (pos < source.length && source[pos] !== quote && source[pos] !== "\n") {
-        if (source[pos] === "\\") {
-          if (pos + 1 < source.length) value += source[pos + 1];
-          pos += 2;
-        } else {
-          value += source[pos];
-          pos += 1;
-        }
-      }
+      const { value, end } = scanStringLiteral(source, i);
       emit({ type: "string", value, depth: braceDepth });
-      i = pos < source.length && source[pos] === quote ? pos + 1 : pos;
+      i = end;
       continue;
     }
     if (ch === "`") {
@@ -130,20 +176,76 @@ function tokenize(source) {
       i = pos;
       continue;
     }
+    if (ch === "(") {
+      const prev = tokens[tokens.length - 1];
+      const prev2 = tokens[tokens.length - 2];
+      const prev3 = tokens[tokens.length - 3];
+      const isControlFlowHeader = Boolean(
+        (prev?.type === "ident" && CONTROL_FLOW_KEYWORDS.has(prev.value) && !(prev2?.type === "punct" && prev2.value === "."))
+        || (prev?.type === "ident" && prev.value === "await" && prev2?.type === "ident" && prev2.value === "for" && !(prev3?.type === "punct" && prev3.value === ".")),
+      );
+      parenStack.push({ isControlFlowHeader });
+      emit({ type: "punct", value: "(", depth: braceDepth });
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      const info = parenStack.pop();
+      emit({ type: "punct", value: ")", depth: braceDepth, afterControlHeader: Boolean(info?.isControlFlowHeader) });
+      i += 1;
+      continue;
+    }
     if (ch === "{") {
+      const prev = tokens[tokens.length - 1];
+      const prev2 = tokens[tokens.length - 2];
+      const isExpr = Boolean(
+        (prev?.type === "punct" && EXPR_BRACE_PUNCTS.has(prev.value))
+        || (prev?.type === "punct" && prev.value === ":" && (braceStack.at(-1)?.isExpr || prev.isTernaryColon))
+        || (prev?.type === "ident" && EXPR_BRACE_KEYWORDS.has(prev.value) && !(prev2?.type === "punct" && prev2.value === ".")),
+      );
+      braceStack.push({ isExpr, isTemplate: false });
       emit({ type: "punct", value: "{", depth: braceDepth });
       braceDepth += 1;
       i += 1;
       continue;
     }
     if (ch === "}") {
+      const info = braceStack.pop();
       braceDepth = Math.max(0, braceDepth - 1);
-      emit({ type: "punct", value: "}", depth: braceDepth });
+      emit({ type: "punct", value: "}", depth: braceDepth, closesExpr: Boolean(info?.isExpr) });
       if (templateBraceStack.length > 0 && templateBraceStack[templateBraceStack.length - 1] === braceDepth) {
         templateBraceStack.pop();
         i = scanTemplateChunk(i + 1);
         continue;
       }
+      i += 1;
+      continue;
+    }
+    if (ch === "=" && source[i + 1] === ">") {
+      emit({ type: "punct", value: "=>", depth: braceDepth });
+      i += 2;
+      continue;
+    }
+    if (ch === "?" && source[i + 1] === "?" && source[i + 2] === "=") {
+      emit({ type: "punct", value: "??=", depth: braceDepth });
+      i += 3;
+      continue;
+    }
+    if (ch === "?" && (source[i + 1] === "." || source[i + 1] === "?")) {
+      emit({ type: "punct", value: source.slice(i, i + 2), depth: braceDepth });
+      i += 2;
+      continue;
+    }
+    if (ch === "?") {
+      ternaryDepth += 1;
+      emit({ type: "punct", value: "?", depth: braceDepth });
+      i += 1;
+      continue;
+    }
+    if (ch === ":") {
+      const isTernaryColon = !braceStack.at(-1)?.isExpr && ternaryDepth > 0;
+      if (isTernaryColon) ternaryDepth -= 1;
+      emit({ type: "punct", value: ":", depth: braceDepth, isTernaryColon });
       i += 1;
       continue;
     }
@@ -294,6 +396,38 @@ test("relativeImports detects whitespace-omitted static specifiers and ignores s
     "src/c.mjs",
     "src/d.mjs",
     "src/e.mjs",
+  ]);
+});
+
+test("relativeImports disambiguates control-flow regexes, object-literal division, nested templates, and escaped specifiers", () => {
+  // Exact Codex counterexample 1: regex literal immediately after if (...) header containing `[` / `{`.
+  assert.deepEqual(
+    relativeImports("src/sample.mjs", 'if (ok) /[{]/.test(text);\nimport"./b.mjs";'),
+    ["src/b.mjs"],
+  );
+  // Exact Codex counterexample 2: division immediately after object literal `{}` on the same line as export.
+  assert.deepEqual(
+    relativeImports("src/sample.mjs", 'const n = {} / 2; export * from "./b.mjs";'),
+    ["src/b.mjs"],
+  );
+  // Additional control-flow headers, expression parens, ternary/nested object division, block-followed regex,
+  // nested template literals, and hex/unicode escaped specifiers.
+  const complex = [
+    'while (cond) /[{]/.test(text);',
+    'for (const item of list) /[{]/.test(item);',
+    'const avg = (a + b) / 2; const propDiv = obj.if(x) / 2;',
+    'if (flag) { run(); } /[{]/.test(text);',
+    'const nested = { k: {} / 2 }; const tern = ok ? 1 : {} / 2;',
+    'const arrow = () => { return 1; };',
+    'const tpl = `outer ${`inner ${/[{]/.source} ${x}`} end`;',
+    'import "./\\x61.mjs";',
+    'import "./\\u0062.mjs";',
+    'export { z } from "./\\u{63}.mjs";',
+  ].join("\n");
+  assert.deepEqual(relativeImports("src/sample.mjs", complex), [
+    "src/a.mjs",
+    "src/b.mjs",
+    "src/c.mjs",
   ]);
 });
 

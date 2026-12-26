@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { AGENT_HOOK_NAMES, COMMANDS, COMMAND_NAMES, SHELLS, completionScript } from "../src/commands.mjs";
+import { AGENT_HOOK_NAMES as HOOKS_AGENT_HOOK_NAMES } from "../src/hooks.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/docaxioms.mjs", import.meta.url));
 const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -42,6 +43,7 @@ test("completion prints static zsh, bash and fish scripts and rejects missing, u
 });
 
 test("generated completion scripts cover every subcommand, public option and enum from src/commands.mjs", () => {
+  assert.deepEqual(AGENT_HOOK_NAMES, HOOKS_AGENT_HOOK_NAMES);
   for (const shell of SHELLS) {
     const script = completionScript(shell);
     for (const spec of COMMANDS) {
