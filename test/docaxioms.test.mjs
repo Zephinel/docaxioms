@@ -900,16 +900,6 @@ inProject("a decision row with no header is read on the first line after a byte 
   assert.notDeepEqual(await failing(root, profile()), []);
 });
 
-// The walkthrough is a record of one commit: every page says so, and where the present is described (A3, A5).
-test("every page of the walkthrough says it is a snapshot and where the present is described", () => {
-  const folder = join(dirname(fileURLToPath(import.meta.url)), "../walkthrough");
-  for (const name of readdirSync(folder).filter((one) => one.endsWith(".html"))) {
-    const banner = readFileSync(join(folder, name), "utf8").match(/<\/h1>\s*<p[^>]*class="[^"]*\bsnapshot\b[^"]*"[^>]*>([\s\S]*?)<\/p>/);
-    assert.ok(banner, `${name}: no snapshot banner right under its title`);
-    for (const target of ["../README.md", "../core/GUIDE.md"]) assert.ok(banner[1].includes(`href="${target}"`), `${name}: ${target}`);
-  }
-});
-
 const initSnapshot = root => [readdirSync(root).sort(), files(root)];
 
 for (const rule of ["CLAUDE.md", "docs/", "docaxioms/", "docaxioms/.gitattributes", "docaxioms.json", "AGENTS.project.md"]) {

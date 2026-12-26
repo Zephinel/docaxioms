@@ -1,6 +1,6 @@
 ---
 name: release
-description: Release a version of docaxioms - stage it for npm, wait for the maintainer's approval, check what npm serves, then tag the commit, create the GitHub release and record it in the plan. Use when the owner asks to release or publish docaxioms, to finish a release that was started, or to check whether GitHub and npm agree. - 发布, 发版, 发一版, 发到 npm, 打 tag, 补 release
+description: Release a version of docaxioms - stage it for npm, wait for the maintainer's approval, check what npm serves, then tag the commit, create the GitHub release and record it in docs/log.md. Use when the owner asks to release or publish docaxioms, to finish a release that was started, or to check whether GitHub and npm agree. - 发布, 发版, 发一版, 发到 npm, 打 tag, 补 release
 ---
 
 # Release docaxioms
@@ -31,7 +31,7 @@ First finish a version that is on npm without a tag or a GitHub release: steps 5
 |---|---|
 | is not on npm, and no run staged it | step 3 |
 | is not on npm, and a run staged it | step 4 |
-| is on npm, and `research/迭代方案.md` does not say so | step 5, then step 7 |
+| is on npm, and `docs/log.md` does not say so | step 5, then step 7 |
 | is released, and the package changed since its tag | step 2 |
 | is released, and the package did not change | nothing to release: say so |
 
@@ -119,7 +119,7 @@ Leave out `--prerelease` only for a version without a hyphen. Do not move or del
 
 ## 7. Record it
 
-If `latest` is to move, do that first (see below). In `research/迭代方案.md`, add a line under `### 已完成`: the version, the date it went public (`npm view docaxioms time --json`), its npm tag, the pull requests it brings, and whether `latest` moved. Remove any words there that say it is not published yet. Merge it by a pull request.
+If `latest` is to move, do that first (see below). In `docs/log.md`, add a dated entry (`## YYYY-MM-DD`): the version, the date it went public (`npm view docaxioms time --json`), its npm tag, the pull requests it brings, and whether `latest` moved. Merge it by a pull request.
 
 ## `latest`
 
