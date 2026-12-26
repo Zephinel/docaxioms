@@ -25,6 +25,7 @@
     "file": "docs/decisions.md",
     "id": "AD-"
   },
+  "log": "docs/log.md",
   "commands": [
     {
       "prefix": "npm run ",
@@ -96,10 +97,14 @@
     }
   ],
   "codeDocExempt": "^test/",
+  "garden": {
+    "exempt": [
+      "CONTRIBUTING.md",
+      "core/GARDEN.md",
+      "docs/design.md"
+    ]
+  },
   "ignore": [
-    "templates",
-    "research/design",
-    "research/fact-check",
-    "research/sources"
+    "templates"
   ]
 }

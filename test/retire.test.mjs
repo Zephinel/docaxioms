@@ -266,9 +266,26 @@ test("restore races never replace a new file, including when recovery fails", t 
 
 test("retire a real design page and compare the project's reference checks", async t => {
   const { check } = await import("../src/check.mjs");
-  const page = fs.readFileSync("research/design/graph-step4.md");
+  const page = Buffer.from([
+    "# Step 4: Retire command",
+    "",
+    "See [the protocol](../protocol.md) and [section 2](#plan) below.",
+    "",
+    "<a id=\"plan\"></a>",
+    "",
+    "## 2. Plan",
+    "",
+    "| Case | Action |",
+    "|---|---|",
+    "| Source | Move to history |",
+    "",
+    "```bash",
+    "docaxioms retire docs/sub/a.md --note \"See b\"",
+    "```",
+    "",
+  ].join("\n"));
   const { run, path, root } = fixture(t, {
-    [source]: page, "docs/退役与写入协议.md": "# Protocol",
+    [source]: page, "docs/protocol.md": "# Protocol\n",
     "log.md": "[Plan](docs/sub/a.md)", "guide.md": pin("b.md", "# B\n"),
   });
   const profile = JSON.parse(fs.readFileSync(path("docaxioms.json")));

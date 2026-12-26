@@ -1,0 +1,28 @@
+# Repository log
+
+Dated record of releases and repository milestones for `docaxioms` (unshipped). Earlier pre-release design and review records are preserved on the [`archive/pre-release-research`](https://github.com/Zephinel/docaxioms/tree/archive/pre-release-research/research) branch.
+
+## 2026-11-23
+
+- `0.1.0-alpha.0` published to npm (initial pre-release; tagged `v0.1.0-alpha.0` on 2026-12-24 per AD-47).
+
+## 2026-12-13
+
+- `0.1.0-alpha.2` published to npm (tagged `v0.1.0-alpha.2` on 2026-12-24 per AD-47; `latest` moved to `0.1.0-alpha.2` by owner on 2026-12-20).
+
+## 2026-12-22
+
+- `0.1.0-alpha.3` published to npm under tag `alpha`; `latest` remained on `0.1.0-alpha.2` (tagged `v0.1.0-alpha.3` on 2026-12-24 per AD-47).
+
+## 2026-12-23
+
+- `0.1.0-alpha.4` published to npm under tag `alpha` (PRs #75–#77); `latest` unchanged (tagged `v0.1.0-alpha.4` on 2026-12-24 per AD-47).
+- `0.1.0-alpha.5` published to npm under tag `alpha` (PR #80); `latest` unchanged (tagged `v0.1.0-alpha.5` with GitHub release on 2026-12-24 per AD-47).
+
+## 2026-12-24
+
+- `0.1.0-alpha.6` published to npm under tag `alpha` (PRs #82–#84), tagged `v0.1.0-alpha.6` with GitHub release; owner moved `latest` from `0.1.0-alpha.2` to `0.1.0-alpha.6`.
+
+## 2026-12-25
+
+- Overhaul landed on `dev`: unified CLI command table, static shell completion (`zsh`, `bash`, `fish`), and rail TUI prompts for `init` (AD-48); `docaxioms hooks` extended with `--print`, `--agent`, `--git`, and `-i` multi-agent installation while keeping bare git-only default and `dsh` as a personal plugin (AD-49); unified onboarding prompt across `docs/onboarding.md` and `README.md`, visual diagrams, `docs/design.md` decision landings, `docs/log.md`, and removal of archived `research/` and `walkthrough/` from active branches `dev` and `main` (AD-50).

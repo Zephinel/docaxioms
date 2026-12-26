@@ -12,3 +12,5 @@
 - [`AGENTS.md`](../AGENTS.md) — rules for agents working on this repository
 - [`CONTRIBUTING.md`](../CONTRIBUTING.md) — development workflow, branches, and releases
 - [Decisions](decisions.md) — architectural and design decisions for docaxioms
+- [Design](design.md) — landed repository design specifications referenced by decisions
+- [Log](log.md) — dated release and repository milestone log
