@@ -515,6 +515,22 @@ export function update(project, commit, { acceptAxioms = false } = {}) {
   if (pinned[AXIOMS] && pinned[AXIOMS] !== hash(join(HERE, "core", AXIOMS)) && !acceptAxioms) {
     stop("the axioms changed: only on the owner's word (A0). With it, use --accept-axioms and add a decision that quotes it");
   }
+  // Refuse to overwrite or chmod any file shared via hard links so update cannot mutate another path.
+  const toModify = ["docaxioms.json"];
+  for (const name of CORE()) {
+    const to = join(dir, name);
+    if (exists(to) && hash(to) !== hash(join(HERE, "core", name))) toModify.push(`${where}/${name}`);
+  }
+  const attributesPath = join(dir, ATTRIBUTES_FILE);
+  if (exists(attributesPath) && readFileSync(attributesPath, "utf8") !== ATTRIBUTES) {
+    toModify.push(`${where}/${ATTRIBUTES_FILE}`);
+  }
+  for (const rel of toModify) {
+    const stat = lstatSync(join(project, rel), { throwIfNoEntry: false });
+    if (stat?.isFile() && stat.nlink > 1) {
+      stop(`${rel} has multiple hard links; copy or unlink it first so update does not affect another path`);
+    }
+  }
   putCore(project, profile, commit);
   const entries = profile.entries;
   if (!Array.isArray(entries) || !entries.length) return;

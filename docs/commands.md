@@ -143,7 +143,7 @@ Without `--agent`, `-i` or `--print`, writes `pre-commit` and `pre-push` hooks t
 |---|---|
 | none | Installs Git `pre-commit` and `pre-push` hooks only |
 | `--git` | Also installs Git `pre-commit` and `pre-push` hooks alongside `--agent` |
-| `--agent <name|all>` | Installs project-level coding-agent hooks (`claude-code`, `codex`, `agy`, `pi`, `opencode`, or `all`; comma-separated or repeatable). Merges JSON safely and never overwrites custom entries or symlinks |
+| `--agent <name\|all>` | Installs project-level coding-agent hooks (`claude-code`, `codex`, `agy`, `pi`, `opencode`, or `all`; comma-separated or repeatable). Merges JSON safely and never overwrites custom entries or symlinks |
 | `-i`, `--interactive` | Opens an interactive multi-select picker for Git and coding-agent hooks |
 | `--print <agent>` | Prints the raw packaged hook file for `claude-code`, `codex`, `agy`, `pi`, or `opencode` to stdout without reading or writing a project |
 

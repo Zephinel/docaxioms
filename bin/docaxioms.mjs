@@ -312,7 +312,10 @@ try {
     console.log(hasRenamed
       ? `Next, inspect renamed files and suggested settings (codeExtensions, commands, pathPrefixes): ${onboardCmd}`
       : `Next, see suggested settings for this repository (codeExtensions, commands, pathPrefixes): ${onboardCmd}`);
-    console.log(`Nothing runs the check for you yet: call \`docaxioms check\` from the project's verify command, require it in CI, and optionally install git hooks once checks pass and the owner agrees (\`${hooksCmd}\`; onboard --guide, step 8).`);
+    const hooksNote = mode === MODES[0]
+      ? "optionally install git hooks once checks pass and the owner agrees"
+      : "optionally install git and coding-agent hooks once a decision of the owner records the mode";
+    console.log(`Nothing runs the check for you yet: call \`docaxioms check\` from the project's verify command, require it in CI, and ${hooksNote} (\`${hooksCmd}\`; onboard --guide, step 8).`);
     console.log("\"Run the check\" in the docaxioms README says what each holds.");
     console.log(hasRenamed
       ? `Put this and the move of the renamed files on a branch, merge once the move is done, and follow: ${guideCmd}`

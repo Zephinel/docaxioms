@@ -712,10 +712,12 @@ test("the CLI takes --mode, says how the mode takes effect, guides to onboard/ho
     assert.doesNotMatch(said, /run: /);
     assert.match(said, /mode balanced is written in docaxioms\.json and takes effect once a decision of the owner records it; until then the check fails\. How: cd \.\/one && npx --no-install docaxioms onboard --guide/);
     assert.match(said, /cd \.\/one && npx --no-install docaxioms onboard\n/);
+    assert.match(said, /optionally install git and coding-agent hooks once a decision of the owner records the mode/);
     assert.match(said, /cd \.\/one && npx --no-install docaxioms hooks/);
     const plain = run("init", "two");
     assert.match(plain, /^mode: direct \(nothing to ask with no terminal; choose another with --mode/m);
     assert.match(plain, /run: cd \.\/two && npx --no-install docaxioms check/);
+    assert.match(plain, /optionally install git hooks once checks pass and the owner agrees/);
     assert.equal(JSON.parse(readFileSync(join(base, "two/docaxioms.json"), "utf8")).autonomy, undefined);
     for (const args of [["init", "three", "--mode", "loose"], ["init", "three", "-d", "--mode", "direct"], ["update", "one", "--mode", "direct"]]) {
       const error = failed(...args);

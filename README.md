@@ -22,7 +22,7 @@ FAIL pins are valid and code pins match the current source (A2, A6, A7): 1
 
 Every rule derives from nine locked [axioms](core/AXIOMS.lock.md). Each fact has **one hand-kept owner** across four kinds of text — **Record** (dated, never rewritten), **Norm** (active decision), **Description** (current behaviour, tied to code), and **Plan** (open work). `docaxioms check` runs deterministic **gates** (fail on broken links, drifted code pins, unlanded decisions, and rewritten history) and **review aids** (flag changed upstream passages, mapped code diffs, and due audits) without calling any model.
 
-![How docaxioms works](docs/assets/how-it-works.svg)
+![How docaxioms works: nine locked axioms feed the five-step cycle (Look, Decide, Change, Read again, Check), deterministic gates, and review aids](docs/assets/how-it-works.svg)
 
 See [Concepts and working-session diagram](docs/concepts.md) and [All checks](docs/checks.md).
 
@@ -92,9 +92,9 @@ Outside `direct`, `check` fails until a decision of yours records the mode. In e
 
 `init` does not wire the check into your workflow. Set it up strongest first:
 
-- **Required CI gate.** Require `npx --no-install docaxioms check --require-base` for merging, with `fetch-depth: 0` so git has the base commit to compare against.
+- **Required CI gate.** Require `npx --no-install docaxioms check --require-base` for merging, with `fetch-depth: 0` so git has the base commit to compare against. On the base branch itself there is nothing committed to compare.
 - **Project verify script.** Call `docaxioms check` from the command people and agents already run (`npm run check`, `make check`, …).
-- **Local Git & multi-agent hooks.** Run `npx --no-install docaxioms hooks -i` (or `npx --no-install docaxioms hooks --git --agent claude-code,codex,agy,pi`) to add Git `pre-commit`/`pre-push` reminders and coding-agent `start`/`check --hook` integrations ([Onboarding guide](docs/onboarding.md#git-hooks)). Never enforce with `--report`, which exits 0 on findings.
+- **Local Git & multi-agent hooks.** Run `npx --no-install docaxioms hooks -i` (or `npx --no-install docaxioms hooks --git --agent claude-code,codex,agy,pi`) to add Git `pre-commit`/`pre-push` hooks and coding-agent `start`/`check --hook` integrations ([Onboarding guide](docs/onboarding.md#git-hooks)). Git hooks are reminders (`--no-verify` skips them), check the working tree (not the index), and must be installed in each clone. Never enforce with `--report`, which exits 0 on findings.
 
 ## Contributing and licence
 

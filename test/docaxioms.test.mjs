@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -376,6 +376,49 @@ inProject("an update writes only what changed", async ({ root, at }) => {
   update(root, "c2"); const after = statSync(at("docaxioms/AXIOMS.lock.md"));
   assert.deepEqual([after.ino, after.mtimeMs, after.mode], [before.ino, before.mtimeMs, before.mode]);
 });
+inProject("update refuses to overwrite or chmod hardlinked docaxioms.json or outdated core files", async ({ root, at, read, profile }) => {
+  const outside = mkdtempSync(join(tmpdir(), "docaxioms-hardlink-"));
+  try {
+    // 1. Hardlinked docaxioms.json backup stays untouched.
+    init(root, "c1");
+    const profileBackup = join(outside, "docaxioms.backup.json");
+    const origProfile = read("docaxioms.json");
+    linkSync(at("docaxioms.json"), profileBackup);
+    assert.throws(() => update(root, "c2"), /docaxioms\.json has multiple hard links/);
+    assert.equal(read("docaxioms.json"), origProfile);
+    assert.equal(readFileSync(profileBackup, "utf8"), origProfile);
+    assert.equal(lstatSync(at("docaxioms.json")).ino, lstatSync(profileBackup).ino);
+    rmSync(profileBackup);
+
+    // 2. Hardlinked outdated core file stays untouched in both content and permissions.
+    const guide = at("docaxioms/GUIDE.md");
+    const oldGuide = "# Old guide\n";
+    writeFileSync(guide, oldGuide);
+    if (process.platform !== "win32") chmodSync(guide, 0o444);
+    const updatedProfile = profile();
+    updatedProfile.core.files["GUIDE.md"] = createHash("sha256").update(oldGuide).digest("hex");
+    writeFileSync(at("docaxioms.json"), `${JSON.stringify(updatedProfile, null, 2)}\n`);
+    const beforeProfile = read("docaxioms.json");
+    const guideBackup = join(outside, "GUIDE.backup.md");
+    linkSync(guide, guideBackup);
+    const beforeMode = lstatSync(guideBackup).mode & 0o777;
+
+    assert.throws(() => update(root, "c2"), /docaxioms\/GUIDE\.md has multiple hard links/);
+    assert.equal(read("docaxioms/GUIDE.md"), oldGuide);
+    assert.equal(readFileSync(guideBackup, "utf8"), oldGuide);
+    assert.equal(lstatSync(guideBackup).mode & 0o777, beforeMode);
+    assert.equal(read("docaxioms.json"), beforeProfile);
+    rmSync(guideBackup);
+
+    // Once the extra hard link is removed, update succeeds normally.
+    update(root, "c2");
+    assert.equal(profile().core.commit, "c2");
+    assert.equal(read("docaxioms/GUIDE.md"), readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8"));
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 inProject("a pinned name outside the core folder removes nothing", async ({ root, at, read, profile }) => {
   init(root, "c1"); writeFileSync(at("mine.md"), "mine\n");
   const bad = profile(); bad.core.files["../mine.md"] = createHash("sha256").update("mine\n").digest("hex"); writeFileSync(at("docaxioms.json"), JSON.stringify(bad));

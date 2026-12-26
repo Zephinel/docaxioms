@@ -7,7 +7,7 @@
   "entries": [
     "README.md",
     "AGENTS.md",
-    "docs/README.md"
+    "docs/index.md"
   ],
   "reachable": "^(docs|core)/",
   "codeExtensions": [
@@ -90,6 +90,16 @@
       ]
     },
     {
+      "code": [
+        "src/retire.mjs",
+        "src/decisions.mjs",
+        "src/relaxations.mjs"
+      ],
+      "docs": [
+        "docs/design.md"
+      ]
+    },
+    {
       "code": ".github/workflows/release.yml",
       "docs": [
         ".agents/skills/release/SKILL.md"
@@ -100,8 +110,7 @@
   "garden": {
     "exempt": [
       "CONTRIBUTING.md",
-      "core/GARDEN.md",
-      "docs/design.md"
+      "core/GARDEN.md"
     ]
   },
   "ignore": [

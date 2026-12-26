@@ -1085,3 +1085,57 @@ test("hooks hardening (P3 #9 & #10): rejects duplicate --print, splits hooks --h
     assert.deepEqual(snapshot(top), was);
   });
 });
+
+test("hooks hardening (Wave 6b P0 #1): skips non-UTF-8 JSON configs without altering bytes, while valid UTF-8 with U+FFFD still merges", () => {
+  const invalidUtf8 = Buffer.concat([Buffer.from('{"note":"'), Buffer.of(0xff), Buffer.from('"}\n')]);
+
+  // 1. Invalid UTF-8 bytes in both hooks-array-json (.claude/settings.json) and docaxioms-key-json (.agents/hooks.json).
+  repo(({ top, root, profile }) => {
+    mkdirSync(join(root, ".claude"), { recursive: true });
+    mkdirSync(join(root, ".agents"), { recursive: true });
+    const claudePath = join(root, ".claude/settings.json");
+    const agyPath = join(root, ".agents/hooks.json");
+    writeFileSync(claudePath, invalidUtf8);
+    writeFileSync(agyPath, invalidUtf8);
+
+    const inspected = inspectHooks(root, profile);
+    for (const id of ["claude-code", "agy"]) {
+      const plan = inspected.agents.find((a) => a.agent === id);
+      assert.equal(plan.state, "skipped", `inspect ${id}`);
+      assert.match(plan.reason, /is not valid UTF-8/, `inspect ${id}`);
+    }
+
+    const results = installAgentHooks(root, profile, ["claude-code", "agy"]);
+    for (const res of results) {
+      assert.equal(res.state, "skipped", `install ${res.agent}`);
+      assert.match(res.reason, /is not valid UTF-8/, `install ${res.agent}`);
+    }
+    assert.equal(readFileSync(claudePath).equals(invalidUtf8), true);
+    assert.equal(readFileSync(agyPath).equals(invalidUtf8), true);
+  });
+
+  // 2. Valid UTF-8 containing literal \uFFFD escape or raw UTF-8 U+FFFD still merges cleanly.
+  for (const [payload, label] of [
+    [Buffer.from('{"note":"\\uFFFD"}\n', "utf8"), "escaped U+FFFD"],
+    [Buffer.from('{"note":"\uFFFD"}\n', "utf8"), "raw UTF-8 U+FFFD"],
+  ]) {
+    repo(({ root, profile }) => {
+      mkdirSync(join(root, ".claude"), { recursive: true });
+      mkdirSync(join(root, ".agents"), { recursive: true });
+      writeFileSync(join(root, ".claude/settings.json"), payload);
+      writeFileSync(join(root, ".agents/hooks.json"), payload);
+
+      const results = installAgentHooks(root, profile, ["claude-code", "agy"]);
+      assert.deepEqual(results, [
+        { agent: "claude-code", target: ".claude/settings.json", state: "merged" },
+        { agent: "agy", target: ".agents/hooks.json", state: "merged" },
+      ], label);
+      const claude = JSON.parse(readFileSync(join(root, ".claude/settings.json"), "utf8"));
+      const agy = JSON.parse(readFileSync(join(root, ".agents/hooks.json"), "utf8"));
+      assert.equal(claude.note, "\uFFFD", label);
+      assert.equal(claude.hooks.SessionStart.length, 1, label);
+      assert.equal(agy.note, "\uFFFD", label);
+      assert.ok(agy.docaxioms, label);
+    });
+  }
+});
