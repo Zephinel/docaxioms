@@ -2,7 +2,7 @@
 
 Run each command as `npx --no-install docaxioms <command>`. `--no-install` keeps npx from downloading a copy, but npx can still find a global or cached one. The check fails when the version that runs is not the version that the project pins. It notices another build with the same version only if docaxioms runs from a git checkout. To install from git instead of npm, use `npm install --save-dev github:Zephinel/docaxioms`.
 
-All commands except `init` and `update` work on the current folder, or on the one that `--root <dir>` names. The folder must hold `docaxioms.json`, except for `start` and `onboard --guide`. An error, such as an unknown option, exits 1.
+All commands except `init`, `update`, `completion` and `hooks --print` work on the current folder, or on the one that `--root <dir>` names. The folder must hold `docaxioms.json`, except for `start`, `onboard --guide`, `hooks --print` and `completion`. An error, such as an unknown option, exits 1.
 
 ## check
 
@@ -132,10 +132,19 @@ It refuses if the project changed the text of a pinned file. If only its line en
 ## hooks
 
 ```text
-docaxioms hooks [--root <dir>]
+docaxioms hooks [--root <dir>] [--git] [--agent <name|all>...] [-i]
+docaxioms hooks --print <claude-code|codex|agy|pi|opencode>
 ```
 
-Writes `pre-commit` and `pre-push` hooks that run the check into git's own hooks folder. Run it again in each new clone. If the repository has other hooks with these names or sets `core.hooksPath`, it changes nothing, says why and exits 0. Under `balanced` or `delegated`, it refuses until a decision of the owner records the mode.
+Without `--agent`, `-i` or `--print`, writes `pre-commit` and `pre-push` hooks that run the check into git's own hooks folder. Run it again in each new clone. If the repository has other hooks with these names or sets `core.hooksPath`, it changes nothing, says why and exits 0. Under `balanced` or `delegated`, installation refuses until a decision of the owner records the mode.
+
+| Option | What it does |
+|---|---|
+| none | Installs Git `pre-commit` and `pre-push` hooks only |
+| `--git` | Also installs Git `pre-commit` and `pre-push` hooks alongside `--agent` |
+| `--agent <name|all>` | Installs project-level coding-agent hooks (`claude-code`, `codex`, `agy`, `pi`, `opencode`, or `all`; comma-separated or repeatable). Merges JSON safely and never overwrites custom entries or symlinks |
+| `-i`, `--interactive` | Opens an interactive multi-select picker for Git and coding-agent hooks |
+| `--print <agent>` | Prints the raw packaged hook file for `claude-code`, `codex`, `agy`, `pi`, or `opencode` to stdout without reading or writing a project |
 
 ## completion
 

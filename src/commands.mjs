@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { MODES } from "./profile.mjs";
 
 export const SHELLS = ["zsh", "bash", "fish"];
+export const AGENT_HOOK_NAMES = ["claude-code", "codex", "agy", "pi", "opencode"];
 
 const HELP_OPTION = {
   type: "boolean",
@@ -173,14 +174,19 @@ export const COMMANDS = [
   },
   {
     name: "hooks",
-    summary: "Adds git hooks that run the check",
+    summary: "Adds git or coding-agent hooks that run the check",
     usage: [
-      "docaxioms hooks  [--root <dir>]",
+      "docaxioms hooks  [--root <dir>] [--git] [--agent <name|all>...] [-i]",
+      "docaxioms hooks  --print <claude-code|codex|agy|pi|opencode>",
     ],
     minPositionals: 0,
     maxPositionals: 0,
     options: {
-      root: ROOT_OPTION,
+      root: { type: "string", arg: "<dir>", kind: "dir", description: "Project folder (default: .)" },
+      git: { type: "boolean", default: false, description: "Install Git pre-commit and pre-push hooks" },
+      agent: { type: "string", multiple: true, default: [], arg: "<name|all>", choices: [...AGENT_HOOK_NAMES, "all"], description: "Install coding-agent hooks (comma-separated or repeatable; or all)" },
+      interactive: { type: "boolean", short: "i", default: false, description: "Choose Git and coding-agent hooks interactively" },
+      print: { type: "string", arg: "<agent>", choices: AGENT_HOOK_NAMES, description: "Print a packaged coding-agent hook file to stdout" },
       help: HELP_OPTION,
     },
   },
