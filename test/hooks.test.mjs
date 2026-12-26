@@ -6,9 +6,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { hookScript, installHooks } from "../src/hooks.mjs";
+import { AGENT_HOOKS, AGENT_HOOK_NAMES, agentHookContent, formatHooksSummary, hookScript, inspectHooks, installAgentHooks, installHooks, installHooksInteractive } from "../src/hooks.mjs";
+import { COMMAND_MAP } from "../src/commands.mjs";
 import { onboardingGuide } from "../src/manage.mjs";
 
 const BIN = fileURLToPath(new URL("../bin/docaxioms.mjs", import.meta.url));
@@ -73,12 +75,19 @@ function repo(body, { mode, recorded = true, under = "", inGit = true, before = 
     const run = spawnSync(process.execPath, [BIN, "hooks", "--root", at], { encoding: "utf8" });
     return { status: run.status, out: run.stdout, err: run.stderr };
   };
+  const cleanup = () => rmSync(outer, { recursive: true, force: true });
   try {
     for (const [file, text] of Object.entries(files(mode, recorded))) put(file, text, root, false);
     if (inGit) git("init", "-q", "-b", "main");
     before({ put, git, top, root, hooks });
-    return body({ top, root, put, git, hooks, cli, profile: JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")) });
-  } finally { rmSync(outer, { recursive: true, force: true }); }
+    const out = body({ top, root, put, git, hooks, cli, profile: JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")) });
+    if (out && typeof out.then === "function") return out.finally(cleanup);
+    cleanup();
+    return out;
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 test("hooks: both go into git's own hooks folder, a commit runs the check, and nothing else changes", () => {
@@ -347,4 +356,356 @@ test("hooks: the onboarding guide says to ask the owner once under direct and in
   // The README's local hook, which the guide shows after a no.
   const readme = readFileSync(fileURLToPath(new URL("../README.md", import.meta.url)), "utf8");
   assert.match(readme, /\*\*A local hook, optional\.\*\* `docaxioms hooks` adds `pre-commit` and `pre-push` to git's hooks folder[^\n]*By hand \(`\.git\/hooks\/pre-commit`, root project\):\n\n  ```sh\n  #!\/bin\/sh\n  npx --no-install docaxioms check\n  ```\n/);
+});
+
+// --- Multi-agent hooks (--print, --agent, --git, -i) ------------------------------------------------------------
+
+const AGENT_HOOKS_DIR = fileURLToPath(new URL("../src/agent-hooks/", import.meta.url));
+const runHooksCli = (args, cwd) => {
+  const res = spawnSync(process.execPath, [BIN, "hooks", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return { status: res.status, out: res.stdout, err: res.stderr };
+};
+
+test("hooks --print: prints exact packaged bytes for each of the 5 agents without git or docaxioms.json, and rejects bad combos", () => {
+  const emptyDir = mkdtempSync(join(tmpdir(), "docaxioms-print-"));
+  try {
+    // Verify CLI command spec choices stay in sync with AGENT_HOOKS catalog.
+    assert.deepEqual(COMMAND_MAP.get("hooks").options.print.choices, AGENT_HOOK_NAMES);
+    assert.deepEqual(COMMAND_MAP.get("hooks").options.agent.choices, [...AGENT_HOOK_NAMES, "all"]);
+
+    for (const spec of AGENT_HOOKS) {
+      const expected = readFileSync(join(AGENT_HOOKS_DIR, spec.file));
+      const res = spawnSync(process.execPath, [BIN, "hooks", "--print", spec.id], { cwd: emptyDir, stdio: ["ignore", "pipe", "pipe"] });
+      assert.equal(res.status, 0, `${spec.id}: ${res.stderr.toString("utf8")}`);
+      assert.equal(res.stderr.length, 0, spec.id);
+      assert.equal(Buffer.compare(res.stdout, expected), 0, `${spec.id} stdout bytes differ`);
+      assert.equal(Buffer.compare(agentHookContent(spec.id), expected), 0, `${spec.id} helper bytes differ`);
+    }
+
+    const dsh = runHooksCli(["--print", "dsh"], emptyDir);
+    assert.equal(dsh.status, 1);
+    assert.equal(dsh.out, "");
+    assert.match(dsh.err, /dsh plugin --profile <name> add docaxioms@alpha/);
+    assert.match(dsh.err, /docaxioms onboard --guide/);
+
+    const unknown = runHooksCli(["--print", "unknown-agent"], emptyDir);
+    assert.equal(unknown.status, 1);
+    assert.equal(unknown.out, "");
+    assert.match(unknown.err, /unknown agent "unknown-agent"/);
+
+    for (const combo of [
+      ["--print", "claude-code", "--root", "."],
+      ["--print", "claude-code", "--git"],
+      ["--print", "claude-code", "--agent", "codex"],
+      ["--print", "claude-code", "-i"],
+    ]) {
+      const res = runHooksCli(combo, emptyDir);
+      assert.equal(res.status, 1, combo.join(" "));
+      assert.equal(res.out, "", combo.join(" "));
+      assert.match(res.err, /--print/, combo.join(" "));
+    }
+
+    // Nothing was created in emptyDir.
+    assert.deepEqual(readdirSync(emptyDir), []);
+  } finally {
+    rmSync(emptyDir, { recursive: true, force: true });
+  }
+});
+
+test("hooks --agent all: installs all 5 project agent hooks cleanly and is idempotent on repeat", () => {
+  repo(({ top, root }) => {
+    const first = runHooksCli(["--root", root, "--agent", "all"]);
+    assert.equal(first.status, 0, first.err);
+    assert.equal(first.err, "");
+    for (const spec of AGENT_HOOKS) {
+      assert.match(first.out, new RegExp(`made ${spec.target.replace(/\./g, "\\.")} \\(${spec.id}\\)`));
+      const expected = readFileSync(join(AGENT_HOOKS_DIR, spec.file));
+      assert.equal(Buffer.compare(readFileSync(join(root, spec.target)), expected), 0, spec.id);
+    }
+    assert.match(first.out, /Tracked project files: review and commit/);
+    assert.match(first.out, /Trust the folder in Claude Code/);
+    assert.match(first.out, /approve both hooks in `\/hooks`/);
+
+    const afterFirst = snapshot(top);
+    const second = runHooksCli(["--root", root, "--agent", "all"]);
+    assert.equal(second.status, 0, second.err);
+    assert.equal(second.err, "");
+    for (const spec of AGENT_HOOKS) {
+      assert.match(second.out, new RegExp(`already installed: ${spec.target.replace(/\./g, "\\.")} \\(${spec.id}\\)`));
+    }
+    assert.deepEqual(snapshot(top), afterFirst);
+  });
+});
+
+test("hooks --agent with comma-separated & repeatable flags plus --git installs both Git and selected agent hooks", () => {
+  repo(({ root, hooks }) => {
+    const res = runHooksCli(["--root", root, "--git", "--agent", "claude-code,codex", "--agent", "pi"]);
+    assert.equal(res.status, 0, res.err);
+    assert.ok(existsSync(join(hooks, "pre-commit")));
+    assert.ok(existsSync(join(hooks, "pre-push")));
+    assert.ok(existsSync(join(root, ".claude/settings.json")));
+    assert.ok(existsSync(join(root, ".codex/hooks.json")));
+    assert.ok(existsSync(join(root, ".pi/extensions/docaxioms.js")));
+    assert.equal(existsSync(join(root, ".agents/hooks.json")), false);
+    assert.equal(existsSync(join(root, ".opencode/plugins/docaxioms.js")), false);
+    assert.match(res.out, /Tracked project files:/);
+    assert.match(res.out, /Untracked git hooks \(\.git\/hooks\/\*\): nothing to commit/);
+  });
+});
+
+test("hooks --agent: safely merges existing .claude/settings.json preserving permissions and PreToolUse, and merged hooks execute", { skip: !POSIX }, () => {
+  repo(({ top, root, put, git, profile }) => {
+    // Prepare a real project with a stage card and broken link, committed in the past, plus local docaxioms symlink.
+    put(".gitignore", "node_modules/\n", root, false);
+    put("now.md", "# Now\n\nStage word: albatross.\n", root, false);
+    put("README.md", "# p\n\n[now](now.md) [d](docs/decisions.md) [e](docs/design.md) [broken](docs/missing.md)\n", root, false);
+    put("docaxioms.json", JSON.stringify({ ...profile, card: { file: "now.md" } }), root, false);
+    const existingClaude = {
+      permissions: { deny: ["Edit(**/AXIOMS.lock.md)"] },
+      hooks: {
+        PreToolUse: [
+          { matcher: "Bash", hooks: [{ type: "command", command: "echo pretool" }] },
+        ],
+      },
+    };
+    put(".claude/settings.json", `${JSON.stringify(existingClaude, null, 2)}\n`, root, false);
+    put(".agents/hooks.json", `${JSON.stringify({ other: { enabled: true } }, null, 2)}\n`, root, false);
+
+    git("add", "-A");
+    execFileSync(
+      "git",
+      ["-C", top, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base"],
+      { env: { ...process.env, GIT_AUTHOR_DATE: "2001-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z" } },
+    );
+
+    const results = installAgentHooks(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")), ["claude-code", "agy"]);
+    assert.deepEqual(results, [
+      { agent: "claude-code", target: ".claude/settings.json", state: "merged" },
+      { agent: "agy", target: ".agents/hooks.json", state: "merged" },
+    ]);
+
+    const mergedClaude = JSON.parse(readFileSync(join(root, ".claude/settings.json"), "utf8"));
+    assert.deepEqual(mergedClaude.permissions, existingClaude.permissions);
+    assert.deepEqual(mergedClaude.hooks.PreToolUse, existingClaude.hooks.PreToolUse);
+    assert.equal(mergedClaude.hooks.SessionStart.length, 1);
+    assert.equal(mergedClaude.hooks.Stop.length, 1);
+
+    const mergedAgy = JSON.parse(readFileSync(join(root, ".agents/hooks.json"), "utf8"));
+    assert.deepEqual(mergedAgy.other, { enabled: true });
+    assert.deepEqual(mergedAgy.docaxioms, JSON.parse(agentHookContent("agy").toString("utf8")).docaxioms);
+
+    // Second run is idempotent with zero byte changes.
+    const beforeSecond = snapshot(top);
+    assert.deepEqual(
+      installAgentHooks(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")), ["claude-code", "agy"]),
+      [
+        { agent: "claude-code", target: ".claude/settings.json", state: "already" },
+        { agent: "agy", target: ".agents/hooks.json", state: "already" },
+      ],
+    );
+    assert.deepEqual(snapshot(top), beforeSecond);
+
+    // Execute the merged Claude Code SessionStart and Stop hooks against a local docaxioms link.
+    mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
+    symlinkSync(BIN, join(root, "node_modules/.bin/docaxioms"));
+
+    const startCmd = mergedClaude.hooks.SessionStart[0].hooks[0].command;
+    const startRun = spawnSync("sh", ["-c", startCmd], {
+      cwd: root,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+      encoding: "utf8",
+    });
+    assert.equal(startRun.status, 0, startRun.stderr);
+    assert.match(startRun.stdout, /Stage word: albatross/);
+
+    // Touch a tracked file so the Stop hook sees a change since session start.
+    put("now.md", "# Now\n\nStage word: albatross (edited).\n", root, false);
+    const transcript = join(top, "session.jsonl");
+    writeFileSync(transcript, `${JSON.stringify({ type: "user", timestamp: new Date(Date.now() - 3_600_000).toISOString() })}\n`);
+    const stopCmd = mergedClaude.hooks.Stop[0].hooks[0].command;
+    const stopRun = spawnSync("sh", ["-c", stopCmd], {
+      cwd: root,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+      input: JSON.stringify({ transcript_path: transcript, hook_event_name: "Stop", stop_hook_active: false, background_tasks: [] }),
+      encoding: "utf8",
+    });
+    assert.equal(stopRun.status, 0, stopRun.stderr);
+    const parsedStop = JSON.parse(stopRun.stdout);
+    assert.equal(parsedStop.decision, "block");
+    assert.match(parsedStop.reason, /docs\/missing\.md/);
+  });
+});
+
+test("hooks --agent: skips with zero byte changes on invalid JSON, custom docaxioms hooks, .codex/config.toml, custom standalone files, symlinks, and git subfolders", () => {
+  // 1. Invalid JSON & custom docaxioms hooks & .codex/config.toml & custom standalone & existing agy.docaxioms
+  repo(({ top, root, put, profile }) => {
+    put(".claude/settings.json", "{ not valid json", root, false);
+    put(".codex/config.toml", "[hooks]\nSessionStart = []\n", root, false);
+    put(".agents/hooks.json", JSON.stringify({ docaxioms: { custom: true } }), root, false);
+    put(".pi/extensions/docaxioms.js", "// user custom extension\n", root, false);
+    put(".opencode/plugins/docaxioms.js", "// user custom plugin\n", root, false);
+
+    const was = snapshot(top);
+    const results = installAgentHooks(root, profile, "all");
+    assert.equal(results.every((r) => r.state === "skipped"), true, JSON.stringify(results));
+    assert.match(results.find((r) => r.agent === "claude-code").reason, /not valid JSON/);
+    assert.match(results.find((r) => r.agent === "codex").reason, /\.codex\/config\.toml already configures hooks/);
+    assert.match(results.find((r) => r.agent === "agy").reason, /already defines "docaxioms"/);
+    assert.match(results.find((r) => r.agent === "pi").reason, /already exists with different content/);
+    assert.match(results.find((r) => r.agent === "opencode").reason, /already exists with different content/);
+    assert.deepEqual(snapshot(top), was);
+  });
+
+  // 2. Custom docaxioms command inside .claude/settings.json & .codex/config.toml mentioning docaxioms
+  repo(({ top, root, put, profile }) => {
+    put(".claude/settings.json", JSON.stringify({
+      hooks: {
+        SessionStart: [{ hooks: [{ type: "command", command: "npx docaxioms start --custom" }] }],
+      },
+    }), root, false);
+    put(".codex/config.toml", "# docaxioms configured here\n", root, false);
+
+    const was = snapshot(top);
+    const results = installAgentHooks(root, profile, ["claude-code", "codex"]);
+    assert.equal(results[0].state, "skipped");
+    assert.match(results[0].reason, /already has a custom docaxioms hook/);
+    assert.equal(results[1].state, "skipped");
+    assert.match(results[1].reason, /\.codex\/config\.toml already configures hooks/);
+    assert.deepEqual(snapshot(top), was);
+  });
+
+  // 3. Symlinked target or symlinked parent folder
+  if (POSIX) {
+    repo(({ top, root, profile }) => {
+      const outside = join(dirname(top), "outside");
+      mkdirSync(outside, { recursive: true });
+      writeFileSync(join(outside, "ext.js"), "original\n");
+      symlinkSync(outside, join(root, ".claude"));
+      mkdirSync(join(root, ".pi/extensions"), { recursive: true });
+      symlinkSync(join(outside, "ext.js"), join(root, ".pi/extensions/docaxioms.js"));
+
+      const was = snapshot(top);
+      const results = installAgentHooks(root, profile, ["claude-code", "pi"]);
+      assert.equal(results[0].state, "skipped");
+      assert.match(results[0].reason, /symbolic link/);
+      assert.equal(results[1].state, "skipped");
+      assert.match(results[1].reason, /symbolic link/);
+      assert.deepEqual(snapshot(top), was);
+      assert.equal(readFileSync(join(outside, "ext.js"), "utf8"), "original\n");
+    });
+  }
+
+  // 4. Git subfolder skips all agent hooks with zero writes
+  repo(({ top, root, profile }) => {
+    const was = snapshot(top);
+    const results = installAgentHooks(root, profile, "all");
+    assert.equal(results.length, AGENT_HOOKS.length);
+    for (const r of results) {
+      assert.equal(r.state, "skipped");
+      assert.match(r.reason, /project is in a subfolder of the repository; customize paths from docaxioms hooks --print /);
+    }
+    assert.deepEqual(snapshot(top), was);
+  }, { under: "packages/app" });
+});
+
+test("hooks --agent and -i: under balanced or delegated without an owner decision row, refuse with zero writes", async () => {
+  for (const mode of ["balanced", "delegated"]) {
+    await repo(async ({ top, root, profile }) => {
+      const was = snapshot(top);
+      assert.throws(() => installAgentHooks(root, profile, ["claude-code"]), /hooks not installed: .* mode holds only once a decision of the owner records it/);
+      const res = runHooksCli(["--root", root, "--agent", "claude-code"]);
+      assert.equal(res.status, 1);
+      assert.match(res.err, /hooks not installed/);
+      const input = new PassThrough();
+      const output = new PassThrough();
+      await assert.rejects(
+        () => installHooksInteractive(root, profile, { terminal: true, io: { input, output } }),
+        /hooks not installed: .* mode holds only once a decision of the owner records it/,
+      );
+      assert.deepEqual(snapshot(top), was);
+    }, { mode, recorded: false });
+  }
+});
+
+test("hooks -i: fails cleanly without a TTY, and supports searchMultiSelect toggling, search filtering, and Select All via PassThrough streams", async () => {
+  await repo(async ({ root, hooks, profile }) => {
+    // Non-TTY CLI invocation fails with clear guidance.
+    const nonTty = runHooksCli(["--root", root, "-i"]);
+    assert.equal(nonTty.status, 1);
+    assert.equal(nonTty.out, "");
+    assert.match(nonTty.err, /interactive terminal/);
+    assert.match(nonTty.err, /--git/);
+    assert.match(nonTty.err, /--agent/);
+
+    // 1. Interactive flow: clear all with Ctrl-A (or Select All), search for "opencode", select it, clear search, confirm!
+    // Initially on a clean repo, default selection is git + claude-code, codex, agy, pi (5 of 6).
+    const inspected = inspectHooks(root, profile);
+    assert.equal(inspected.git.state, "ready");
+    assert.equal(inspected.agents.every((a) => a.state === "installed"), true);
+
+    const input1 = new PassThrough();
+    const output1 = new PassThrough();
+    let rendered1 = "";
+    output1.on("data", (chunk) => { rendered1 += chunk.toString("utf8"); });
+
+    const promise1 = installHooksInteractive(root, profile, {
+      terminal: true,
+      io: { input: input1, output: output1 },
+      env: { NO_COLOR: "1" },
+    });
+
+    // Cursor starts at 0 (Select All): Space selects all 6 (6/6), Space again clears all (0/6).
+    input1.write(" ");
+    input1.write(" ");
+    // Type "opencode" to filter list to opencode (cursor moves to 1 = opencode).
+    input1.write("opencode");
+    // Space toggles opencode ON.
+    input1.write(" ");
+    // Ctrl-U clears search; type "git", Space toggles git ON.
+    input1.write("\x15");
+    input1.write("git");
+    input1.write(" ");
+    // Enter confirms selection [git, opencode].
+    input1.write("\r");
+
+    const summary1 = await promise1;
+    assert.deepEqual(summary1.selected, ["git", "opencode"]);
+    assert.equal(summary1.git.state, "installed");
+    assert.deepEqual(summary1.agents, [{ agent: "opencode", target: ".opencode/plugins/docaxioms.js", state: "installed" }]);
+    assert.ok(existsSync(join(hooks, "pre-commit")));
+    assert.ok(existsSync(join(root, ".opencode/plugins/docaxioms.js")));
+    assert.equal(existsSync(join(root, ".claude/settings.json")), false);
+    assert.match(rendered1, /Found 6 hook targets/);
+    assert.match(rendered1, /Select hooks to install/);
+    assert.match(rendered1, /\(new file\)/);
+
+    const formatted = formatHooksSummary(summary1, { includeDshNote: true }).join("\n");
+    assert.match(formatted, /made \.opencode\/plugins\/docaxioms\.js \(opencode\)/);
+    assert.match(formatted, /Tracked project files: review and commit \.opencode\/plugins\/docaxioms\.js/);
+    assert.match(formatted, /Untracked git hooks \(\.git\/hooks\/\*\)/);
+    assert.match(formatted, /dsh plugin --profile <name> add docaxioms@alpha/);
+
+    // 2. Second interactive run shows (already installed) badges and Ctrl-A selects all remaining targets.
+    const input2 = new PassThrough();
+    const output2 = new PassThrough();
+    let rendered2 = "";
+    output2.on("data", (chunk) => { rendered2 += chunk.toString("utf8"); });
+
+    const promise2 = installHooksInteractive(root, profile, {
+      terminal: true,
+      io: { input: input2, output: output2 },
+      env: { NO_COLOR: "1" },
+    });
+
+    // Ctrl-A selects all 6 targets, then Enter confirms.
+    input2.write("\x01");
+    input2.write("\r");
+
+    const summary2 = await promise2;
+    assert.deepEqual(summary2.selected, ["git", ...AGENT_HOOK_NAMES]);
+    assert.equal(summary2.git.state, "already");
+    assert.equal(summary2.agents.find((a) => a.agent === "opencode").state, "already");
+    assert.equal(summary2.agents.find((a) => a.agent === "claude-code").state, "installed");
+    assert.match(rendered2, /\(already installed\)/);
+  });
 });

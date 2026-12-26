@@ -8,7 +8,7 @@ import { COMMAND_MAP, completionScript, formatCommandHelp, formatUsage, parseCom
 import { exists, project } from "../src/project.mjs";
 import { gardenManifest } from "../src/garden.mjs";
 import { formatImpact, impact } from "../src/impact.mjs";
-import { HOOKS, installHooks } from "../src/hooks.mjs";
+import { HOOKS, agentHookContent, formatHooksSummary, installAgentHooks, installHooks, installHooksInteractive, parseAgentSelection } from "../src/hooks.mjs";
 import { checkCommand, init, onboardingGuide, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
 import { syncPins } from "../src/pins.mjs";
@@ -240,7 +240,35 @@ try {
   }
 
   if (command === "hooks") {
-    const root = resolve(values.root);
+    if (values.print !== undefined) {
+      if (values.root !== undefined || values.git || values.agent.length > 0 || values.interactive) {
+        throw new Error("pass --print <agent> alone: it cannot be combined with --root, --git, --agent or -i");
+      }
+      process.stdout.write(agentHookContent(values.print));
+      process.exit(0);
+    }
+    if (values.interactive && (values.git || values.agent.length > 0)) {
+      throw new Error("pass -i or --git/--agent, not both");
+    }
+    const root = resolve(values.root ?? ".");
+    if (values.interactive) {
+      const profile = loadProfile(root, { strict: true });
+      const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+      const summary = await installHooksInteractive(root, profile, {
+        terminal,
+        io: { input: process.stdin, output: process.stdout },
+      });
+      for (const line of formatHooksSummary(summary, { includeDshNote: true })) console.log(line);
+      process.exit(0);
+    }
+    if (values.agent.length > 0) {
+      const agents = parseAgentSelection(values.agent);
+      const profile = loadProfile(root, { strict: true });
+      const gitResult = values.git ? installHooks(root, profile) : null;
+      const agentResults = installAgentHooks(root, profile, agents);
+      for (const line of formatHooksSummary({ git: gitResult, agents: agentResults })) console.log(line);
+      process.exit(0);
+    }
     const { state, folder, wrote, reasons } = installHooks(root, loadProfile(root, { strict: true }));
     if (state === "own") {
       // The line for the owner: line 3 of the acceptance sheet, or the log under direct.

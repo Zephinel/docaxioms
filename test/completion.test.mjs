@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { COMMANDS, COMMAND_NAMES, SHELLS, completionScript } from "../src/commands.mjs";
+import { AGENT_HOOK_NAMES, COMMANDS, COMMAND_NAMES, SHELLS, completionScript } from "../src/commands.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/docaxioms.mjs", import.meta.url));
 const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -50,6 +50,10 @@ test("generated completion scripts cover every subcommand, public option and enu
       for (const choice of spec.positionalChoices ?? []) {
         assert.ok(script.includes(choice), `${shell} missing positional choice ${choice} for ${spec.name}`);
       }
+    }
+    // Explicitly verify hooks batch/interactive/print flags and agent names appear in every shell completion.
+    for (const token of ["--agent", "--git", "-i", "--interactive", "--print", "all", ...AGENT_HOOK_NAMES]) {
+      assert.ok(script.includes(token), `${shell} completion missing hooks token ${token}`);
     }
   }
 });
