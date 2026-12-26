@@ -220,9 +220,13 @@ function codeExtensionSuggestions(p) {
     const ending = /\.[^./]+$/.exec(file)[0];
     counts.set(ending, (counts.get(ending) ?? 0) + 1);
   }
-  if (!counts.size) return [];
-  const found = [...counts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([ending, count]) => `${JSON.stringify(ending)} (${files(count)})`);
-  return [suggestion("suggest-code-extensions", `docaxioms.json: codeExtensions does not hold ${found.join(", ")}, which look like source code; add the endings of the project's code, so that the checks read it`, "docaxioms.json")];
+  if (!counts.size) return { items: [], values: [] };
+  const sorted = [...counts].sort(([a], [b]) => (a < b ? -1 : 1));
+  const found = sorted.map(([ending, count]) => `${JSON.stringify(ending)} (${files(count)})`);
+  return {
+    items: [suggestion("suggest-code-extensions", `docaxioms.json: codeExtensions does not hold ${found.join(", ")}, which look like source code; add the endings of the project's code, so that the checks read it`, "docaxioms.json")],
+    values: sorted.map(([ending]) => ending),
+  };
 }
 
 /**
@@ -235,20 +239,24 @@ const commandSuggestion = (file, rule, what) => suggestion("suggest-commands", `
 
 /** The scripts of the root's package.json, when no rule of `commands` reads its `scripts` key. */
 function npmSuggestions(p) {
-  if (!p.all.includes("package.json")) return [];
+  if (!p.all.includes("package.json")) return { items: [], rules: [] };
   let parsed;
   try { parsed = JSON.parse(p.read("package.json")); } catch (error) { throw new Error(`package.json: ${why(error)}`); }
   const scripts = parsed?.scripts;
   const some = scripts && typeof scripts === "object" && !Array.isArray(scripts) && Object.keys(scripts).length;
-  return some && !readsCommands(p, "jsonFile", "package.json", (rule) => rule.key === "scripts")
-    ? [commandSuggestion("package.json", { prefix: "npm run", jsonFile: "package.json", key: "scripts" }, "scripts")]
-    : [];
+  if (!some || readsCommands(p, "jsonFile", "package.json", (rule) => rule.key === "scripts")) return { items: [], rules: [] };
+  const rule = { prefix: "npm run", jsonFile: "package.json", key: "scripts" };
+  return { items: [commandSuggestion("package.json", rule, "scripts")], rules: [rule] };
 }
 
 /** The make files at the root that no rule of `commands` reads; the file is not read for targets. */
 function makeSuggestions(p) {
-  return ["GNUmakefile", "makefile", "Makefile"].filter((file) => p.all.includes(file) && !readsCommands(p, "makefile", file))
-    .map((file) => commandSuggestion(file, { prefix: "make", makefile: file }, "make targets"));
+  const found = ["GNUmakefile", "makefile", "Makefile"].filter((file) => p.all.includes(file) && !readsCommands(p, "makefile", file));
+  const rules = found.map((file) => ({ prefix: "make", makefile: file }));
+  return {
+    items: found.map((file, index) => commandSuggestion(file, rules[index], "make targets")),
+    rules,
+  };
 }
 
 /** The folders at the root that hold files of the project and that no path prefix covers. */
@@ -260,9 +268,13 @@ function pathPrefixSuggestions(p) {
     .filter((folder) => !folder.startsWith(".") && !(core && `${core}/`.startsWith(`${folder}/`)))
     .filter((folder) => !prefixes.some((prefix) => `${folder}/`.startsWith(prefix) || prefix.startsWith(`${folder}/`)))
     .sort();
-  return folders.length
-    ? [suggestion("suggest-path-prefixes", `docaxioms.json: pathPrefixes does not cover ${quoted(folders.map((one) => `${one}/`))}; add the folders whose paths documents name, so that a path named there must exist`, "docaxioms.json")]
-    : [];
+  const values = folders.map((one) => `${one}/`);
+  return {
+    items: values.length
+      ? [suggestion("suggest-path-prefixes", `docaxioms.json: pathPrefixes does not cover ${quoted(values)}; add the folders whose paths documents name, so that a path named there must exist`, "docaxioms.json")]
+      : [],
+    values,
+  };
 }
 
 /** The remote's default branch, as git recorded it for origin, when the base is another. */
@@ -411,7 +423,7 @@ export async function onboard(root, given) {
     // Every check has said why already; without them, say it here, so that this is never a pass.
     return {
       failing: [...gates, ...(errors.length ? errors : [failure("check-not-run", `onboard: could not run: ${why(error)}`)])],
-      replaced: null, pending: null, recorded: null, recordedLines: null, suggestions: [], enabled: null, askFirst: null, changedChecks: null,
+      replaced: null, pending: null, recorded: null, recordedLines: null, suggestions: [], suggestedProfile: null, enabled: null, askFirst: null, changedChecks: null,
       notes: [...notes, "suggestions and what is enabled beyond the template: not worked out, as the project could not be read"],
     };
   }
@@ -487,17 +499,27 @@ export async function onboard(root, given) {
       return undefined;
     }
   };
+  const extOut = advise("suggested codeExtensions", [...docs, ["codeExtensions"]], () => codeExtensionSuggestions(p), { needsCore: true });
+  const npmOut = advise("suggested npm commands", [["ignore"], ["commands"]], () => npmSuggestions(p));
+  const makeOut = advise("suggested make commands", [["ignore"], ["commands"]], () => makeSuggestions(p));
+  const prefixOut = advise("suggested pathPrefixes", [["ignore"], ["core", "dir"], ["pathPrefixes"]], () => pathPrefixSuggestions(p), { needsCore: true });
   const suggestions = [
-    advise("suggested codeExtensions", [...docs, ["codeExtensions"]], () => codeExtensionSuggestions(p), { needsCore: true }),
-    advise("suggested npm commands", [["ignore"], ["commands"]], () => npmSuggestions(p)),
-    advise("suggested make commands", [["ignore"], ["commands"]], () => makeSuggestions(p)),
-    advise("suggested pathPrefixes", [["ignore"], ["core", "dir"], ["pathPrefixes"]], () => pathPrefixSuggestions(p), { needsCore: true }),
+    extOut?.items,
+    npmOut?.items,
+    makeOut?.items,
+    prefixOut?.items,
     advise("suggested base", [["history", "base"]], () => baseSuggestions(p)),
     advise("suggested entries", [...docs, ["entries"]], () => entrySuggestions(p), { needsCore: true }),
     advise("suggested wiring", [...docs, ["core", "files"], ["log"], ["decisions", "file"], ["card", "file"], ["research"], ["entries"], ["sections"],
       ["codeToDocs"], ["codeExtensions"], ["garden", "exempt"], ["pathExempt"]], () => wiringSuggestions(p), { needsInit: true, needsCore: true }),
     advise("links to replaced paths", [...records, ["init"], ...template], () => replacedLinkSuggestions(p, replaced), { needsInit: true, needsCore: true }),
   ].flatMap((one) => one ?? []);
+  const suggestedRules = [...(npmOut?.rules ?? []), ...(makeOut?.rules ?? [])];
+  const patch = {};
+  if (extOut?.values.length) patch.codeExtensions = [...(p.profile.codeExtensions ?? []), ...extOut.values];
+  if (suggestedRules.length) patch.commands = [...(p.profile.commands ?? []), ...suggestedRules];
+  if (prefixOut?.values.length) patch.pathPrefixes = [...(p.profile.pathPrefixes ?? []), ...prefixOut.values];
+  const suggestedProfile = Object.keys(patch).length ? patch : null;
   const enabled = advise("enabled beyond the template", [["codeExtensions"], ["pathPrefixes"], ["commands"], ["sections"], ["codeToDocs"],
     ["projectChecks"], ["evolutionary"], ["research", "openUntil"], ["card"], ["budgets"], ["garden"], ...template], () => stricter(baseline(p).template, p.profile)) ?? null;
   // Read only, and never a failure: what this batch changed in what governs the checks, for the owner to see.
@@ -515,6 +537,7 @@ export async function onboard(root, given) {
     // A note the check said already, with the check's name, is not said again.
     notes: [...notes, ...(allowances?.notes ?? []).filter((one) => !results.some((result) => result.notes?.includes(one))), ...unsure],
     suggestions,
+    suggestedProfile,
     enabled,
     replaced: replaced === null ? null : given?.init != null ? replaced : undefined,
     failing: [...errors, ...gates, ...stopped, ...failing],

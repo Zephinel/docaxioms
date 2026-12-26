@@ -829,7 +829,7 @@ const CHECKS = [
       const looksLikeSource = p.all.filter((file) => !p.inCore(file) && !p.inHistory(file) && isSourceFile(file));
       const sample = (files) => files.slice(0, 3).join(", ") + (files.length > 3 ? ` (+${files.length - 3})` : "");
       if (!p.profile.codeExtensions?.length && looksLikeSource.length) {
-        findings.push(found("code-extensions-empty", `docaxioms.json: codeExtensions is empty, while ${looksLikeSource.length} ${looksLikeSource.length === 1 ? "file looks" : "files look"} like source code (${sample(looksLikeSource)}); set codeExtensions, so that the checks read code`, "docaxioms.json"));
+        findings.push(found("code-extensions-empty", `docaxioms.json: codeExtensions is empty, while ${looksLikeSource.length} ${looksLikeSource.length === 1 ? "file looks" : "files look"} like source code (${sample(looksLikeSource)}); set codeExtensions, so that the checks read code; run docaxioms onboard to see suggested settings for this repository`, "docaxioms.json"));
       }
       if (!p.code.length && !looksLikeSource.length) {
         return { findings, notes: [p.asRead("there is no source code the checks read (none at all, or all of it left out by ignore or git), so whether descriptions are wired to code was not looked at")], checked: 0 };
