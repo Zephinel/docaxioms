@@ -26,9 +26,11 @@
   "files": [
     "bin/",
     "core/",
+    "docs/assets/",
     "docs/checks.md",
     "docs/commands.md",
     "docs/concepts.md",
+    "docs/onboarding.md",
     "src/",
     "templates/",
     "LICENSE",
@@ -39,7 +41,6 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@inquirer/select": "^4.4.2",
     "github-slugger": "^2.0.0",
     "mdast-util-to-string": "^4.0.0",
     "micromark": "^4.0.3",

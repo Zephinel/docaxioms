@@ -2,7 +2,7 @@
 
 Run each command as `npx --no-install docaxioms <command>`. `--no-install` keeps npx from downloading a copy, but npx can still find a global or cached one. The check fails when the version that runs is not the version that the project pins. It notices another build with the same version only if docaxioms runs from a git checkout. To install from git instead of npm, use `npm install --save-dev github:Zephinel/docaxioms`.
 
-All commands except `init` and `update` work on the current folder, or on the one that `--root <dir>` names. The folder must hold `docaxioms.json`, except for `start` and `onboard --guide`. An error, such as an unknown option, exits 1.
+All commands except `init`, `update`, `completion` and `hooks --print` work on the current folder, or on the one that `--root <dir>` names. The folder must hold `docaxioms.json`, except for `start`, `onboard --guide`, `hooks --print` and `completion`. An error, such as an unknown option, exits 1.
 
 ## check
 
@@ -20,7 +20,7 @@ Runs every check and prints one line for each. [Checks](checks.md) explains the 
 | `--require-base` | Also exits 1 if a commit that the checks compare with is missing. Use it in CI |
 | `--report` | Exits 0 whatever the checks find, also with `--strict-aids`. Still exits 1 if a check could not run |
 | `--json` | Prints [the results as JSON](checks.md#json) |
-| `--hook` | Is for an agent's hook at the end of a turn. Reads what the agent gives the hook on stdin, and prints an answer only if the agent is to go on. Exits 0. [The onboarding guide](../src/onboarding.md#coding-agent-hooks) says how to set it up |
+| `--hook` | Is for an agent's hook at the end of a turn. Reads what the agent gives the hook on stdin, and prints an answer only if the agent is to go on. Exits 0. [The onboarding guide](onboarding.md#coding-agent-hooks) says how to set it up |
 
 ## start
 
@@ -73,7 +73,7 @@ A pin is a comment that ties a passage to the code or to another passage that it
 docaxioms retire <doc> (--successor <doc[#anchor]> | --note <text>) [--status <text>] [--apply <digest>] [--root <dir>]
 ```
 
-Moves a document that no longer describes the present into the history folder, and puts the banner under its title. It rewrites the links that it can rewrite safely, and names the others for you to fix first. While you move a project to docaxioms, follow [step 4 of the onboarding guide](../src/onboarding.md#4-retire-each-renamed-file) instead.
+Moves a document that no longer describes the present into the history folder, and puts the banner under its title. It rewrites the links that it can rewrite safely, and names the others for you to fix first. While you move a project to docaxioms, follow [step 4 of the onboarding guide](onboarding.md#4-retire-each-renamed-file) instead.
 
 1. Move what is still true to the document that owns it.
 2. Run `retire` with `--successor`, the document that replaces this one, or with `--note`, one line that says where the present is described. It writes nothing. It prints each edit and ends with a complete command, or it names what you must settle first and exits 1.
@@ -113,7 +113,7 @@ It checks every place that it writes to before it writes, and overwrites nothing
 docaxioms onboard [--root <dir> | --guide]
 ```
 
-Checks how far the move of a project's own documents is. It prints what `init` renamed, what still fails, suggested settings, and the looser settings that still have to be confirmed. It exits 1 until the mechanical steps are done. `--guide` prints [the onboarding guide](../src/onboarding.md).
+Checks how far the move of a project's own documents is. It prints what `init` renamed, what still fails, suggested settings, and the looser settings that still have to be confirmed. It exits 1 until the mechanical steps are done. `--guide` prints [the onboarding guide](onboarding.md).
 
 ## update
 
@@ -132,7 +132,36 @@ It refuses if the project changed the text of a pinned file. If only its line en
 ## hooks
 
 ```text
-docaxioms hooks [--root <dir>]
+docaxioms hooks [--root <dir>] [--git] [--agent <name|all>...]
+docaxioms hooks -i [--root <dir>]
+docaxioms hooks --print <claude-code|codex|agy|pi|opencode>
 ```
 
-Writes `pre-commit` and `pre-push` hooks that run the check into git's own hooks folder. Run it again in each new clone. If the repository has other hooks with these names or sets `core.hooksPath`, it changes nothing, says why and exits 0. Under `balanced` or `delegated`, it refuses until a decision of the owner records the mode.
+Without `--agent`, `-i` or `--print`, writes `pre-commit` and `pre-push` hooks that run the check into git's own hooks folder. Run it again in each new clone. If the repository has other hooks with these names or sets `core.hooksPath`, it changes nothing, says why and exits 0. Under `balanced` or `delegated`, installation refuses until a decision of the owner records the mode.
+
+| Option | What it does |
+|---|---|
+| none | Installs Git `pre-commit` and `pre-push` hooks only |
+| `--git` | Also installs Git `pre-commit` and `pre-push` hooks alongside `--agent` |
+| `--agent <name\|all>` | Installs project-level coding-agent hooks (`claude-code`, `codex`, `agy`, `pi`, `opencode`, or `all`; comma-separated or repeatable). Merges JSON safely and never overwrites custom entries or symlinks |
+| `-i`, `--interactive` | Opens an interactive multi-select picker for Git and coding-agent hooks |
+| `--print <agent>` | Prints the raw packaged hook file for `claude-code`, `codex`, `agy`, `pi`, or `opencode` to stdout without reading or writing a project |
+
+## completion
+
+```text
+docaxioms completion <zsh|bash|fish>
+```
+
+Prints a static shell completion script for `zsh`, `bash` or `fish`, and changes no file. Generate it once from a trusted project checkout into a user-owned completion file, and re-run after upgrading `docaxioms` — do not run `npx` from a shell startup file:
+
+```sh
+# zsh (add `fpath=(~/.zsh/completions $fpath)` before `compinit` in ~/.zshrc)
+mkdir -p ~/.zsh/completions && npx --no-install docaxioms completion zsh > ~/.zsh/completions/_docaxioms
+
+# bash
+mkdir -p ~/.local/share/bash-completion/completions && npx --no-install docaxioms completion bash > ~/.local/share/bash-completion/completions/docaxioms
+
+# fish
+mkdir -p ~/.config/fish/completions && npx --no-install docaxioms completion fish > ~/.config/fish/completions/docaxioms.fish
+```

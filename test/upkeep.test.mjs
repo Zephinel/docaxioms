@@ -9,7 +9,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { check, mappedChanges } from "../src/check.mjs";
+import { check } from "../src/check.mjs";
+import { mappedChanges } from "../src/project.mjs";
 import { onboard } from "../src/onboard.mjs";
 
 const GARDEN = "gardening falls due after 10 commits that touch code since the log's latest Garden: line (from the first commit if there is none), or when one check reports findings for 3 or more codeToDocs mappings";

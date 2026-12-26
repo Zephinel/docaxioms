@@ -81,14 +81,15 @@ The rules of `balanced` and `delegated` apply as soon as the profile names the m
 
 ## A working session
 
-1. `docaxioms start` shows uncommitted changes, the stage card and what waits for review.
-2. Read the entry, and then only what the task needs.
-3. Change the code. In the same change, update the document that owns each fact that changed.
-4. `docaxioms impact` lists the passages to review. Read each one against its code, then refresh its pin. [The guide](../core/GUIDE.md#code-pins-review-aids-and-gardening) gives the order under "After a change".
-5. Record a decision if one was made, and write what you ran in the log.
-6. `docaxioms check` passes before the commit and the push.
+![One change, step by step: who does what across the five-step cycle — Look, Decide, Change, Read again, Check](assets/working-session.svg)
 
-[Hooks for six coding agents](../src/onboarding.md#coding-agent-hooks) give the report of step 1, and run the check when the agent ends a turn. They do not stop a commit or a push. Git hooks and CI do that.
+1. **Look.** `docaxioms start` shows uncommitted changes, the stage card, paused or delivered items, and what waits for review. Read the entry, then only what the task needs.
+2. **Decide.** You decide what should change (or the agent decides where your mode allows it), and each decision gets a number in the decisions table.
+3. **Change.** Edit the code, update the owning document for each fact that changed, and record the decision in the table, and what was run in the log.
+4. **Read again.** `docaxioms impact` lists passages that may now be wrong, from upstream down. Read each one against its code or upstream passage, fix what changed, and renew the ties with `docaxioms pin`. [The guide](../core/GUIDE.md#code-pins-review-aids-and-gardening) gives the order under "After a change".
+5. **Check.** Run `docaxioms check` before committing and pushing — and `docaxioms check --require-base` in CI to block merges on failures. If anything fails, go back to step 4.
+
+[Hooks for six coding agents](onboarding.md#coding-agent-hooks) give each session the report of step 1 and run the check when the agent ends a turn. Install Git and project-level agent hooks together with `docaxioms hooks -i` or `docaxioms hooks --git --agent claude-code,codex,agy,pi`. Agent hooks do not stop a commit or a push; Git hooks and CI do.
 
 ## What it cannot tell
 

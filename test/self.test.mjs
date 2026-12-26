@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { check, project } from "../src/check.mjs";
+import { check } from "../src/check.mjs";
+import { project } from "../src/project.mjs";
 import { inspectPins } from "../src/pins.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));

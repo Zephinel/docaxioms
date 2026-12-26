@@ -6,7 +6,7 @@ import { chmodSync, closeSync, copyFileSync, lstatSync, mkdirSync, openSync, rea
 import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeString } from "micromark-util-decode-string";
-import { exists, projectFiles, resolveTarget, there } from "./check.mjs";
+import { exists, projectFiles, resolveTarget, there } from "./project.mjs";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo, uncommitted } from "./git.mjs";
 import { isAddress, rewriteDestinations } from "./markdown.mjs";
@@ -62,7 +62,14 @@ export function checkCommand(project, cwd = process.cwd(), args = "check") {
 
 const CORE = () => readdirSync(join(HERE, "core")).filter((name) => !name.startsWith(".")).sort();
 /** The guide to moving a project's own documents to docaxioms, shipped with the package and not copied into projects. */
-export const onboardingGuide = () => readFileSync(join(HERE, "src", "onboarding.md"), "utf8");
+export const onboardingGuide = () => readFileSync(join(HERE, "docs", "onboarding.md"), "utf8");
+/** The canonical coding-agent onboarding prompt extracted from docs/onboarding.md (without fences). */
+export function onboardingPrompt() {
+  const guide = onboardingGuide();
+  const match = /<!--\s*agent-prompt-start\s*-->\s*```[^\n]*\n([\s\S]*?)\n```\s*<!--\s*agent-prompt-end\s*-->/.exec(guide);
+  if (!match) stop("docs/onboarding.md is missing the agent prompt markers");
+  return match[1];
+}
 /** The files of the specification a project pins. */
 export const coreFiles = () => CORE();
 
@@ -139,6 +146,43 @@ export function docsFolder(value = DOCS, core = DIR) {
   const dir = chosen(value, "documents", "docs or doc/dev");
   if (within(dir, core)) stop(`the documents folder cannot be in ${core}/, which holds the pinned rules`);
   if (within(core, dir)) stop(`the core folder ${core}/ cannot be in the documents folder ${dir}/`);
+  return dir;
+}
+
+/** Lists the template files to copy into a project whose documents live in `folder`, excluding `docaxioms.json`. */
+function templatePlan(folder = DOCS) {
+  const plan = [];
+  const list = (from, rel, to, top) => {
+    for (const entry of readdirSync(from, { withFileTypes: true })) {
+      const inner = rel ? `${rel}/${entry.name}` : entry.name;
+      const place = top && entry.name === DOCS ? folder : (to ? `${to}/${entry.name}` : entry.name);
+      if (entry.isDirectory()) list(join(from, entry.name), inner, place, false);
+      else if (entry.name !== "docaxioms.json") plan.push({ from: join(from, entry.name), rel: inner, to: place, top });
+    }
+  };
+  list(join(HERE, "templates"), "", "", true);
+  return plan;
+}
+
+/**
+ * Validates `value` as a documents folder in `project` against `core`, the paths `init` writes inside it,
+ * and any rename-aside (`*.project.md`) collisions inside that folder, without touching disk.
+ * Throws with `init`'s own refusal reason when the folder cannot be used.
+ */
+export function checkDocsFolder(project, value = DOCS, core = DIR) {
+  const dir = docsFolder(value, core);
+  const rootFiles = ["AGENTS.md", "CLAUDE.md", "CURRENT.md", "docaxioms.json"];
+  const ancestors = dir.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"));
+  for (const file of rootFiles) {
+    if (ancestors.some((folder) => folder.toLowerCase() === file.toLowerCase())) {
+      stop(`${file} would be both a file and the folder ${dir}/; choose another documents folder`);
+    }
+  }
+  if (!project || !exists(project) || !statSync(project).isDirectory()) return dir;
+  const docPlan = templatePlan(dir).filter(({ rel }) => rel.startsWith(`${DOCS}/`));
+  const docTargets = docPlan.map((one) => one.to);
+  preflight(project, docTargets);
+  toRename(project, docPlan, docTargets);
   return dir;
 }
 
@@ -384,16 +428,7 @@ export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0]
   // The templates keep their documents in docs/ and the specification in docaxioms/; a project that chose other
   // folders gets them there, and the links and settings that name them point there too.
   const moved = (text) => inFolders(text, folder, dir);
-  const plan = [];
-  const list = (from, rel, to, top) => {
-    for (const entry of readdirSync(from, { withFileTypes: true })) {
-      const inner = rel ? `${rel}/${entry.name}` : entry.name;
-      const place = top && entry.name === DOCS ? folder : (to ? `${to}/${entry.name}` : entry.name);
-      if (entry.isDirectory()) list(join(from, entry.name), inner, place, false);
-      else if (entry.name !== "docaxioms.json") plan.push({ from: join(from, entry.name), rel: inner, to: place, top });
-    }
-  };
-  list(join(HERE, "templates"), "", "", true);
+  const plan = templatePlan(folder);
   const required = [...CORE(), ATTRIBUTES_FILE].map((name) => `${dir}/${name}`);
   const targets = [...plan.map((one) => one.to), ...required, "docaxioms.json"];
   preflight(project, targets);
@@ -479,6 +514,22 @@ export function update(project, commit, { acceptAxioms = false } = {}) {
   }
   if (pinned[AXIOMS] && pinned[AXIOMS] !== hash(join(HERE, "core", AXIOMS)) && !acceptAxioms) {
     stop("the axioms changed: only on the owner's word (A0). With it, use --accept-axioms and add a decision that quotes it");
+  }
+  // Refuse to overwrite or chmod any file shared via hard links so update cannot mutate another path.
+  const toModify = ["docaxioms.json"];
+  for (const name of CORE()) {
+    const to = join(dir, name);
+    if (exists(to) && hash(to) !== hash(join(HERE, "core", name))) toModify.push(`${where}/${name}`);
+  }
+  const attributesPath = join(dir, ATTRIBUTES_FILE);
+  if (exists(attributesPath) && readFileSync(attributesPath, "utf8") !== ATTRIBUTES) {
+    toModify.push(`${where}/${ATTRIBUTES_FILE}`);
+  }
+  for (const rel of toModify) {
+    const stat = lstatSync(join(project, rel), { throwIfNoEntry: false });
+    if (stat?.isFile() && stat.nlink > 1) {
+      stop(`${rel} has multiple hard links; copy or unlink it first so update does not affect another path`);
+    }
   }
   putCore(project, profile, commit);
   const entries = profile.entries;

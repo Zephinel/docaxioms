@@ -62,6 +62,14 @@ inProject("values worked out from the repository are suggested until the profile
   assert.deepEqual(said(before, "suggest-entries"), [
     'docaxioms.json: entries does not list "pkg/AGENTS.md", where an agent starts reading in that folder; add it (a change to entries is listed for the owner to confirm)',
   ]);
+  assert.deepEqual(before.suggestedProfile, {
+    codeExtensions: [".mjs", ".py"],
+    commands: [
+      { prefix: "npm run", jsonFile: "package.json", key: "scripts" },
+      { prefix: "make", makefile: "Makefile" },
+    ],
+    pathPrefixes: ["docs/", "lib/", "pkg/", "src/"],
+  });
   // Outside git there is no remote to say what the base is.
   assert.deepEqual(said(before, "suggest-base"), []);
   assert.ok(!before.failing.some((one) => one.code.startsWith("suggest")));
@@ -75,6 +83,7 @@ inProject("values worked out from the repository are suggested until the profile
   });
   const after = await run();
   assert.deepEqual(after.suggestions, []);
+  assert.equal(after.suggestedProfile, null);
   assert.deepEqual(after.enabled, [
     { set: "codeExtensions", now: ".mjs" },
     { set: "codeExtensions", now: ".py" },
@@ -513,6 +522,7 @@ inProject("the command line prints the suggestions and what is on, and they do n
   const result = spawnSync(process.execPath, [CLI, "onboard", "--root", root], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /\nsuggestions: 1\n  docaxioms\.json: codeExtensions does not hold "\.mjs" \(1 file\)/);
+  assert.match(result.stdout, /  suggested keys for docaxioms\.json \(merge after review\):\n    \{\n      "codeExtensions": \[\n        "\.mjs"\n      \]\n    \}\n/);
   assert.match(result.stdout, /\nenabled beyond the template, read only: 1\n  enabled: \{"set":"pathPrefixes","now":"src\/"\}\n/);
   // No line outside "owner to confirm" is one to copy into a docaxioms-allow block.
   assert.ok(!/^\s*\{"set"/m.test(result.stdout), result.stdout);

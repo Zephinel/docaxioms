@@ -3,7 +3,8 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
-import { check, exists, why } from "./check.mjs";
+import { check } from "./check.mjs";
+import { exists, why } from "./project.mjs";
 import { commitOf, git, inGitRepo, uncommitted } from "./git.mjs";
 import { readProfile } from "./profile.mjs";
 

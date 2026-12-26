@@ -1,0 +1,178 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 870" width="920" height="870" role="img" aria-labelledby="how-it-works-title how-it-works-desc">
+  <title id="how-it-works-title">How docaxioms works, from setup to upkeep</title>
+  <desc id="how-it-works-desc">docaxioms keeps what the documents say in step with the code and with what was decided. Three phases. Once, to set up: init adds files for decisions, plan and log, an entry for agents and the rules, onboard shows what is left to move from your old documents, pin ties sentences to the code that they describe, and hooks, which is optional, adds git hooks and project hooks for the coding agents you pick, so that the check runs by itself. You set up CI yourself. With every change, in a loop: look at where things stand with start, decide, change the code and the text about it, read again what impact lists and renew the ties with pin, and run check. If check fails, go back to reading. If it passes, merge and go on to the next change. The check compares files and git history and calls no model. Now and then: garden lists the texts to compare with the code, retire moves an outdated document to history, and update brings newer rules. What an audit finds starts the next change.</desc>
+  <style>
+    svg {
+      --canvas: #fbfaf7; --panel: #ffffff; --line: #d5d2c9; --ink: #1f2328; --muted: #59606b; --accent: #2f5fb3;
+      --good: #1f7a4d; --good-soft: #e6f3ea; --bad: #b3261e; --bad-soft: #fbe9e6; --warn: #855600; --loop: #eef3fb; --well: #f3f2ee; --rail: #b4b0a5;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --canvas: #15171b; --panel: #1e2127; --line: #3b404a; --ink: #e8e8e5; --muted: #a4aab3; --accent: #8db0f2;
+        --good: #6fcf9b; --good-soft: #1b2e24; --bad: #f39489; --bad-soft: #38211f; --warn: #e6b95f; --loop: #1a212e; --well: #282c33; --rail: #5a616d;
+      }
+    }
+    text { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 14px; fill: var(--ink); }
+    .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 13px; }
+    .title { font-size: 21px; font-weight: 650; }
+    .step { font-size: 16px; font-weight: 650; }
+    .small { font-size: 13px; }
+    .phase { font-size: 17px; font-weight: 650; }
+    .rule { stroke: var(--line); }
+    .rail { fill: none; stroke: var(--rail); stroke-width: 1.6; }
+    .halo { paint-order: stroke; stroke: var(--canvas); stroke-width: 6px; stroke-linejoin: round; }
+    .old { fill: var(--muted); text-decoration: line-through; }
+    .lane { fill: none; stroke: var(--line); stroke-width: 2; }
+    .lead { font-weight: 650; }
+    .muted { fill: var(--muted); }
+    .accent { fill: var(--accent); }
+    .good { fill: var(--good); }
+    .warn { fill: var(--warn); }
+    .bad { fill: var(--bad); }
+    .new { font-weight: 700; text-decoration: underline; }
+    .mid { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .canvas { fill: var(--canvas); stroke: var(--line); }
+    .card { fill: var(--panel); stroke: var(--line); }
+    .loop { fill: var(--loop); }
+    .well { fill: var(--well); }
+    .good-card { fill: var(--good-soft); stroke: var(--good); }
+    .bad-card { fill: var(--bad-soft); stroke: var(--bad); }
+    .good-box { fill: var(--good-soft); }
+    .bad-box { fill: var(--bad-soft); }
+    .optional { fill: none; stroke: var(--muted); stroke-dasharray: 5 4; }
+    .edge { fill: none; stroke: var(--muted); stroke-width: 1.8; }
+    .edge-good { fill: none; stroke: var(--good); stroke-width: 2.4; }
+    .edge-bad { fill: none; stroke: var(--bad); stroke-width: 2.4; stroke-dasharray: 4 5; }
+    .edge-optional { fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-dasharray: 5 4; }
+    .tip { fill: var(--muted); }
+  </style>
+  <defs><marker id="tip" viewBox="0 0 9 9" refX="8.5" refY="4.5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="tip" d="M0 0.5 9 4.5 0 8.5z"/></marker></defs>
+  <rect class="canvas" x="0.5" y="0.5" width="919" height="869" rx="12"/>
+  <text class="title" x="28" y="44">docaxioms in a project, from setup to upkeep</text>
+  <text class="muted" x="28" y="68">It keeps what your documents say in step with the code and with what was decided.</text>
+
+  <!-- Once -->
+  <text class="phase" x="28" y="104">Once: <tspan class="muted">set it up</tspan></text>
+  <rect class="card" x="28" y="118" width="198" height="112" rx="8"/>
+  <text class="step" x="40" y="142">Add it</text>
+  <text class="mono accent" x="40" y="162">docaxioms init</text>
+  <text class="small" x="40" y="183">Adds files for decisions,</text>
+  <text class="small" x="40" y="200">plan and log, an entry for</text>
+  <text class="small" x="40" y="217">agents, and the rules</text>
+  <path class="edge" d="M229 174H247" marker-end="url(#tip)"/>
+  <rect class="card" x="250" y="118" width="198" height="112" rx="8"/>
+  <text class="step" x="262" y="142">Move old files</text>
+  <text class="mono accent" x="262" y="162">docaxioms onboard</text>
+  <text class="small" x="262" y="183">Shows what is left to move</text>
+  <text class="small" x="262" y="200">from your old documents</text>
+  <text class="small" x="262" y="217">into the new ones</text>
+  <path class="edge" d="M451 174H469" marker-end="url(#tip)"/>
+  <rect class="card" x="472" y="118" width="198" height="112" rx="8"/>
+  <text class="step" x="484" y="142">Tie text to code</text>
+  <text class="mono accent" x="484" y="162">docaxioms pin</text>
+  <text class="small" x="484" y="183">A hidden comment links a</text>
+  <text class="small" x="484" y="200">sentence to the lines of</text>
+  <text class="small" x="484" y="217">code that it describes</text>
+  <path class="edge" d="M673 174H691" marker-end="url(#tip)"/>
+  <rect class="optional" x="694" y="118" width="198" height="112" rx="8"/>
+  <text class="step" x="706" y="142">Let it run by itself</text>
+  <text class="mono accent" x="706" y="162">docaxioms hooks</text>
+  <text class="small" x="706" y="183">Optional: adds git hooks,</text>
+  <text class="small" x="706" y="200">and hooks for the agents</text>
+  <text class="small" x="706" y="217">you pick. You set up CI</text>
+  <path class="edge" d="M460 234V260" marker-end="url(#tip)"/>
+
+  <!-- With every change -->
+  <rect class="loop" x="14" y="264" width="892" height="424" rx="12"/>
+  <text class="phase" x="28" y="294">With every change: <tspan class="muted">a loop of five steps</tspan></text>
+  <text class="small muted end" x="892" y="294">In grey, an example: a call is tried 10 times, and you want 5</text>
+  <rect class="card" x="28" y="310" width="156" height="179" rx="8"/>
+  <text class="step" x="40" y="334"><tspan class="accent">1</tspan><tspan class="" x="56">Look</tspan></text>
+  <text class="mono accent" x="40" y="355">docaxioms start</text>
+  <text class="small" x="40" y="377">What is active, what</text>
+  <text class="small" x="40" y="394">is unfinished, what</text>
+  <text class="small" x="40" y="411">waits to be read</text>
+  <rect class="well" x="36" y="455" width="140" height="26" rx="5"/>
+  <text class="small muted" x="44" y="472">To do: fewer tries</text>
+  <path class="edge" d="M186 399H203" marker-end="url(#tip)"/>
+  <rect class="card" x="205" y="310" width="156" height="179" rx="8"/>
+  <text class="step" x="217" y="334"><tspan class="accent">2</tspan><tspan class="" x="233">Decide</tspan></text>
+  <text class="small" x="217" y="358">You decide, or your</text>
+  <text class="small" x="217" y="375">agent where you let</text>
+  <text class="small" x="217" y="392">it. Every decision</text>
+  <text class="small" x="217" y="409">gets a number</text>
+  <rect class="well" x="213" y="455" width="140" height="26" rx="5"/>
+  <text class="small muted" x="221" y="472">D-31: 10 → 5 tries</text>
+  <path class="edge" d="M363 399H380" marker-end="url(#tip)"/>
+  <rect class="card" x="382" y="310" width="156" height="179" rx="8"/>
+  <text class="step" x="394" y="334"><tspan class="accent">3</tspan><tspan class="" x="410">Change</tspan></text>
+  <text class="small" x="394" y="358">The agent edits</text>
+  <text class="small" x="394" y="375">code and the one</text>
+  <text class="small" x="394" y="392">text about it, and</text>
+  <text class="small" x="394" y="409">logs what was run</text>
+  <rect class="well" x="390" y="455" width="140" height="26" rx="5"/>
+  <text class="small muted" x="398" y="472">retry.py, retry.md</text>
+  <path class="edge" d="M540 399H557" marker-end="url(#tip)"/>
+  <rect class="card" x="559" y="310" width="156" height="179" rx="8"/>
+  <text class="step" x="571" y="334"><tspan class="accent">4</tspan><tspan class="" x="587">Read again</tspan></text>
+  <text class="mono accent" x="571" y="355">docaxioms impact</text>
+  <text class="small" x="571" y="377">Lists texts that may</text>
+  <text class="small" x="571" y="394">be wrong now. Once</text>
+  <text class="small" x="571" y="411">they are right again,</text>
+  <text class="small" x="571" y="428"><tspan class="mono accent">docaxioms pin</tspan></text>
+  <text class="small" x="571" y="445">renews the ties</text>
+  <rect class="well" x="567" y="455" width="140" height="26" rx="5"/>
+  <text class="small muted" x="575" y="472">limits.md, line 8</text>
+  <path class="edge" d="M717 399H734" marker-end="url(#tip)"/>
+  <rect class="card" x="736" y="310" width="156" height="179" rx="8"/>
+  <text class="step" x="748" y="334"><tspan class="accent">5</tspan><tspan class="" x="764">Check</tspan></text>
+  <text class="mono accent" x="748" y="355">docaxioms check</text>
+  <text class="small" x="748" y="377">Fails if a text was</text>
+  <text class="small" x="748" y="394">missed. In CI, that</text>
+  <text class="small" x="748" y="411">can block the merge</text>
+  <rect class="well" x="744" y="455" width="140" height="26" rx="5"/>
+  <text class="small muted" x="752" y="472">ok: merge</text>
+  <path class="edge" d="M790 491V505a8 8 0 0 1 -8 8H645a8 8 0 0 1 -8 -8V492" marker-end="url(#tip)"/>
+  <text class="small bad mid" x="713" y="531">it fails</text>
+  <path class="edge" d="M838 491V539a8 8 0 0 1 -8 8H114a8 8 0 0 1 -8 -8V492" marker-end="url(#tip)"/>
+  <text class="small good mid" x="370" y="537">it passes: on to the next change</text>
+  <rect class="card" x="28" y="566" width="864" height="108" rx="8"/>
+  <text class="lead" x="44" y="591">What the check looks at</text>
+  <text class="small muted end" x="876" y="591">It compares files and git history. It calls no model.</text>
+  <text class="lead bad small" x="44" y="620">Fails if</text>
+  <text class="lead warn small" x="44" y="652">Only reports if</text>
+  <text class="small" x="156" y="620">tied code changed</text>
+  <text class="small" x="156" y="652">a related text changed</text>
+  <text class="small" x="332" y="620">a link leads nowhere</text>
+  <text class="small" x="332" y="652">a text is not tied to code</text>
+  <text class="small" x="512" y="620">a decision is in no text</text>
+  <text class="small" x="512" y="652">a setting got looser</text>
+  <text class="small" x="692" y="620">an old record was rewritten</text>
+  <text class="small" x="692" y="652">an audit is due</text>
+  <path class="rule" d="M44 634H876"/>
+  <path class="edge" d="M460 692V718" marker-end="url(#tip)"/>
+  <path class="edge" d="M288 718V692" marker-end="url(#tip)"/>
+  <text class="small muted" x="299" y="710">starts the next change</text>
+
+  <!-- Now and then -->
+  <text class="phase" x="28" y="712">Now and then: <tspan class="muted">keep it true</tspan></text>
+  <rect class="card" x="28" y="724" width="272" height="114" rx="8"/>
+  <text class="step" x="40" y="748">Audit</text>
+  <text class="mono accent" x="40" y="768">docaxioms garden</text>
+  <text class="small" x="40" y="789">After 10 commits that touch code.</text>
+  <text class="small" x="40" y="806">Lists the texts to compare with it.</text>
+  <text class="small" x="40" y="823">No check can prove that one is right</text>
+  <rect class="card" x="324" y="724" width="272" height="114" rx="8"/>
+  <text class="step" x="336" y="748">Retire</text>
+  <text class="mono accent" x="336" y="768">docaxioms retire</text>
+  <text class="small" x="336" y="789">Moves an outdated document to</text>
+  <text class="small" x="336" y="806">history. It stays there to read, and</text>
+  <text class="small" x="336" y="823">is not rewritten</text>
+  <rect class="card" x="620" y="724" width="272" height="114" rx="8"/>
+  <text class="step" x="632" y="748">Update</text>
+  <text class="mono accent" x="632" y="768">docaxioms update</text>
+  <text class="small" x="632" y="789">Brings the rules of a newer</text>
+  <text class="small" x="632" y="806">version. Your own documents</text>
+  <text class="small" x="632" y="823">stay as they are</text>
+</svg>
