@@ -12,6 +12,11 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
+      - name: Forbid direct PR from dev to main
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          echo "::error::Do not open a PR directly from dev into main. Cut a new branch from dev (for example, git checkout -b release/<version> dev) and open the PR from that branch."
+          exit 1
       - uses: actions/checkout@v4
         with:
           # Full history, so that checks comparing with origin/main have a base on pull requests (A6).
