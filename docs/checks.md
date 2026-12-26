@@ -70,7 +70,7 @@ A check is a **gate** when it tests the property itself and is precise. Otherwis
 | open research is linked from an open item, open items never link into history, and history files have banners | gate | Research that no open item uses, or an old document without its banner. Keys: `research`, `history` |
 | a history file changes only in link targets, or grows by a dated erratum | gate | A record that was rewritten or deleted. Key: `history` |
 | a log keeps its head and its earlier records, adding new ones after or before them | aid | An old log entry that was changed. Key: `log` |
-| a current document of the base is still read, or retired into history, or left out by a decision of the owner | gate | A document that was deleted, or is no longer read. [Step 7 of the onboarding guide](../src/onboarding.md#7-settings-looser-than-the-template) has the exceptions. Key: `history` |
+| a current document of the base is still read, or retired into history, or left out by a decision of the owner | gate | A document that was deleted, or is no longer read. [Step 7 of the onboarding guide](onboarding.md#7-settings-looser-than-the-template) has the exceptions. Key: `history` |
 
 ## Settings and pinned rules
 

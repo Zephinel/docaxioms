@@ -512,6 +512,8 @@ inProject("init refuses a documents folder outside the project or in the core's 
 const packagedCli = (base) => {
   const pkg = join(base, "pkg");
   for (const part of ["bin", "src", "core", "templates", "package.json"]) cpSync(new URL(`../${part}`, import.meta.url), join(pkg, part), { recursive: true });
+  mkdirSync(join(pkg, "docs"), { recursive: true });
+  cpSync(new URL("../docs/onboarding.md", import.meta.url), join(pkg, "docs/onboarding.md"));
   symlinkSync(fileURLToPath(new URL("../node_modules", import.meta.url)), join(pkg, "node_modules"));
   return join(pkg, "bin/docaxioms.mjs");
 };
@@ -782,9 +784,9 @@ test("the guide defines the acceptance sheet: six numbered lines, under balanced
   assert.match(lines[5], /default answer/);
 });
 
-test("each \"line N of the acceptance sheet\" in the README and under bin, core, src and templates names a line the guide defines", () => {
+test("each \"line N of the acceptance sheet\" in the README and under bin, core, docs, src and templates names a line the guide defines", () => {
   const { lines } = acceptanceSheet();
-  const files = [fileURLToPath(new URL("../README.md", import.meta.url)), ...["bin", "core", "src", "templates"].flatMap((dir) => readdirSync(new URL(`../${dir}`, import.meta.url), { recursive: true, withFileTypes: true })
+  const files = [fileURLToPath(new URL("../README.md", import.meta.url)), ...["bin", "core", "docs", "src", "templates"].flatMap((dir) => readdirSync(new URL(`../${dir}`, import.meta.url), { recursive: true, withFileTypes: true })
     .filter((one) => one.isFile()).map((one) => join(one.parentPath, one.name)))];
   const named = files.flatMap((file) => [...readFileSync(file, "utf8").matchAll(/line (\d+) of the acceptance sheet/gi)].map(([, n]) => ({ file, n: Number(n) })));
   assert.ok(named.some(({ n }) => n === 3) && named.some(({ n }) => n === 5), JSON.stringify(named));

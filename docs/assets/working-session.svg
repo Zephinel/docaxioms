@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1034" width="920" height="1034" role="img" aria-labelledby="working-session-title working-session-desc">
+  <title id="working-session-title">One change as a sequence: who does what</title>
+  <desc id="working-session-desc">A sequence diagram with five participants: you, the coding agent, docaxioms, the code and documents, and git with CI. Today a failed call is tried 10 times, 2 seconds each time: decisions.md, retry.py and retry.md say 10, and limits.md says up to 20 seconds. 1, look: the agent runs docaxioms start and gets back what is active and unfinished. 2, decide: you tell the agent to change 10 tries to 5. 3, change: the agent edits decisions.md, retry.py, retry.md and log.md together, and misses limits.md. 4, read again: docaxioms impact compares text and code and answers that retry.md and limits.md are to be read. The agent corrects the longest wait in limits.md: 10 tries of 2 seconds were 20 seconds, and 5 tries are 10 seconds, and docaxioms pin renews the ties. 5, check: docaxioms check answers ok, or FAIL, which leads back to step 4. The agent opens a pull request, CI runs docaxioms check again, a FAIL blocks the merge, and otherwise the change is merged. CI does this once you set it up.</desc>
+  <style>
+    svg {
+      --canvas: #fbfaf7; --panel: #ffffff; --line: #d5d2c9; --ink: #1f2328; --muted: #59606b; --accent: #2f5fb3;
+      --good: #1f7a4d; --good-soft: #e6f3ea; --bad: #b3261e; --bad-soft: #fbe9e6; --warn: #855600; --loop: #eef3fb; --well: #f3f2ee; --rail: #b4b0a5;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --canvas: #15171b; --panel: #1e2127; --line: #3b404a; --ink: #e8e8e5; --muted: #a4aab3; --accent: #8db0f2;
+        --good: #6fcf9b; --good-soft: #1b2e24; --bad: #f39489; --bad-soft: #38211f; --warn: #e6b95f; --loop: #1a212e; --well: #282c33; --rail: #5a616d;
+      }
+    }
+    text { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 14px; fill: var(--ink); }
+    .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 13px; }
+    .title { font-size: 21px; font-weight: 650; }
+    .step { font-size: 16px; font-weight: 650; }
+    .small { font-size: 13px; }
+    .phase { font-size: 17px; font-weight: 650; }
+    .rule { stroke: var(--line); }
+    .rail { fill: none; stroke: var(--rail); stroke-width: 1.6; }
+    .halo { paint-order: stroke; stroke: var(--canvas); stroke-width: 6px; stroke-linejoin: round; }
+    .old { fill: var(--muted); text-decoration: line-through; }
+    .lane { fill: none; stroke: var(--line); stroke-width: 2; }
+    .lead { font-weight: 650; }
+    .muted { fill: var(--muted); }
+    .accent { fill: var(--accent); }
+    .good { fill: var(--good); }
+    .warn { fill: var(--warn); }
+    .bad { fill: var(--bad); }
+    .new { font-weight: 700; text-decoration: underline; }
+    .mid { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .canvas { fill: var(--canvas); stroke: var(--line); }
+    .card { fill: var(--panel); stroke: var(--line); }
+    .loop { fill: var(--loop); }
+    .well { fill: var(--well); }
+    .good-card { fill: var(--good-soft); stroke: var(--good); }
+    .bad-card { fill: var(--bad-soft); stroke: var(--bad); }
+    .good-box { fill: var(--good-soft); }
+    .bad-box { fill: var(--bad-soft); }
+    .optional { fill: none; stroke: var(--muted); stroke-dasharray: 5 4; }
+    .edge { fill: none; stroke: var(--muted); stroke-width: 1.8; }
+    .edge-good { fill: none; stroke: var(--good); stroke-width: 2.4; }
+    .edge-bad { fill: none; stroke: var(--bad); stroke-width: 2.4; stroke-dasharray: 4 5; }
+    .edge-optional { fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-dasharray: 5 4; }
+    .tip { fill: var(--muted); }
+  </style>
+  <defs><marker id="tip" viewBox="0 0 9 9" refX="8.5" refY="4.5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="tip" d="M0 0.5 9 4.5 0 8.5z"/></marker></defs>
+  <rect class="canvas" x="0.5" y="0.5" width="919" height="1033" rx="12"/>
+  <text class="title" x="28" y="42">One change, step by step: who does what</text>
+
+  <!-- Participants and their lines -->
+  <path class="rail" d="M164 98V986"/>
+  <rect class="card" x="126" y="66" width="76" height="32" rx="6"/>
+  <text class="lead mid" x="164" y="87">You</text>
+  <path class="rail" d="M310 98V986"/>
+  <rect class="card" x="250" y="66" width="120" height="32" rx="6"/>
+  <text class="lead mid" x="310" y="87">Coding agent</text>
+  <path class="rail" d="M520 98V986"/>
+  <rect class="card" x="465" y="66" width="110" height="32" rx="6"/>
+  <text class="mono accent lead mid" x="520" y="87">docaxioms</text>
+  <path class="rail" d="M715 98V986"/>
+  <rect class="card" x="648" y="66" width="134" height="32" rx="6"/>
+  <text class="lead mid" x="715" y="87">Code and docs</text>
+  <path class="rail" d="M850 98V986"/>
+  <rect class="card" x="804" y="66" width="92" height="32" rx="6"/>
+  <text class="lead mid" x="850" y="87">Git and CI</text>
+
+  <!-- Today -->
+  <path class="rule" d="M28 114H892"/>
+  <text class="step" x="28" y="139">Today</text>
+  <text class="small muted" x="28" y="159">a failed call is</text>
+  <text class="small muted" x="28" y="175">tried 10 times,</text>
+  <text class="small muted" x="28" y="191">2 s each time</text>
+  <rect class="card" x="605" y="128" width="220" height="92" rx="8"/>
+  <text x="617" y="149"><tspan class="mono accent">decisions.md</tspan><tspan class="small" x="722">D-12: 10 tries</tspan></text>
+  <text x="617" y="169"><tspan class="mono accent">retry.py</tspan><tspan class="small" x="722">range(10)</tspan></text>
+  <text x="617" y="189"><tspan class="mono accent">retry.md</tspan><tspan class="small" x="722">tried 10 times</tspan></text>
+  <text x="617" y="209"><tspan class="mono accent">limits.md</tspan><tspan class="small" x="722">up to 20 s</tspan></text>
+
+  <!-- 1 Look -->
+  <path class="rule" d="M28 236H892"/>
+  <text class="step" x="28" y="261"><tspan class="accent">1</tspan><tspan class="" x="44">Look</tspan></text>
+  <path class="edge" d="M312 274H518" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="415.0" y="266"><tspan class="mono accent">docaxioms start</tspan></text>
+  <path class="edge-optional" d="M518 308H312" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="415.0" y="300">what is active, unfinished</text>
+
+  <!-- 2 Decide -->
+  <path class="rule" d="M28 326H892"/>
+  <text class="step" x="28" y="351"><tspan class="accent">2</tspan><tspan class="" x="44">Decide</tspan></text>
+  <path class="edge" d="M166 364H308" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="237.0" y="356">change 10 tries to 5</text>
+
+  <!-- 3 Change -->
+  <path class="rule" d="M28 382H892"/>
+  <text class="step" x="28" y="407"><tspan class="accent">3</tspan><tspan class="" x="44">Change</tspan></text>
+  <path class="edge" d="M312 444H603" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="415.0" y="436">edits these, not limits.md</text>
+  <rect class="good-card" x="605" y="396" width="220" height="92" rx="8"/>
+  <text x="617" y="417"><tspan class="mono accent">decisions.md</tspan><tspan class="small" x="722">D-31: </tspan><tspan class="small good new">5</tspan><tspan class="small"> tries</tspan></text>
+  <text x="617" y="437"><tspan class="mono accent">retry.py</tspan><tspan class="small" x="722">range(</tspan><tspan class="small good new">5</tspan><tspan class="small">)</tspan></text>
+  <text x="617" y="457"><tspan class="mono accent">retry.md</tspan><tspan class="small" x="722">tried </tspan><tspan class="small good new">5</tspan><tspan class="small"> times</tspan></text>
+  <text x="617" y="477"><tspan class="mono accent">log.md</tspan><tspan class="small" x="722">what was run</tspan></text>
+
+  <!-- 4 Read again -->
+  <path class="rule" d="M28 504H892"/>
+  <text class="step" x="28" y="529"><tspan class="accent">4</tspan><tspan class="" x="44">Read again</tspan></text>
+  <text class="small muted" x="28" y="549">until nothing</text>
+  <text class="small muted" x="28" y="565">is left</text>
+  <path class="edge" d="M312 542H518" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="415.0" y="534"><tspan class="mono accent">docaxioms impact</tspan></text>
+  <path class="edge" d="M522 574H713" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="617.5" y="566">compares text and code</text>
+  <path class="edge-optional" d="M518 606H312" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="415.0" y="598">read retry.md, limits.md</text>
+  <path class="edge" d="M312 658H603" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="415.0" y="650">corrects what is wrong</text>
+  <rect class="good-card" x="605" y="622" width="220" height="72" rx="8"/>
+  <text x="617" y="643"><tspan class="mono accent">limits.md</tspan><tspan class="small" x="722">longest wait</tspan></text>
+  <text class="small" x="617" y="663"><tspan class="old">10 tries × 2 s = 20 s</tspan></text>
+  <text class="small" x="617" y="682"><tspan class="good new">5 tries × 2 s = 10 s</tspan></text>
+  <path class="edge" d="M312 726H518" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="415.0" y="718"><tspan class="mono accent">docaxioms pin</tspan> renews ties</text>
+
+  <!-- 5 Check -->
+  <path class="rule" d="M28 744H892"/>
+  <text class="step" x="28" y="769"><tspan class="accent">5</tspan><tspan class="" x="44">Check</tspan></text>
+  <text class="small muted" x="28" y="789">CI runs it once</text>
+  <text class="small muted" x="28" y="805">you set it up</text>
+  <path class="edge" d="M312 782H518" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="415.0" y="774"><tspan class="mono accent">docaxioms check</tspan></text>
+  <path class="edge-optional" d="M518 814H312" marker-end="url(#tip)"/>
+  <text class="small halo good lead mid" x="415.0" y="806">ok</text>
+  <path class="edge-optional" d="M518 846H312" marker-end="url(#tip)"/>
+  <text class="small halo bad lead mid" x="415.0" y="838">or FAIL: back to step 4</text>
+  <path class="edge" d="M312 880H848" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="415.0" y="872">pull request</text>
+  <path class="edge" d="M848 914H522" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="617.5" y="906"><tspan class="mono accent">docaxioms check</tspan></text>
+  <path class="edge-optional" d="M522 946H848" marker-end="url(#tip)"/>
+  <text class="small halo mid" x="617.5" y="938">ok, or FAIL: no merge</text>
+  <path class="edge-optional" d="M848 974H166" marker-end="url(#tip)"/>
+  <text class="small halo good lead mid" x="237.0" y="966">merged</text>
+  <text class="small muted" x="28" y="1012">Solid arrow: asks or does. Dashed arrow: answers. The check cannot tell whether a sentence is true.</text>
+</svg>

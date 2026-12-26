@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { check } from "../src/check.mjs";
+import { onboardingPrompt } from "../src/manage.mjs";
 import { project, resolveTarget } from "../src/project.mjs";
 import { isAddress, parseMarkdown } from "../src/markdown.mjs";
 
@@ -74,6 +75,13 @@ test("shipped Markdown files link only to packaged files, and README.md stays re
   const readme = read("README.md");
   assert.doesNotMatch(readme, /^>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/m, "README.md must not use GitHub-only alerts");
   assert.doesNotMatch(readme, /\/Users\/|C:\\Users\\|\/home\//, "README.md must not contain personal host paths");
+});
+
+test("README.md coding-agent prompt matches onboardingPrompt() word-for-word", () => {
+  const startSection = read("README.md").split("\n## Start\n")[1].split("\n## ")[0];
+  const match = /```text\n([\s\S]*?)\n```/.exec(startSection);
+  assert.ok(match, "README.md ## Start must contain a ```text agent prompt block");
+  assert.equal(match[1], onboardingPrompt());
 });
 
 test("every project member documented in docs/checks.md exists on project()", () => {
