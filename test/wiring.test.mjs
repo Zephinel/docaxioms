@@ -63,6 +63,21 @@ test("a description with neither a pin nor a codeToDocs mapping is named, withou
   assert.match(messages[0], /does not say it is out of date/);
 });
 
+test("the wiring aid offers garden.exempt only under valid direct mode: a floor forbids it under balanced/delegated, and an invalid autonomy waits to be fixed", async () => {
+  const said = async (autonomy) => (await wiring(DOCS, { ...(autonomy !== undefined && { autonomy }), entries: ["README.md"], codeExtensions: [".mjs"] })).messages[0];
+  for (const mode of [undefined, "direct"]) assert.match(await said(mode), /or list it in garden\.exempt when it describes no code$/);
+  for (const mode of ["balanced", "delegated"]) {
+    const message = await said(mode);
+    assert.doesNotMatch(message, /list it in garden\.exempt/);
+    assert.match(message, new RegExp(`if it describes no code, leave this aid finding as is, because under ${mode} mode garden\\.exempt cannot list more$`));
+  }
+  for (const invalid of ["balnced", 5]) {
+    const message = await said(invalid);
+    assert.doesNotMatch(message, /list it in garden\.exempt/);
+    assert.match(message, /fix autonomy in docaxioms\.json first \(garden\.exempt can list more only under direct mode, and this finding is an aid\)$/);
+  }
+});
+
 test("a pin, or a codeToDocs mapping that names the document, wires a description", async () => {
   const pinned = await wiring({ ...DOCS, "docs/design.md": "# Design\n\n<!-- pin: src/a.mjs@0000000000 -->\nHow it works.\n" }, { entries: ["README.md"], codeExtensions: [".mjs"] });
   assert.deepEqual(pinned.codes, []);

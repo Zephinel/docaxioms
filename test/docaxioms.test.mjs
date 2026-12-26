@@ -1,6 +1,6 @@
 // init, update and CLI: a project's own files are never overwritten, and the core comes whole, pinned, or not at all.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -481,6 +481,40 @@ inProject("check exits 1 when a check cannot run, even with --report or --json (
     assert.equal(failed?.status, 1, `check ${flags.join(" ")}`);
     assert.match(String(failed.stdout), /boom/);
   }
+});
+
+inProject("check --json keeps stdout for the list, flushes large JSON over a backpressured pipe, and sends projectChecks stdout to stderr", async ({ root, at, profile }) => {
+  init(root, "c1");
+  writeFileSync(
+    at("own.mjs"),
+    "console.log(\"loading\");\n"
+      + "export default [{ name: \"own\", axioms: \"A6\", level: \"gate\", run: async () => {\n"
+      + "  process.stdout.write(\"progress\\n\");\n"
+      + "  return Array.from({ length: 1800 }, (_, i) => `problem-${i}-${'x'.repeat(80)}`);\n"
+      + "} }];\n",
+  );
+  writeFileSync(at("docaxioms.json"), JSON.stringify({ ...profile(), projectChecks: "own.mjs" }));
+  // Read over a backpressured pipe while check exits 1 on gate findings so truncation before exit would fail JSON.parse.
+  const child = spawn(process.execPath, [CLI, "check", "--root", root, "--json"], { stdio: ["ignore", "pipe", "pipe"] });
+  child.stdout.pause();
+  const out = [];
+  const err = [];
+  child.stderr.on("data", (chunk) => err.push(chunk));
+  await new Promise((done) => setTimeout(done, 80));
+  child.stdout.on("data", (chunk) => out.push(chunk));
+  child.stdout.resume();
+  const code = await new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", resolve);
+  });
+  const stderr = Buffer.concat(err).toString("utf8");
+  const stdout = Buffer.concat(out).toString("utf8");
+  assert.equal(code, 1, stderr);
+  const own = JSON.parse(stdout).find((one) => one.name === "own");
+  assert.equal(own?.problems?.length, 1800);
+  assert.match(stderr, /loading\nprogress\n/);
+  // Without --json, a person reads what it prints where it always was.
+  assert.match(spawnSync("node", [CLI, "check", "--root", root, "--report"], { encoding: "utf8" }).stdout, /progress\n/);
 });
 
 inProject("check reports an invalid profile as a finding; pin and garden refuse to run", async ({ root, at, profile }) => {

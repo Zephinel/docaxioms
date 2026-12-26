@@ -9,7 +9,7 @@ npm run check
 
 ## Verification and CI
 
-`npm run check` runs the full test suite — which includes this repository's blocking checks (links, paths, commands and the axiom pin) — and then runs all of docaxioms' checks on this repository as a report (AD-7). Findings in the report do not fail `npm run check`, though any error running a check still fails. CI must pass to merge.
+`npm run check` runs the full test suite (including this repository's blocking checks: links, paths, commands and the axiom pin) and then runs all of docaxioms' checks on this repository as a report (AD-7). Findings in the report do not fail `npm run check`, though any error running a check still fails. CI must pass to merge.
 
 ## Branches
 
