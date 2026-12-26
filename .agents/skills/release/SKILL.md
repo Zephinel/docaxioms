@@ -44,13 +44,13 @@ git diff --stat "v$V" origin/main -- package.json $(git show origin/main:package
 
 ## 2. Raise the version
 
-A published version number is never used again (AD-39). Day-to-day work integrates on `dev` and merges `dev` into `main` for a release. On `dev` (or a release branch from `dev`):
+A published version number is never used again (AD-39). Day-to-day work integrates on `dev`. Do not open a pull request directly from `dev` into `main` (CI blocks `dev` -> `main` PRs): cut a release branch from `dev` (for example, `git checkout -b release/v"$V" dev`) and bump the version there:
 
 ```bash
 npm version "$V" --no-git-tag-version   # changes package.json and package-lock.json
 ```
 
-Merge `dev` (or the release branch) into `main` by a pull request, alone or with the change that needs it. If the version was bumped on a branch from `origin/main` instead, sync `main` back into `dev` after the merge so `dev` stays current with the version. If the owner has not named a version, raise the last number of the prerelease (`alpha.5` to `alpha.6`). Leaving `alpha` or `0.x` is the owner's decision.
+Merge that release branch into `main` by a pull request, alone or with the change that needs it, then fast-forward or merge `main` back into `dev` so `dev` stays current with the version. If the owner has not named a version, raise the last number of the prerelease (`alpha.5` to `alpha.6`). Leaving `alpha` or `0.x` is the owner's decision.
 
 ## 3. Stage it
 
