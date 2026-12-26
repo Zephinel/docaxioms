@@ -60,7 +60,7 @@ A pin is a comment that ties a passage to the code or to another passage that it
 | Option | What it does |
 |---|---|
 | none | Lists the pins that are not up to date, and writes nothing |
-| `--relocate` | Corrects pins whose code only moved to other lines, or whose heading was renamed. The hashes stay |
+| `--relocate` | Corrects code pins whose lines only moved, and anchor pins whose heading was renamed when [the base](concepts.md#the-base) shows it is the same passage. The hashes stay. If the new place is not unique, correct the pin by hand |
 | `--write --pin <doc>:<line>` | Refreshes every pin on that line. First read each passage against what it depends on |
 | `--write --file <doc>` | Refreshes every pin of that document |
 | `--write --all` | Fills in new pins, those without a hash. Used alone, it does not refresh a changed pin |
@@ -153,7 +153,7 @@ Without `--agent`, `-i` or `--print`, writes `pre-commit` and `pre-push` hooks t
 docaxioms completion <zsh|bash|fish>
 ```
 
-Prints a static shell completion script for `zsh`, `bash` or `fish`, and changes no file. Generate it once from a trusted project checkout into a user-owned completion file, and re-run after upgrading `docaxioms` — do not run `npx` from a shell startup file:
+Prints a static shell completion script for `zsh`, `bash` or `fish`, and changes no file. Generate it once from a trusted project checkout into a user-owned completion file, and re-run after upgrading `docaxioms`. Do not run `npx` from a shell startup file:
 
 ```sh
 # zsh (add `fpath=(~/.zsh/completions $fpath)` before `compinit` in ~/.zshrc)

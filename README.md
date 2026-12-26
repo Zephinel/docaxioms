@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/docaxioms/alpha)](https://www.npmjs.com/package/docaxioms?activeTab=versions) [![check](https://github.com/Zephinel/docaxioms/actions/workflows/check.yml/badge.svg)](https://github.com/Zephinel/docaxioms/actions/workflows/check.yml) [![licence](https://img.shields.io/npm/l/docaxioms)](LICENSE) [![node](https://img.shields.io/node/v/docaxioms/alpha)](package.json)
 
-**Checks a project's documentation against its code and its history for people and coding agents working from the same documents. It fails on broken links, drifted code pins, unlanded decisions and rewritten records — for projects in any language, with no model calls.**
+**Checks a project's documentation against its code and its history for people and coding agents working from the same documents. It fails on broken links, drifted code pins, unlanded or rewritten decisions, and rewritten history files, for projects in any language, with no model calls.**
 
 Pin a passage to the lines of code it describes with an invisible comment; when those lines change, `docaxioms check` fails and names the passage to review:
 
@@ -20,7 +20,7 @@ FAIL pins are valid and code pins match the current source (A2, A6, A7): 1
 
 ## How it works
 
-Every rule derives from nine locked [axioms](core/AXIOMS.lock.md). Each fact has **one hand-kept owner** across four kinds of text — **Record** (dated, never rewritten), **Norm** (active decision), **Description** (current behaviour, tied to code), and **Plan** (open work). `docaxioms check` runs deterministic **gates** (fail on broken links, drifted code pins, unlanded decisions, and rewritten history) and **review aids** (flag changed upstream passages, mapped code diffs, and due audits) without calling any model.
+Every rule derives from nine locked [axioms](core/AXIOMS.lock.md). Each fact has **one hand-kept owner** across four kinds of text: **Record** (dated, never rewritten), **Norm** (active decision), **Description** (current behaviour, tied to code), and **Plan** (open work). `docaxioms check` runs deterministic **gates** (fail on broken links, drifted code pins, unlanded or rewritten decisions, and rewritten history files) and **review aids** (flag changed upstream passages, mapped code diffs, and due audits) without calling any model.
 
 ![How docaxioms works: nine locked axioms feed the five-step cycle (Look, Decide, Change, Read again, Check), deterministic gates, and review aids](docs/assets/how-it-works.svg)
 
@@ -30,7 +30,7 @@ See [Concepts and working-session diagram](docs/concepts.md) and [All checks](do
 
 Requires Node.js 22+ and git.
 
-**With a coding agent** (paste into Claude Code, Codex, agy, Pi, or OpenCode — works before or after `init`):
+**With a coding agent** (paste into Claude Code, Codex, agy, Pi, or OpenCode, before or after `init`):
 
 ```text
 Set up docaxioms in this project.
@@ -59,7 +59,7 @@ npx --no-install docaxioms init .
 npx --no-install docaxioms onboard
 ```
 
-Pass `-d` for quiet defaults (`direct` mode and `docs/`), or install `github:Zephinel/docaxioms` for `main`. `init` overwrites nothing: an existing `AGENTS.md`, `CLAUDE.md`, `CURRENT.md`, plan, or documents index is renamed to `*.project.md` and read first until moved. Follow the [Onboarding guide](docs/onboarding.md).
+Pass `-d` for quiet defaults (`direct` mode and `docs/`), or install `github:Zephinel/docaxioms` for `main`. `init` overwrites nothing: an existing `AGENTS.md`, `CLAUDE.md`, `CURRENT.md`, plan, or documents index is renamed to `*.project.md` and read first until moved (a `CLAUDE.md` that only imports `AGENTS.md` stays). Follow the [Onboarding guide](docs/onboarding.md).
 
 ## Who decides
 

@@ -637,6 +637,26 @@ inProject("a description that names source files in backticks and is not wired i
   assert.deepEqual(said(await run(), "suggest-wiring"), [wiring("docs/guide.md", "lib/c.py"), wiring("docs/other.md", "lib/data.json")]);
 });
 
+inProject("under balanced, delegated or invalid autonomy, the wiring suggestion does not offer garden.exempt", async ({ root, write, set, run }) => {
+  write("src/a.mjs", "export const a = 1;\n");
+  write("docs/guide.md", "# Guide\n\nSee `src/a.mjs`.\n");
+  init(root, null);
+  for (const mode of ["balanced", "delegated"]) {
+    set((p) => { p.autonomy = mode; });
+    const [message, ...more] = said(await run(), "suggest-wiring");
+    assert.deepEqual(more, []);
+    assert.doesNotMatch(message, /list it in garden\.exempt/);
+    assert.match(message, new RegExp(`If it describes no code, leave it as is \\(the check only reports it as an aid\\), because under ${mode} mode garden\\.exempt cannot list more$`));
+  }
+  for (const invalid of ["balnced", 5]) {
+    set((p) => { p.autonomy = invalid; });
+    const [message, ...more] = said(await run(), "suggest-wiring");
+    assert.deepEqual(more, []);
+    assert.doesNotMatch(message, /list it in garden\.exempt/);
+    assert.match(message, /If it describes no code, fix autonomy in docaxioms\.json first \(garden\.exempt can list more only under direct mode; otherwise leave this aid finding as is\)$/);
+  }
+});
+
 inProject("the wiring is suggested for the descriptions that check calls not wired, and no longer once each is settled", async ({ root, write, read, set, run }) => {
   write("src/a.mjs", "export const a = 1;\n");
   for (const name of ["mapped", "pinned", "anchored", "exempt", "elsewhere", "entry", "cited", "left"]) write(`docs/${name}.md`, `# ${name}\n\nSee \`src/a.mjs\`.\n`);

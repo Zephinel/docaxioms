@@ -5,6 +5,7 @@ import { basename, dirname } from "node:path";
 import { modeTakesEffect } from "./authority.mjs";
 import { checkForOnboard } from "./check.mjs";
 import { toLf } from "./eol.mjs";
+import { wiringNoCodeAdvice } from "./floors.mjs";
 import { git, gitPartly, inGitRepo } from "./git.mjs";
 import { governanceReport } from "./governance.mjs";
 import { coreFiles, inFolders, replaceable } from "./manage.mjs";
@@ -319,9 +320,11 @@ function wiringSuggestions(p) {
   const isCode = codeExtensions?.length ? (file) => codeExtensions.some((extension) => file.endsWith(extension)) : isSourceFile;
   const sources = new Set(p.all.filter((file) => !file.endsWith(".md") && !p.inCore(file) && !p.inHistory(file) && isCode(file)));
   const elsewhere = new RegExp(pathExempt ?? "^$");
+  // Floor 3 forbids more of garden.exempt under balanced/delegated, and an invalid autonomy leaves the mode unknown.
+  const rest = wiringNoCodeAdvice(p, { forOnboard: true });
   return [...new Set(descriptionWiring(p).unwired)].filter((file) => !elsewhere.test(file)).sort().flatMap((file) => {
     const named = [...new Set(p.markdown(file).inlineCodes.map(({ value }) => pathNamed(value)?.lexical))].filter((path) => sources.has(path)).sort();
-    return named.length ? [suggestion("suggest-wiring", `${file}: has no pin and is in no codeToDocs mapping, but names ${named.join(", ")}. If the whole document describes that code, map it in codeToDocs. If only a passage does, pin the lines there: <!-- pin: <file>#L<first>-L<last> -->. If it describes no code, list it in garden.exempt (a change listed for the owner to confirm)`, file)] : [];
+    return named.length ? [suggestion("suggest-wiring", `${file}: has no pin and is in no codeToDocs mapping, but names ${named.join(", ")}. If the whole document describes that code, map it in codeToDocs. If only a passage does, pin the lines there: <!-- pin: <file>#L<first>-L<last> -->. If it describes no code, ${rest}`, file)] : [];
   });
 }
 

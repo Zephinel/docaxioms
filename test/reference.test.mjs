@@ -111,6 +111,19 @@ test("shipped Markdown files link only to packaged files, have valid GFM tables,
   const readme = read("README.md");
   assert.doesNotMatch(readme, /^>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/m, "README.md must not use GitHub-only alerts");
   assert.doesNotMatch(readme, /\/Users\/|C:\\Users\\|\/home\//, "README.md must not contain personal host paths");
+
+  for (const proseDoc of [
+    "README.md",
+    "CONTRIBUTING.md",
+    "docs/checks.md",
+    "docs/commands.md",
+    "docs/concepts.md",
+    "docs/onboarding.md",
+    "docs/index.md",
+    "docs/design.md",
+  ]) {
+    assert.doesNotMatch(read(proseDoc), /\u2014/, `${proseDoc} must not contain em-dashes (U+2014)`);
+  }
 });
 
 test("README.md coding-agent prompt matches onboardingPrompt() word-for-word", () => {
