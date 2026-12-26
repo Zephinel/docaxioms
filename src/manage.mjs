@@ -142,9 +142,25 @@ export function docsFolder(value = DOCS, core = DIR) {
   return dir;
 }
 
+/** Lists the template files to copy into a project whose documents live in `folder`, excluding `docaxioms.json`. */
+function templatePlan(folder = DOCS) {
+  const plan = [];
+  const list = (from, rel, to, top) => {
+    for (const entry of readdirSync(from, { withFileTypes: true })) {
+      const inner = rel ? `${rel}/${entry.name}` : entry.name;
+      const place = top && entry.name === DOCS ? folder : (to ? `${to}/${entry.name}` : entry.name);
+      if (entry.isDirectory()) list(join(from, entry.name), inner, place, false);
+      else if (entry.name !== "docaxioms.json") plan.push({ from: join(from, entry.name), rel: inner, to: place, top });
+    }
+  };
+  list(join(HERE, "templates"), "", "", true);
+  return plan;
+}
+
 /**
- * Validates `value` as a documents folder in `project` against `core` and the paths `init` writes inside it,
- * without touching disk. Throws with `init`'s own refusal reason when the folder cannot be used.
+ * Validates `value` as a documents folder in `project` against `core`, the paths `init` writes inside it,
+ * and any rename-aside (`*.project.md`) collisions inside that folder, without touching disk.
+ * Throws with `init`'s own refusal reason when the folder cannot be used.
  */
 export function checkDocsFolder(project, value = DOCS, core = DIR) {
   const dir = docsFolder(value, core);
@@ -156,16 +172,10 @@ export function checkDocsFolder(project, value = DOCS, core = DIR) {
     }
   }
   if (!project || !exists(project) || !statSync(project).isDirectory()) return dir;
-  const docFiles = [];
-  const walk = (from, to) => {
-    for (const entry of readdirSync(from, { withFileTypes: true })) {
-      const next = `${to}/${entry.name}`;
-      if (entry.isDirectory()) walk(join(from, entry.name), next);
-      else docFiles.push(next);
-    }
-  };
-  walk(join(HERE, "templates", DOCS), dir);
-  preflight(project, docFiles);
+  const docPlan = templatePlan(dir).filter(({ rel }) => rel.startsWith(`${DOCS}/`));
+  const docTargets = docPlan.map((one) => one.to);
+  preflight(project, docTargets);
+  toRename(project, docPlan, docTargets);
   return dir;
 }
 
@@ -411,16 +421,7 @@ export function init(project, commit, { docs = DOCS, core = DIR, mode = MODES[0]
   // The templates keep their documents in docs/ and the specification in docaxioms/; a project that chose other
   // folders gets them there, and the links and settings that name them point there too.
   const moved = (text) => inFolders(text, folder, dir);
-  const plan = [];
-  const list = (from, rel, to, top) => {
-    for (const entry of readdirSync(from, { withFileTypes: true })) {
-      const inner = rel ? `${rel}/${entry.name}` : entry.name;
-      const place = top && entry.name === DOCS ? folder : (to ? `${to}/${entry.name}` : entry.name);
-      if (entry.isDirectory()) list(join(from, entry.name), inner, place, false);
-      else if (entry.name !== "docaxioms.json") plan.push({ from: join(from, entry.name), rel: inner, to: place, top });
-    }
-  };
-  list(join(HERE, "templates"), "", "", true);
+  const plan = templatePlan(folder);
   const required = [...CORE(), ATTRIBUTES_FILE].map((name) => `${dir}/${name}`);
   const targets = [...plan.map((one) => one.to), ...required, "docaxioms.json"];
   preflight(project, targets);

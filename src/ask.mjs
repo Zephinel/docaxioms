@@ -96,10 +96,14 @@ export function docsCompleter(project, core = "docaxioms") {
         return [[], line];
       }
       if (within(parentRel, core)) return [[], line];
-      for (const part of parts) {
-        targetDir = join(targetDir, part);
-        const stat = lstatSync(targetDir, { throwIfNoEntry: false });
-        if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return [[], line];
+      try {
+        for (const part of parts) {
+          targetDir = join(targetDir, part);
+          const stat = lstatSync(targetDir, { throwIfNoEntry: false });
+          if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return [[], line];
+        }
+      } catch {
+        return [[], line];
       }
     }
 
