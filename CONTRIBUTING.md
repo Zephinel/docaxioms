@@ -29,6 +29,8 @@ A change to `core/AXIOMS.lock.md` follows its "Changing this file" rules and upd
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | The rules for work on this repository |
 | [`docs/decisions.md`](docs/decisions.md) | What was decided about docaxioms, and why |
+| [`docs/design.md`](docs/design.md) | Landed repository design specifications referenced by decisions |
+| [`docs/log.md`](docs/log.md) | Dated record of releases and repository milestones |
 | [`core/`](core) | The pure-text rules that projects pin |
 | [`src/`](src), [`bin/`](bin) | The engine, whose JavaScript exports can still change, and the command line |
 | [`templates/`](templates) | What `init` copies into a project |

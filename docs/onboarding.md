@@ -33,15 +33,15 @@ my decision and what I should spot-check.
 
 ## What the owner decides
 
-Even when a coding agent runs the move, six decisions always belong to the owner:
+Even when a coding agent runs the move, these decisions belong to the owner (with two narrowed by mode as noted):
 
 | Decision | What the owner settles |
 |---|---|
 | **Mode** | Choose `direct`, `balanced`, or `delegated` (outside `direct`, record it in a decision row) |
 | **Files outside project docs** | Confirm `ignore` entries for generated, vendored, or sample files that were never project documentation |
 | **Past decisions** | Confirm which statements in old documents were truly decided by the owner before adding them to the decisions table |
-| **Looser settings** | Approve or refuse each `docaxioms-allow` relaxation line reported by `onboard` |
-| **Git & coding-agent hooks** | Decide whether to install git and agent hooks (`docaxioms hooks -i` or `--git --agent ...`), knowing the per-turn check cost |
+| **Looser settings** | Under direct and balanced, approve or refuse each `docaxioms-allow` relaxation line reported by `onboard` (under delegated, the agent may record one within the delegation) |
+| **Git & coding-agent hooks** | Under direct, decide whether to install git and agent hooks (`docaxioms hooks -i` or `--git --agent ...`), knowing the per-turn check cost (under balanced and delegated, install once the owner's decision row records the mode) |
 | **Spot-check & merge** | Verify `AGENTS.md` rules and sampled current descriptions against the code before merging the onboarding branch |
 
 **Non-JavaScript projects.** `docaxioms` checks projects in any language. Running `npm install --save-dev docaxioms@alpha` creates `package.json` and `package-lock.json` at the root — commit them and add `node_modules/` to `.gitignore`.
@@ -309,7 +309,7 @@ Make it executable (`chmod +x .git/hooks/pre-commit`). It is a reminder, not a g
 
 ### Coding-agent hooks
 
-Some agents can run a command at fixed moments of a session. `src/agent-hooks/` in the docaxioms package has two hooks for six of these agents. They need docaxioms 0.1.0-alpha.4 or newer in the project and, for dsh, in the profile too. An older one has neither `--hook` nor the dsh plugin.
+Some agents can run a command at fixed moments of a session. `src/agent-hooks/` in the docaxioms package has two hooks for six of these agents. The packaged hook files need docaxioms 0.1.0-alpha.4 or newer in the project and, for dsh, in the profile too (an older one has neither `--hook` nor the dsh plugin); `docaxioms hooks --agent`, `-i`, and `--print` require 0.1.0-alpha.7 or newer (`main`).
 
 - **When a session starts**, `docaxioms start` gives its report, even to an agent that overlooks the entry's line. The report comes again when a session is resumed or cleared, after its context was compacted, and in a fork.
 - **When the agent ends a turn**, `docaxioms check --hook` runs the check. If something fails that the session has not been told, the agent works on for one more round. It repairs what its own changes caused and leaves the rest. Nothing happens if git shows that no file changed and no commit was made since the session began.

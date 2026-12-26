@@ -605,6 +605,14 @@ function runAgentHook(root, spec, { dryRun = false, inGit = true, subfolder = fa
   }
 
   const existingText = existingBytes.toString("utf8");
+  if (!Buffer.from(existingText, "utf8").equals(existingBytes)) {
+    return {
+      agent: spec.id,
+      target: spec.target,
+      state: "skipped",
+      reason: `${spec.target} is not valid UTF-8; merge manually from docaxioms hooks --print ${spec.id}`,
+    };
+  }
   let existing;
   try {
     existing = JSON.parse(existingText);

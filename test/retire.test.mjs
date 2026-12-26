@@ -264,7 +264,7 @@ test("restore races never replace a new file, including when recovery fails", t 
   }
 });
 
-test("retire a real design page and compare the project's reference checks", async t => {
+test("retire an inline multi-section page with relative links, anchors, tables, and code fences", async t => {
   const { check } = await import("../src/check.mjs");
   const page = Buffer.from([
     "# Step 4: Retire command",
