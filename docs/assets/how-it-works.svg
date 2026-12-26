@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 870" width="920" height="870" role="img" aria-labelledby="how-it-works-title how-it-works-desc">
   <title id="how-it-works-title">How docaxioms works, from setup to upkeep</title>
-  <desc id="how-it-works-desc">docaxioms keeps what the documents say in step with the code and with what was decided. Three phases. Once, to set up: init adds files for decisions, plan and log, an entry for agents and the rules, onboard shows what is left to move from your old documents, pin ties sentences to the code that they describe, and hooks, which is optional, adds git hooks and project hooks for the coding agents you pick, so that the check runs by itself. You set up CI yourself. With every change, in a loop: look at where things stand with start, decide, change the code and the text about it, read again what impact lists and renew the ties with pin, and run check. If check fails, go back to reading. If it passes, merge and go on to the next change. The check compares files and git history and calls no model. Now and then: garden lists the texts to compare with the code, retire moves an outdated document to history, and update brings newer rules. What an audit finds starts the next change.</desc>
+  <desc id="how-it-works-desc">docaxioms keeps what the documents say in step with the code and with what was decided. Three phases. Once, to set up: init adds files for decisions, plan and log, an entry for agents and the rules, onboard shows what is left to move from your old documents, pin ties sentences to the code that they describe, and hooks, which is optional, adds git hooks and project hooks for the coding agents you pick, so that the check runs by itself. You set up CI yourself. With every change, in a loop: look at where things stand with start, decide, change the code and the text about it, read again what impact lists and renew the ties with docaxioms pin --write --pin &lt;doc&gt;:&lt;line&gt;, and run check. Check fails on some findings and only reports others: read both. If check fails, go back to reading. If it passes, merge and go on to the next change. The check compares files and git history and calls no model. Now and then: garden lists the texts to compare with the code, retire moves an outdated document to history, and update brings newer rules. What an audit finds starts the next change.</desc>
   <style>
     svg {
       --canvas: #fbfaf7; --panel: #ffffff; --line: #d5d2c9; --ink: #1f2328; --muted: #59606b; --accent: #2f5fb3;
@@ -100,8 +100,8 @@
   <text class="step" x="217" y="334"><tspan class="accent">2</tspan><tspan class="" x="233">Decide</tspan></text>
   <text class="small" x="217" y="358">You decide, or your</text>
   <text class="small" x="217" y="375">agent where you let</text>
-  <text class="small" x="217" y="392">it. Every decision</text>
-  <text class="small" x="217" y="409">gets a number</text>
+  <text class="small" x="217" y="392">it. Lasting decisions</text>
+  <text class="small" x="217" y="409">get a number</text>
   <rect class="well" x="213" y="455" width="140" height="26" rx="5"/>
   <text class="small muted" x="221" y="472">D-31: 10 → 5 tries</text>
   <path class="edge" d="M363 399H380" marker-end="url(#tip)"/>
@@ -120,7 +120,7 @@
   <text class="small" x="571" y="377">Lists texts that may</text>
   <text class="small" x="571" y="394">be wrong now. Once</text>
   <text class="small" x="571" y="411">they are right again,</text>
-  <text class="small" x="571" y="428"><tspan class="mono accent">docaxioms pin</tspan></text>
+  <text class="small" x="571" y="428"><tspan class="mono accent" style="font-size:11.5px">pin --write --pin …</tspan></text>
   <text class="small" x="571" y="445">renews the ties</text>
   <rect class="well" x="567" y="455" width="140" height="26" rx="5"/>
   <text class="small muted" x="575" y="472">limits.md, line 8</text>
@@ -128,9 +128,10 @@
   <rect class="card" x="736" y="310" width="156" height="179" rx="8"/>
   <text class="step" x="748" y="334"><tspan class="accent">5</tspan><tspan class="" x="764">Check</tspan></text>
   <text class="mono accent" x="748" y="355">docaxioms check</text>
-  <text class="small" x="748" y="377">Fails if a text was</text>
-  <text class="small" x="748" y="394">missed. In CI, that</text>
-  <text class="small" x="748" y="411">can block the merge</text>
+  <text class="small" x="748" y="377">Fails, or only</text>
+  <text class="small" x="748" y="394">reports: read both.</text>
+  <text class="small" x="748" y="411">In CI, a failure can</text>
+  <text class="small" x="748" y="428">block the merge</text>
   <rect class="well" x="744" y="455" width="140" height="26" rx="5"/>
   <text class="small muted" x="752" y="472">ok: merge</text>
   <path class="edge" d="M790 491V505a8 8 0 0 1 -8 8H645a8 8 0 0 1 -8 -8V492" marker-end="url(#tip)"/>
@@ -147,8 +148,8 @@
   <text class="small" x="332" y="620">a link leads nowhere</text>
   <text class="small" x="332" y="652">a text is not tied to code</text>
   <text class="small" x="512" y="620">a decision is in no text</text>
-  <text class="small" x="512" y="652">a setting got looser</text>
-  <text class="small" x="692" y="620">an old record was rewritten</text>
+  <text class="small" x="512" y="652">a setting got looser (direct)</text>
+  <text class="small" x="692" y="620">an old decision was rewritten</text>
   <text class="small" x="692" y="652">an audit is due</text>
   <path class="rule" d="M44 634H876"/>
   <path class="edge" d="M460 692V718" marker-end="url(#tip)"/>

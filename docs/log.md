@@ -26,3 +26,8 @@ Dated record of releases and repository milestones for `docaxioms` (unshipped). 
 ## 2026-12-25
 
 - Overhaul landed on `dev`: unified CLI command table, static shell completion (`zsh`, `bash`, `fish`), and rail TUI prompts for `init` (AD-48); `docaxioms hooks` extended with `--print`, `--agent`, `--git`, and `-i` multi-agent installation while keeping bare git-only default and `dsh` as a personal plugin (AD-49); unified onboarding prompt across `docs/onboarding.md` and `README.md`, visual diagrams, `docs/design.md` decision landings, `docs/log.md`, and removal of archived `research/` and `walkthrough/` on `dev` (ready to merge into `main` on release) (AD-50).
+
+## 2026-12-26
+
+- Audit of the descriptions against the code, prompted by the owner's question about the opening of `docs/concepts.md`. All 18 findings are corrected. Two needed code: `check --json` keeps what a project's own checks print off stdout, and under balanced and delegated the wiring messages no longer offer `garden.exempt`, which a floor forbids. Not changed: the preface of the axioms, whose "has nothing else" reads as if code were no source either.
+- Garden: descriptions, templates, the two diagrams and the release skill; 18 findings; by the agent and a second reader, both read-only

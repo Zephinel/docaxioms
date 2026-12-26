@@ -15,7 +15,7 @@ Each check prints one line, with the [axioms](../core/AXIOMS.lock.md) that it fo
 | `part` | Nothing found, but some files could not be read | None |
 | `ERR` | The check could not run, so its findings are not known | 1, also with `--report` |
 
-A check is a **gate** when it tests the property itself and is precise. Otherwise it is an **aid**. In the tables, "aid / gate" is an aid under `direct` and a gate under `balanced` and `delegated`. These checks hold [the floors](../core/GUIDE.md#the-profile), and the ones whose name starts with "under balanced or delegated mode" compare nothing under `direct`.
+A check is a **gate** when it tests the property itself and is precise. Otherwise it is an **aid**. In the tables, "aid / gate" is an aid under `direct` and a gate under `balanced` and `delegated`, unless the row says otherwise. These checks hold [the floors](../core/GUIDE.md#the-profile), and the ones whose name starts with "under balanced or delegated mode" compare nothing under `direct`.
 
 **The base** is the earlier version that some checks compare with. [How docaxioms works](concepts.md#the-base) explains it. Without one they print a note.
 
@@ -98,7 +98,7 @@ Nothing here finds every loosened setting. The checks compare what the profile s
 
 ## JSON
 
-`docaxioms check --json` prints a list with one object for each check:
+`docaxioms check --json` prints a list with one object for each check. From a check of your own, `console.log` and `process.stdout.write` are redirected to stderr, so stdout holds only the list. Child processes must keep stdout clear.
 
 | Field | What it holds |
 |---|---|

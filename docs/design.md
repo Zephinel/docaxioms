@@ -8,11 +8,11 @@ Unshipped design record for `docaxioms`, holding the landed design specification
 
 `docaxioms` supports three governance modes (`direct`, `balanced`, `delegated`) configured only in `docaxioms.json` (`autonomy`), while document freshness and structural integrity apply across all three (AD-20):
 
-- `direct` (default): the owner makes decisions; freshness checks run as review aids.
-- `balanced`: three decision tiers — the owner chooses architectural options after the agent explains trade-offs, the agent handles implementation and documentation upkeep within agreed direction, and only the owner may confirm a profile setting looser than the template; every safeguard of `delegated` stays active.
+- `direct` (default): the owner makes decisions; a code pin whose code changed fails the check as in every mode, and the checks that hold the floors run as review aids.
+- `balanced`: three decision tiers: the owner chooses architectural options after the agent explains trade-offs, the agent handles implementation and documentation upkeep within agreed direction, and only the owner may confirm a profile setting looser than the template; every safeguard of `delegated` stays active.
 - `delegated`: the owner states intent and accepts outcomes; the agent acts as technical and documentation owner under an active owner delegation decision, bounded by the eight floors and owner-only topics.
 
-Outside `direct`, a new unconfirmed difference from the template fails `check` once a base commit is available (AD-20). Interactive `init` asks for mode first and documents folder second, and under `balanced` and `delegated` the agent may install hooks without overwriting existing project hooks (AD-20).
+Outside `direct`, a new unconfirmed difference from the template fails `check` once the base has a usable profile (AD-20). Interactive `init` asks for mode first and documents folder second, and under `balanced` and `delegated` the agent may install hooks without overwriting existing project hooks (AD-20).
 
 <a id="core-wording"></a>
 
@@ -30,7 +30,7 @@ Outside `direct`, a new unconfirmed difference from the template fails `check` o
 
 ### Confirming looser profile settings
 
-Each difference looser than the template profile is expressed as a single canonical JSON line (AD-16). Confirming one or more differences requires an `active` decision row linking by anchor to a section that cites the decision id and contains those exact lines in a `docaxioms-allow` fenced block; changing the project value requires fresh confirmation, while neither the whole profile digest nor the template version is hashed into the confirmation (AD-16). Outside `direct`, a new unconfirmed difference fails `check` once a base exists (AD-20).
+Each difference looser than the template profile is expressed as a single canonical JSON line (AD-16). Confirming one or more differences requires an `active` decision row linking by anchor to a section that cites the decision id and contains those exact lines in a `docaxioms-allow` fenced block; changing the project value requires fresh confirmation, while neither the whole profile digest nor the template version is hashed into the confirmation (AD-16). Outside `direct`, a new unconfirmed difference fails `check` once the base has a usable profile (AD-20).
 
 <a id="template-upgrade"></a>
 
@@ -77,7 +77,7 @@ Profile `ignore` paths and globs match from the repository root rather than at a
 
 ### Onboarding safeguards and branch workflow
 
-Base current documents covered by an `ignore` entry recorded in an active decision made by the owner (not an agent row) may go unread or be deleted without retirement (AD-42, superseding the corresponding parts of AD-34 and AD-36). Under `balanced` or `delegated`, documents matching `reachable` remain protected and floor 6 stays unchanged. Files in root dot-directories belong to external tools rather than project documentation unless `reachable` matches them, though links, paths, and commands inside them are still checked. Moving a project to `docaxioms` — including the commit holding `init`'s output — stays on a branch until onboarding is complete as defined in `docs/onboarding.md` (AD-42).
+Base current documents covered by an `ignore` entry recorded in an active decision made by the owner (not an agent row) may go unread or be deleted without retirement (AD-42, superseding the corresponding parts of AD-34 and AD-36). Under `balanced` or `delegated`, documents matching `reachable` remain protected and floor 6 stays unchanged. Files in root dot-directories belong to external tools rather than project documentation unless `reachable` matches them, though links, paths, and commands inside them are still checked. Moving a project to `docaxioms`, including the commit holding `init`'s output, stays on a branch until onboarding is complete as defined in `docs/onboarding.md` (AD-42).
 
 <a id="daily-aids"></a>
 
@@ -109,7 +109,7 @@ An anchor pin's digest hashes only the passage prose so routine upkeep does not 
 
 ### Upstream waiting and scoped pin writes
 
-Used alone, `pin --write --all` fills in only pins that have no hash yet, printing changed or shifted pins without rewriting them and exiting 0 when only such leftovers remain (AD-31). An anchor pin waiting on an unsettled upstream is skipped by both targeted and `--all` writes unless the same command settles that upstream, in which case all other eligible pins are written and the command exits 1. Diagnostic messages recommend refreshing individual pins (`--pin`) rather than whole documents (AD-31).
+Used alone, `pin --write --all` fills in only pins that have no hash yet, printing changed or shifted pins without rewriting them and exiting 0 when only such leftovers remain (AD-31). An anchor pin waiting on an unsettled upstream is skipped by both targeted and `--all` writes: all other eligible pins are written and the command exits 1. If the same command settles that upstream, it writes the waiting pin too, and exits 0 when nothing else is left. Diagnostic messages recommend refreshing individual pins (`--pin`) rather than whole documents (AD-31).
 
 <a id="session-start"></a>
 
