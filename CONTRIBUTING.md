@@ -13,9 +13,9 @@ npm run check
 
 ## Branches
 
-- **`dev`**: day-to-day integration branch where changes land and are verified before release.
-- **`main`**: release branch; changes merge from `dev` into `main` for release.
-- **`archive/pre-release-research`**: historical pre-release design transcripts and research records.
+- **`dev`**: day-to-day integration branch where changes land and are verified before release (protected against deletion and force-push).
+- **`main`**: release branch; cut a new branch from `dev` (such as `release/<version>` or a topic branch) to open a pull request into `main` rather than opening a PR directly from `dev` (CI blocks `dev` -> `main` PRs). After merging into `main`, sync `main` back into `dev`.
+- **`archive/pre-release-research`**: read-only historical archive of pre-release design transcripts and research records.
 
 ## Releases and axioms
 
