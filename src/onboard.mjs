@@ -533,7 +533,7 @@ export async function onboard(root, given) {
     const { documents, unread } = gardenRecords(p);
     if (unread) throw new Error(unread);
     return { descriptions: docs.length, unwired: unwired.length, documents: documents.length, unnamed: documents.filter((one) => !one.named).length };
-  });
+  }, { needsInit: true, needsCore: true });
   const governance = governanceReport(p, invalid);
   const effect = advise("the questions to ask the owner first", [["autonomy"]], () => modeTakesEffect(p)) ?? {};
   if (effect.note) unsure.push(effect.note);
