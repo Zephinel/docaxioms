@@ -143,7 +143,7 @@ test("each check of its own says how many objects it looked at", async () => {
     "a rule or check that the base's profile turned on is still in docaxioms.json": 0,
     "under balanced or delegated mode, a relaxation the agent records does not come in the change that edits what it lets through": 0,
     "code changed, but the documents mapped to it did not": 1,
-    "gardening falls due after 10 commits that touch code since the log's latest Garden: line (from the first commit if there is none), or when one check reports findings for 3 or more codeToDocs mappings": 1,
+    "gardening is due for a document after 10 commits that touch code, or for 3 or more codeToDocs mappings with changed code and findings": 1,
     "a decision new since the base is named in the log": 0,
     "current descriptions narrate past changes": 3,
     own: undefined,
@@ -164,10 +164,10 @@ test("a pinned commit that nothing was compared with is not counted as looked at
 
 test("a check that reports something says it looked at something", async () => {
   const results = await run(
-    { "README.md": "# p\n", "adr.md": "| ADR-1 | a |\n| ADR-1 | b |\n", "x/gone/a": "a" },
-    { entries: ["README.md"], core: { version: "0.0.0" }, decisions: { file: "adr.md", id: "ADR-", citeExempt: "." }, gonePaths: ["x/gone/"] },
+    { "README.md": "# p\n", "adr.md": "| ADR-1 | a |\n| ADR-1 | b |\n", "x/gone/a": "a", "log.md": "Garden: [bad]\n" },
+    { entries: ["README.md"], core: { version: "0.0.0" }, decisions: { file: "adr.md", id: "ADR-", citeExempt: "." }, gonePaths: ["x/gone/"], log: "log.md", codeToDocs: [{ code: "x/**", docs: "gone.md" }] },
   );
-  for (const name of ["core files", "decision numbers", "paths named"]) {
+  for (const name of ["core files", "decision numbers", "paths named", "code changed", "gardening is due"]) {
     const one = results.find((result) => result.name.startsWith(name));
     assert.ok(one.findings.length && one.checked > 0, `${name}: ${one.findings.length} findings, ${one.checked} looked at`);
   }

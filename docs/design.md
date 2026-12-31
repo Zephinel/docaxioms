@@ -18,7 +18,7 @@ Outside `direct`, a new unconfirmed difference from the template fails `check` o
 
 ### Core, template and onboarding wording for modes
 
-`core/GUIDE.md`, `core/GARDEN.md`, templates, and `docs/onboarding.md` define the mode contract: who decides in each mode, which topics always return to the owner, when the `By` column must be written, how to enter, switch, or leave a mode, who confirms looser settings, when a new unconfirmed difference fails, and the eight floors (AD-24). A delivered work item ends its plan item with `(delivered <date>)` until accepted; a completed gardening pass records `Garden: <what was audited>; <number> findings; by <who>` in the log; both the template and repository decision tables include a `By` column, and AD-16 is partly superseded by AD-20 (AD-24).
+`core/GUIDE.md`, `core/GARDEN.md`, templates, and `docs/onboarding.md` define the mode contract: who decides in each mode, which topics always return to the owner, when the `By` column must be written, how to enter, switch, or leave a mode, who confirms looser settings, when a new unconfirmed difference fails, and the eight floors (AD-24). A delivered work item ends its plan item with `(delivered <date>)` until accepted; a completed gardening pass records a `Garden:` line in the log (its form is now [AD-51's](#garden-batches)); both the template and repository decision tables include a `By` column, and AD-16 is partly superseded by AD-20 (AD-24).
 
 <a id="ask-first"></a>
 
@@ -115,7 +115,7 @@ Used alone, `pin --write --all` fills in only pins that have no hash yet, printi
 
 ### Session start and paused work
 
-`docaxioms start` is a read-only command outside `check` that never exits non-zero for findings: it prints uncommitted git changes first, followed by the stage card, paused and delivered plan items, and `impact` results (AD-32). Unfinished work stopped mid-stream ends its plan item with `(paused <date>)` and notes remaining work and uncommitted files. Uncommitted changes are adopted only on the owner's request or when resuming a paused item that accounts for all of them; otherwise they stay untouched and the owner is asked, and discarding remains the owner's decision in every mode. `update` warns when no entry mentions `docaxioms start` without editing project entries (AD-32).
+`docaxioms start` is a read-only command outside `check` that never exits non-zero for findings: it prints uncommitted git changes first, followed by the stage card, paused and delivered plan items, and `impact` results (AD-32), and one line about gardening when it is due ([AD-51](#garden-batches)). Unfinished work stopped mid-stream ends its plan item with `(paused <date>)` and notes remaining work and uncommitted files. Uncommitted changes are adopted only on the owner's request or when resuming a paused item that accounts for all of them; otherwise they stay untouched and the owner is asked, and discarding remains the owner's decision in every mode. `update` warns when no entry mentions `docaxioms start` without editing project entries (AD-32).
 
 <a id="draft-along-graph"></a>
 
@@ -146,6 +146,34 @@ The dependency graph closes without adding a dedicated closing, `deliver`, or `a
 ### Gardening before final check
 
 `core/GARDEN.md` instructs running the "After a change" workflow until nothing remains under "Review now" before the final `check`, since `check` does not fail when only an anchor-pin digest has drifted (AD-36). `docs/onboarding.md` notes that across all modes, a base current document no longer read by checks fails until it is read again or retired into history (subject to AD-42) (AD-36).
+
+<a id="garden-batches"></a>
+
+### Audits in batches, counted per document
+
+A `Garden:` line lists the audited paths as a JSON array and counts for these documents only: `Garden: ["docs/import.md"]; 2 findings; by the owner` (AD-51). JSON, because a path can hold a comma or a semicolon. A line that starts such a list and cannot be read is a finding. An older line names no paths, so it counts for no document. A document is due after 10 commits that touch code since its latest line, and all due documents make one finding. `garden`, `check`, `start` and `onboard` share one computation, and the next batch holds at most three documents. No state is kept outside the log (AD-51).
+
+`start` prints one line when an audit is due. It runs again at each resume, compaction and fork and does not know what was asked before, so it states this and asks nothing. `onboard` prints how many descriptions are not tied to code and how many documents no line names, and does not fail for it (AD-51).
+
+Known limits: a renamed document starts without a record. A docaxioms before this change reads the new line as an audit of everything. In a large project the finding can stay for many batches, so measure how many documents were reached, not whether it is gone.
+
+<a id="article-rules"></a>
+
+### Rules taken from outside experience
+
+Five rules in `core/GUIDE.md` and `core/GARDEN.md` come from [two](https://onevcat.com/2026/12/surviving-large-codebases-1/) [articles](https://onevcat.com/2026/12/surviving-large-codebases-2/) on large projects built with agents (AD-52). No check looks for them, because a program cannot tell whether a sentence says enough, and a check for its presence would only bring empty ones (A6, A7).
+
+<a id="impact-path"></a>
+
+### From a code file to its documents
+
+`impact --path` answers, before a change, what `core/GUIDE.md` asks under "Before work": which passages pin a file and which documents are mapped to it. It also lists the decision numbers and document paths that the file mentions, apart from the registered ties (AD-53).
+
+<a id="not-reported"></a>
+
+### Two reports that are not built
+
+A changed landing passage, and an open item that cites a changed decision, are not reported (AD-54). A program sees that text changed, not that its meaning did, so nearly every report would be for routine upkeep (A7). What stays open: a constraint of the owner that is edited out of its passage while the row stays is found only by reading.
 
 ## Hooks, CLI ergonomics and onboarding
 
@@ -197,4 +225,4 @@ A single declarative command table (`src/commands.mjs`) drives `bin/docaxioms.mj
 
 ### Compatibility policy and first real project
 
-When the owner first adopts `docaxioms` in a real project, that project and version are recorded in `docs/decisions.md` and upgrade tests from versions in use are added to `npm run check` (AD-39). Until then, behaviour changes directly without ever reusing a published version number for different content; after first real adoption, any change to setting semantics or check results is tested first as an upgrade on a temporary copy of that project (AD-39).
+When the owner first adopts `docaxioms` in a real project, that project and version are recorded in `docs/decisions.md` and upgrade tests from versions in use are added to `npm run check` (AD-39). Until then, behaviour changes directly without ever reusing a published version number for different content; after first real adoption, any change to setting semantics or check results is tested first as an upgrade on a temporary copy of that project (AD-39). That project is WebReader, first with 0.1.0-alpha.7 (AD-55).
