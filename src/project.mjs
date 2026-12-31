@@ -1,6 +1,6 @@
 // Repository view, file readers, matchers and shared lower-level helpers of docaxioms.
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, posix, relative, resolve, sep, win32 } from "node:path";
 import picomatch from "picomatch";
 import { findBase, readBaseline } from "./baseline.mjs";
 import { changedFiles, gitPartly, inGitRepo, missedPlaces } from "./git.mjs";
@@ -132,6 +132,17 @@ export function actualPath(root, path) {
   return inner === undefined || inner === ".." || inner.startsWith(`..${sep}`) || isAbsolute(inner) ? undefined : inner.split(sep).join("/");
 }
 
+/** A project-relative file name, whether or not the file is still there. */
+export function projectPath(value) {
+  if (typeof value !== "string" || !value || value.includes("\0") || win32.isAbsolute(value)) return;
+  const file = posix.normalize(value);
+  if (file === ".." || file.startsWith("../") || file === "." || file.endsWith("/")) return;
+  return file;
+}
+
+/** The documents a codeToDocs mapping names, each under its one name in the project: a leading `./` is dropped. */
+export const mappedDocs = (mapping) => [...new Set(asArray(mapping.docs).map((file) => projectPath(file) ?? file))];
+
 /** The line of `index` in `text`. */
 const lineAt = (text, index) => text.slice(0, index).split("\n").length;
 
@@ -150,10 +161,10 @@ export function lineCount(text) {
   return trimmed ? trimmed.split("\n").length : 0;
 }
 
-export function pathsInCode(p, resolveFolder = path => path) {
+export function pathsInCode(p, resolveFolder = path => path, files = p.code) {
   const folders = new Set(p.all.filter((file) => file.endsWith(".md") && file.includes("/")).map((file) => dirname(file)));
   const exempt = new RegExp(p.profile.codeDocExempt ?? "^$");
-  return p.code
+  return files
     .filter((file) => !exempt.test(file))
     .flatMap((file) => {
       const text = p.read(file);
@@ -517,7 +528,7 @@ export function logFiles(p, has = p.logExists) {
 
 /**
  * What the codeToDocs aid finds, worked out once per project: { findings, notes, checked, reported, reason }, where `reported`
- * is how many mappings have a finding (GARDEN.md: gardening falls due at 3). One that fails throws the same error to
+ * is how many mappings have a finding and changed code (GARDEN.md: gardening falls due at 3). One that fails throws the same error to
  * every reader.
  */
 const mappedOnce = new WeakMap();
@@ -549,8 +560,29 @@ export function mappingOutcome(p, override) {
   const findings = [];
   const notes = [];
   let checked = 0;
-  // The mappings with a finding, by their place in codeToDocs: gardening falls due on how many there are.
+  const targets = new Map();
+  for (const [index, mapping] of mappings.entries()) {
+    for (const file of mappedDocs(mapping)) {
+      if (!targets.has(file)) targets.set(file, new Set());
+      targets.get(file).add(index);
+    }
+  }
+  const existing = new Set();
+  const missing = new Set();
+  for (const [file, indices] of targets) {
+    try {
+      if (p.isFile(file)) existing.add(file);
+      else {
+        missing.add(file);
+        const names = [...indices].map((index) => `codeToDocs[${index}]`).join(", ");
+        findings.push(found("mapped-doc-missing", `${file}: listed in ${names} but no such file exists`, file));
+      }
+    } catch (error) {
+      gaps.set(file, why(error));
+    }
+  }
   const reported = new Set();
+  const touched = new Set();
   for (const [index, mapping] of mappings.entries()) {
     const matchCode = makeMatcher(mapping.code);
     const { files: changed, degraded, missed, places } = getChanged(mapping.base);
@@ -568,16 +600,11 @@ export function mappingOutcome(p, override) {
     const touchedCode = [...changed].filter((file) => matchCode(file));
     if (!touchedCode.length) continue;
     const sample = touchedCode.slice(0, 3).join(", ") + (touchedCode.length > 3 ? ` (+${touchedCode.length - 3})` : "");
-    for (const doc of asArray(mapping.docs)) {
-      let there;
-      try { there = p.has(doc); } catch (error) {
-        if (!gaps.has(doc)) gaps.set(doc, why(error));
-        continue;
-      }
-      if (!there) {
-        findings.push(found("mapped-doc-missing", `${doc}: is listed in codeToDocs but does not exist`, doc));
-        reported.add(index);
-      } else if (!changed.has(doc)) {
+    for (const doc of mappedDocs(mapping)) {
+      if (missing.has(doc)) reported.add(index);
+      if (!existing.has(doc)) continue;
+      touched.add(doc);
+      if (!changed.has(doc)) {
         const reason = gapOver(places, doc);
         if (reason) {
           notes.push(`${doc}: whether it changed is not known: ${reason}`);
@@ -592,7 +619,8 @@ export function mappingOutcome(p, override) {
   const unread = missedPlaces(gaps);
   if (unread) notes.push(unread);
   const reason = unread ?? ([...bases].join("; ") || null);
-  return { findings, notes, checked, reported: reported.size, reason, baseOnly: !unread && bases.size > 0 };
+  const reportedDocs = new Set([...reported].flatMap((index) => mappedDocs(mappings[index])).filter((file) => existing.has(file)));
+  return { findings, notes, checked, reported: reported.size, touched, reportedDocs, reason, baseOnly: !unread && bases.size > 0 };
 }
 
 /**
@@ -628,7 +656,7 @@ export function descriptionWiring(p) {
   const excluded = new Set([...entries, ...Object.values(init?.replaced ?? {}), ...sections.map((one) => one.document)]);
   const exempt = makeMatcher(garden?.exempt);
   // docs names documents, as the code-changed aid and the garden read it, not globs.
-  const mapped = new Set(codeToDocs.flatMap((mapping) => asArray(mapping.docs)));
+  const mapped = new Set(codeToDocs.flatMap(mappedDocs));
   const docs = descriptionDocs(p).filter((file) => !agentName(file) && !excluded.has(file) && !exempt(file));
   const pinned = (file) => p.markdown(file).htmlComments.some((comment) => {
     const pin = parsePinComment(comment);

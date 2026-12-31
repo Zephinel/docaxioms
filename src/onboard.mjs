@@ -6,6 +6,7 @@ import { modeTakesEffect } from "./authority.mjs";
 import { checkForOnboard } from "./check.mjs";
 import { toLf } from "./eol.mjs";
 import { wiringNoCodeAdvice } from "./floors.mjs";
+import { gardenRecords } from "./garden.mjs";
 import { git, gitPartly, inGitRepo } from "./git.mjs";
 import { governanceReport } from "./governance.mjs";
 import { coreFiles, inFolders, replaceable } from "./manage.mjs";
@@ -526,11 +527,18 @@ export async function onboard(root, given) {
   const enabled = advise("enabled beyond the template", [["codeExtensions"], ["pathPrefixes"], ["commands"], ["sections"], ["codeToDocs"],
     ["projectChecks"], ["evolutionary"], ["research", "openUntil"], ["card"], ["budgets"], ["garden"], ...template], () => stricter(baseline(p).template, p.profile)) ?? null;
   // Read only, and never a failure: what this batch changed in what governs the checks, for the owner to see.
+  const coverage = advise("document counts", [...docs, ["core", "files"], ["log"], ["decisions", "file"], ["card", "file"], ["research"], ["entries"], ["sections"],
+    ["codeToDocs"], ["garden", "exempt"]], () => {
+    const { docs, unwired } = descriptionWiring(p);
+    const { documents, unread } = gardenRecords(p);
+    if (unread || p.missed) throw new Error(unread ?? `not everything was read: ${p.missed}`);
+    return { descriptions: docs.length, unwired: unwired.length, documents: documents.length, unnamed: documents.filter((one) => !one.named).length };
+  }, { needsInit: true, needsCore: true });
   const governance = governanceReport(p, invalid);
   const effect = advise("the questions to ask the owner first", [["autonomy"]], () => modeTakesEffect(p)) ?? {};
   if (effect.note) unsure.push(effect.note);
   return {
-    governance,
+    governance, coverage,
     askFirst: effect.mode ? { mode: effect.mode, text: askFirstText(p) } : null,
     changedChecks: (allowances && advise("checks loosened or changed, for line 5", [], () => changedChecks(p, allowances))) ?? null,
     pending: allowances?.pending ?? null,

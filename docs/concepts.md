@@ -57,7 +57,7 @@ A later decision does not change the text of an earlier one. It sets the status 
 There are two ways to tie a document to code:
 
 - **A pin** ties one passage to a file or to lines of it. It is a comment that readers do not see: `<!-- pin: src/retry.py#L1-L4@ffed70bc5080 -->`. The last part is a hash of those lines, or of the whole file if the pin names no lines. When they change, the check fails and names the passage. A pin can also name another passage. When that passage changes, the check only reports it.
-- **A mapping** in the profile (`codeToDocs`) ties a whole document to files. If the files change and the document does not, the check reports it and does not fail.
+- **A mapping** in the profile (`codeToDocs`) ties a whole document to files. If the files change and the document does not, or if the document does not exist, the check reports it and does not fail.
 
 To add a pin, write the comment without the hash, `<!-- pin: src/retry.py#L1-L4 -->`, and run `docaxioms pin --write --all`. If the lines only move, `docaxioms pin --relocate` corrects the numbers, unless the same lines are now in more than one place: then correct them by hand. If they change, read the passage, correct it if needed, and refresh the pin with `docaxioms pin --write --pin <doc>:<line>`. That refreshes every pin on the line. `docaxioms impact` lists the passages to read.
 

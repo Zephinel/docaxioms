@@ -1,8 +1,9 @@
+import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { visit } from "unist-util-visit";
 import { readBaseline } from "./baseline.mjs";
-import { baseDocuments, mappingOutcome, project } from "./project.mjs";
-import { decisionRows, pairs } from "./decisions.mjs";
+import { baseDocuments, mappedChanges, mappedDocs, mappingOutcome, pathsInCode, project, projectPath } from "./project.mjs";
+import { citations, decisionRows, pairs } from "./decisions.mjs";
 import { commitOf, inGitRepo, uncommitted } from "./git.mjs";
 import { parseMarkdown } from "./markdown.mjs";
 import { passages } from "./passages.mjs";
@@ -155,13 +156,12 @@ function lastPinRemoved(p, records, files, base) {
  * Throws if `profile` is invalid or `override` does not resolve.
  */
 export function impact(root, profile, { base: override } = {}) {
-  return impactWithChanges(root, profile, uncommitted(root), override);
+  refuseInvalid(profile);
+  return impactWithChanges(project(root, profile), uncommitted(root), override);
 }
 
-export function impactWithChanges(root, profile, changes, override) {
-  // A setting left out because it is not valid would look like nothing found (A6).
-  refuseInvalid(profile);
-  const p = project(root, profile);
+export function impactWithChanges(p, changes, override) {
+  const { root } = p;
   const defaults = p.baseline();
   const base = override === undefined ? defaults : readBaseline(root, p.profile, p.baseCommit(override));
   if (override !== undefined && !base.base) throw new Error(base.degraded);
@@ -174,7 +174,7 @@ export function impactWithChanges(root, profile, changes, override) {
   const { files, missed } = p.changedSince(base);
   // With a folder left unread, what a column found stands, and what it did not find is not known.
   const whole = (column) => (missed && column.compared ? { ...column, compared: false, reason: missed } : column);
-  const { findings, notes, reason, baseOnly } = mappingOutcome(p, override);
+  const { findings, notes, reason, baseOnly } = override === undefined ? mappedChanges(p) : mappingOutcome(p, override);
   return {
     header: { workingTree: true, head, dirty, dirtyReason: changes.checked ? null : changes.reason, missed, defaultBase: summary(defaults), comparison: summary(base), mappingBases },
     renames: { compared: Boolean(defaults.base), reason: defaults.degraded },
@@ -186,6 +186,64 @@ export function impactWithChanges(root, profile, changes, override) {
     // Unlike what was found in read files, "none names it now" cannot be proved while a folder was not read (A6).
     lastPinRemoved: missed ? skipped(missed) : lastPinRemoved(p, records, files, base),
   };
+}
+
+/**
+ * What describes each file of `paths`, before a change to it: the pins and codeToDocs mappings that name it, and apart
+ * from these registered ties, the decision numbers and document paths written in the file. Needs no change and no base.
+ * Throws if `profile` is invalid or a path is no file of the project.
+ */
+export function lookup(root, profile, paths) {
+  refuseInvalid(profile);
+  const p = project(root, profile);
+  const files = new Set(paths.map((path) => {
+    const file = projectPath(path);
+    if (!file || !p.isFile(file)) throw new Error(`--path ${path}: no such file in the project (give its path from the project's root)`);
+    return file;
+  }));
+  const records = inspectPins(p).filter(({ pin }) => !pin.malformed);
+  // `./` and `../` start at the folder of the file that names the document.
+  const folderFrom = (file) => (folder) => /^\.\.?(\/|$)/.test(folder) ? posix.join(posix.dirname(file), folder) : folder;
+  const settings = p.profile.decisions;
+  // Without the table, whether a number has a row is not known.
+  const rows = settings && p.isFile(settings.file) ? decisionRows(p) : null;
+  return {
+    missed: p.missed,
+    decisionsFile: settings?.file ?? null,
+    files: [...files].map((file) => ({
+      file,
+      pins: pinReport(p, records.filter((one) => resolvePinPath(one.file, one.pin.rawPath).path === file))
+        .map(({ file, line, target, status, passage }) => ({ file, line, target, status, passage })).sort(position),
+      mappings: (p.profile.codeToDocs ?? []).flatMap((mapping, index) => p.match(mapping.code)(file) ? [{ index, docs: mappedDocs(mapping) }] : []),
+      mentions: {
+        decisions: [...Map.groupBy(settings ? citations(p, file) : [], (one) => one.name)].map(([id, all]) => {
+          const row = rows?.find((one) => one.name === id);
+          return { id, lines: [...new Set(all.map((one) => one.line))], row: rows && Boolean(row), status: row?.statusText || null, landing: row?.landing || null };
+        }),
+        documents: [...Map.groupBy(pathsInCode(p, folderFrom(file), [file]), (one) => one.path)]
+          .map(([path, all]) => ({ path, lines: [...new Set(all.map((one) => one.line))] })),
+      },
+    })),
+  };
+}
+
+export function formatLookup({ missed, decisionsFile, files }) {
+  const lines = missed ? [`Not everything was read: ${missed}`, ""] : [];
+  for (const { file, pins, mappings, mentions } of files) {
+    lines.push(file, "Registered");
+    for (const one of pins) lines.push(`  ${where(one)} ${passageOf(one)} pins ${one.target} (${one.status})`);
+    for (const { index, docs } of mappings) lines.push(`  ${docs.join(", ")} by codeToDocs[${index}]`);
+    if (!pins.length && !mappings.length) lines.push(`  no pin and no codeToDocs mapping names this file${missed ? ", as far as could be read" : ""}`);
+    lines.push("Only mentioned in the file");
+    for (const { id, lines: at, row, status, landing } of mentions.decisions) {
+      const said = row === null ? `not looked up: ${decisionsFile} does not exist` : row ? `${status ?? "no status"}, ${landing ?? "no landing"}` : "has no row";
+      lines.push(`  ${id} (${at.map((line) => `L${line}`).join(", ")}) ${said}`);
+    }
+    for (const { path, lines: at } of mentions.documents) lines.push(`  ${path} (${at.map((line) => `L${line}`).join(", ")})`);
+    if (!mentions.decisions.length && !mentions.documents.length) lines.push(`  none${missed ? ", as far as could be read" : ""}`);
+    lines.push("");
+  }
+  return lines.join("\n").trimEnd();
 }
 
 const where = (one) => `${one.file}:${one.line}`;

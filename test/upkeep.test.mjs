@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -13,7 +13,7 @@ import { check } from "../src/check.mjs";
 import { mappedChanges } from "../src/project.mjs";
 import { onboard } from "../src/onboard.mjs";
 
-const GARDEN = "gardening falls due after 10 commits that touch code since the log's latest Garden: line (from the first commit if there is none), or when one check reports findings for 3 or more codeToDocs mappings";
+const GARDEN = "gardening is due for a document after 10 commits that touch code, or for 3 or more codeToDocs mappings with changed code and findings";
 const LOGGED = "a decision new since the base is named in the log";
 const GUIDE = "# Guide\n";
 const BIN = new URL("../bin/docaxioms.mjs", import.meta.url).pathname;
@@ -253,16 +253,16 @@ const counted = (out) => {
 };
 const put2 = (root, file, text) => writeFileSync(join(root, file), text);
 const logged = (root, line) => writeFileSync(join(root, "docs/log.md"), `${readFileSync(join(root, "docs/log.md"), "utf8")}\n## 2026-12-10\n\n${line}\n`);
-const AUDIT = "- Garden: descriptions and the stage card; 1 findings; by the owner";
+const AUDIT = '- Garden: ["README.md","docs/a.md","docs/design.md","CURRENT.md"]; 1 finding; by the owner';
 
-test("gardening is due after 10 commits that touch code, counted since the log's latest Garden: line", async () => {
+test("gardening is due after 10 commits that touch code, counted for each named document", async () => {
   // Without a Garden: line, from the first commit on, which touches code too: 1 and 8 are not due, 1 and 9 are.
   let out = await run(({ commits }) => commits(8));
   counted(out);
   assert.equal(out.garden.level, "aid");
   out = await run(({ commits }) => commits(9));
   assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
-  assert.match(out.garden.messages[0], /since the first commit \(the logs hold no Garden: line\): gardening is due/);
+  assert.match(out.garden.messages[0], /4 of 4 documents.*no Garden: line names 4/);
   // A Garden: line after 5 commits: 9 more are not due, 10 are.
   const audited = (more) => ({ git, commits, root }) => {
     commits(5);
@@ -274,9 +274,9 @@ test("gardening is due after 10 commits that touch code, counted since the log's
   counted(out);
   out = await run(audited(10));
   assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
-  assert.match(out.garden.messages[0], /since the commits that wrote the Garden: lines the logs hold \([0-9a-f]{12}\)/);
+  assert.match(out.garden.messages[0], /4 of 4 documents.*no Garden: line names 0/);
   // A Garden: line not committed yet: the audit is now.
-  out = await run(({ commits, root }) => { commits(12); logged(root, "Garden: all; 0 findings; by the owner"); });
+  out = await run(({ commits, root }) => { commits(12); logged(root, AUDIT.slice(2)); });
   counted(out);
   // In a log that HEAD does not have yet.
   out = await run(({ commits, root }) => { commits(12); writeFileSync(join(root, "docs/log2.md"), `# Log 2\n\n${AUDIT}\n`); },
@@ -304,7 +304,7 @@ test("a Garden: line taken out of the log is not an audit: counting goes back to
     git("commit", "-qam", "garden 1");
     commits(5);
     const before = readFileSync(join(root, "docs/log.md"), "utf8");
-    logged(root, "- Garden: again; 0 findings; by the owner");
+    logged(root, AUDIT.replace("owner", "agent"));
     git("commit", "-qam", "garden 2");
     commits(5);
     writeFileSync(join(root, "docs/log.md"), before);
@@ -315,7 +315,7 @@ test("a Garden: line taken out of the log is not an audit: counting goes back to
 
 test("of several logs, the latest Garden: line counts, in whichever log and in either order", async () => {
   const README = { "README.md": `${FILES["README.md"]}[l2](docs/log2.md)\n` };
-  const audit = (root, file) => writeFileSync(join(root, file), `${existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "# Log 2\n"}\n## 2026-12-11\n\n- Garden: in ${file}; 0 findings; by the owner\n`);
+  const audit = (root, file) => writeFileSync(join(root, file), `${existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "# Log 2\n"}\n## 2026-12-11\n\n${AUDIT}\n`);
   // An audit in one log, 5 commits, an audit in the other, then `more`: the later audit in either log, listed either way.
   const two = (first, second, more) => ({ git, commits, root }) => {
     audit(root, first);
@@ -534,4 +534,194 @@ test("blame numbers the log's lines as the file has them, whatever text conversi
 test("the guide says that onboard prints the questions once, and only notes them without a base", () => {
   const guide = readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8");
   assert.match(guide, /In the change where balanced or delegated mode takes effect, `docaxioms onboard` prints these questions once, as the entry asks them\. Without a base it cannot tell which change that is, and only notes where the questions are\./);
+});
+
+const command = (root, name, ...args) => execFileSync(process.execPath, [BIN, name, "--root", root, ...args], { encoding: "utf8" });
+const json = (root, name) => JSON.parse(command(root, name, "--json"));
+
+test("missing targets are grouped even without changes or a base; only changed mappings count", async () => {
+  const codeToDocs = Array.from({ length: 3 }, () => ({ code: "src/**", docs: ["gone.md", "docs/a.md"] }));
+  const base = { ...PROFILE, codeToDocs };
+  for (const git of [false, true]) {
+    const out = await run(({ root }) => {
+      const { findings } = json(root, "impact").mappings;
+      assert.deepEqual(findings.map((one) => one.code), ["mapped-doc-missing"]);
+      assert.match(findings[0].message, /gone.md.*codeToDocs\[0\].*codeToDocs\[1\].*codeToDocs\[2\]/);
+    }, { base, git });
+    assert.deepEqual(out.garden.codes, []);
+  }
+  const out = await run(({ root, put }) => {
+    put("src/a.mjs", "2");
+    put("docs/a.md", "# B");
+    assert.deepEqual(json(root, "garden").batch, ["docs/a.md"]);
+    assert.deepEqual(json(root, "start").garden.batch, ["docs/a.md"]);
+  }, { base });
+  assert.deepEqual(out.garden.codes, ["garden-due-mappings"]);
+});
+
+test("unreadable arrays and tails are located even outside git; old records do not reset counts", async () => {
+  const bad = ["[", "[]", '[""]', "[1]", '["../x"]', '["/x"]', '["a","a/../../x"]'];
+  const lines = [...bad.map((one) => one + "; 1 finding; by me"), '["a"]; -1 findings; by me', '["a"]; 1.1 findings; by me', '["a"]; 1 finding; by '];
+  const out = await run(({ put }) => put("docs/log.md", lines.map((one) => "1) Garden: " + one).join("\n")), { git: false });
+  assert.deepEqual(out.garden.codes, lines.map(() => "garden-line-unread"));
+  out.garden.messages.forEach((message, i) => assert.ok(message.startsWith("docs/log.md:" + (i + 1) + ": ")));
+  const old = await run(({ commits, root }) => { commits(9); logged(root, "Garden: all"); });
+  assert.deepEqual(old.garden.codes, ["garden-due-commits"]);
+  assert.match(old.garden.notes.join(), /older Garden: lines do not name their documents/);
+  await run(({ root }) => {
+    logged(root, AUDIT);
+    assert.match(command(root, "garden"), /docs\/a\.md.*date unknown[\s\S]*Nothing is due, as far as could be counted/);
+  }, { git: false });
+});
+
+test("a batch resets only the paths named, with the same next three in check, garden and start", async () => {
+  const odd = "docs/a, ;[] b.md";
+  const batch = ["docs/design.md", "README.md", "docs/a.md"];
+  const out = await run(({ root, commits }) => {
+    commits(9);
+    logged(root, '+ Garden: ["CURRENT.md","docs/a, ;[] b.md","retired.md"]; 1 finding; by the owner');
+    const manifest = json(root, "garden");
+    assert.equal(manifest.stageCard.lastNamed, "not committed yet");
+    assert.equal(manifest.descriptions.find((one) => one.file === odd).lastNamed, "not committed yet");
+    assert.deepEqual(manifest.batch, batch);
+    assert.deepEqual(json(root, "start").garden.batch, batch);
+    assert.match(command(root, "start"), /^Gardening is due.*docs\/design.md.*docaxioms garden$/m);
+    assert.match(command(root, "garden"), /after the audit.*\nGarden: \["docs\/design.md","README.md","docs\/a.md"\]; <number> findings; by <who>\n$/);
+  }, { files: { [odd]: "# odd", "z.md": "# Z" }, base: { ...PROFILE, codeToDocs: [{ code: "src/**", docs: "docs/design.md" }] }, cli: true });
+  assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
+  assert.match(out.garden.messages[0], /4 of 6 documents.*no Garden: line names 4.*docs\/design.md.*README.md.*docs\/a.md/);
+  assert.match(out.printed, /3 of 4 descriptions.*no pin.*codeToDocs.*\n.*4 of 6 documents.*Garden:/);
+});
+
+test("garden dates committed records, offers nothing early and orders the next batch", async () => {
+  await run(({ root, git, commits }) => {
+    logged(root, 'Garden: ["docs/design.md"]; 0 findings; by me');
+    git("commit", "-qam", "first");
+    assert.match(command(root, "garden"), /docs\/design.md.*\d{4}-\d\d-\d\d/);
+    assert.match(command(root, "garden"), /Nothing is due/);
+    assert.doesNotMatch(command(root, "start"), /docaxioms garden/);
+    logged(root, 'Garden: ["README.md","CURRENT.md"]; 0 findings; by me');
+    process.env.GIT_COMMITTER_DATE = "2030-01-01T00:00:00Z";
+    try { git("commit", "-qam", "second"); } finally { delete process.env.GIT_COMMITTER_DATE; }
+    commits(10);
+    // Unnamed first, then the one whose mapped code changed, then the oldest record.
+    assert.deepEqual(json(root, "garden").batch, ["docs/a.md", "README.md", "docs/design.md"]);
+  }, { base: { ...PROFILE, codeToDocs: [{ code: "src/**", docs: "README.md" }] } });
+});
+
+test("documents due by their mappings are candidates beside those due by commits", async () => {
+  const codeToDocs = ["a", "b", "c"].map((name) => ({ code: `src/${name}.mjs`, docs: "docs/design.md" }));
+  await run(({ root, put, git, commits }) => {
+    commits(10);
+    logged(root, AUDIT.replace('"docs/a.md",', ""));
+    git("commit", "-qam", "audit");
+    for (const name of ["a", "b", "c"]) put(`src/${name}.mjs`, "changed");
+    const { batch, findings } = json(root, "garden");
+    assert.deepEqual(findings.map((one) => one.code), ["garden-due-commits", "garden-due-mappings"]);
+    assert.deepEqual(batch, ["docs/a.md", "docs/design.md"]);
+  }, { base: { ...PROFILE, codeToDocs } });
+});
+
+test("a log that cannot be read leaves what is due unknown, and the rest of the list stands", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  await run(({ root, put, commits }) => {
+    commits(12);
+    put("notes.txt", AUDIT);
+    chmodSync(join(root, "notes.txt"), 0);
+    try {
+      const { due, counted, notes, descriptions } = json(root, "garden");
+      assert.deepEqual([due, counted, descriptions.length], [false, false, 3]);
+      assert.match(notes.join(), /commits that touch code could not be counted: .*notes\.txt/);
+      assert.ok(descriptions.every((one) => one.lastNamed === "unknown, a log could not be read"));
+      assert.match(command(root, "garden"), /Nothing is due, as far as could be counted/);
+      assert.match(command(root, "start"), /Whether gardening is due is unknown: .*notes\.txt/);
+    } finally { chmodSync(join(root, "notes.txt"), 0o644); }
+  }, { base: { ...PROFILE, log: ["docs/log.md", "notes.txt"] } });
+});
+
+test("a log in a folder that cannot be read leaves unknown which documents a line names, and gives onboard no counts", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  await run(({ root, put }) => {
+    put("logs/more.md", `# More\n\n${AUDIT}\n`);
+    // The fixture's project is not accepted, so onboard exits with 1.
+    const onboard = () => { try { return command(root, "onboard"); } catch (error) { return error.stdout; } };
+    assert.match(onboard(), /no Garden: line that names/);
+    chmodSync(join(root, "logs"), 0);
+    try {
+      assert.ok(json(root, "garden").descriptions.every((one) => one.lastNamed === "unknown, not everything was read"));
+      const printed = onboard();
+      assert.match(printed, /document counts: not worked out: .*logs/);
+      assert.doesNotMatch(printed, /no Garden: line that names/);
+    } finally { chmodSync(join(root, "logs"), 0o755); }
+  }, { base: { ...PROFILE, log: ["docs/log.md", "logs/*.md"] } });
+});
+
+test("a mapping names a document by its path in the project, however it is written", async () => {
+  const codeToDocs = ["a", "b", "c"].map((name) => ({ code: `src/${name}.mjs`, docs: ["./docs/design.md", "docs/design.md", name === "a" ? "gone.md" : "./gone.md"] }));
+  const out = await run(({ root, put }) => {
+    for (const name of ["a", "b", "c"]) put(`src/${name}.mjs`, "changed");
+    assert.deepEqual(json(root, "garden").batch, ["docs/design.md"]);
+    assert.equal(json(root, "impact").mappings.findings.filter((one) => one.code === "mapped-doc-missing").length, 1);
+    assert.equal(json(root, "impact").mappings.findings.filter((one) => one.code === "mapped-doc-unchanged").length, 3);
+    put("docs/design.md", "# Changed too");
+    assert.deepEqual(json(root, "impact").mappings.findings.map((one) => one.code), ["mapped-doc-missing"]);
+  }, { base: { ...PROFILE, codeToDocs }, cli: true });
+  assert.match(out.printed, /1 of 2 descriptions have no pin and no codeToDocs mapping/);
+});
+
+test("when some mappings were not compared, nothing due is not said without a reserve", async () => {
+  const codeToDocs = ["main", "nope", "nope"].map((base) => ({ code: "src/**", docs: "docs/design.md", base }));
+  await run(({ root, put }) => {
+    put("src/a.mjs", "changed");
+    assert.match(command(root, "garden"), /note not every codeToDocs mapping could be compared: .*"nope"[\s\S]*Nothing is due, as far as could be counted/);
+  }, { base: { ...PROFILE, codeToDocs } });
+});
+
+test("in a shallow clone, start says that due is not known, and a line at the edge has no date", async () => {
+  await run(({ root, top, git, commits }) => {
+    logged(root, AUDIT);
+    git("commit", "-qam", "audit");
+    commits(2);
+    const clone = join(top, "shallow");
+    execFileSync("git", ["clone", "-q", "--depth", "2", `file://${top}`, clone], { stdio: "ignore" });
+    assert.equal(json(clone, "garden").stageCard.lastNamed, "date unknown");
+    assert.match(command(clone, "start"), /Whether gardening is due is unknown: this clone does not hold the whole history/);
+    assert.match(json(clone, "start").garden.reason, /whole history/);
+    assert.match(json(root, "garden").stageCard.lastNamed, /^\d{4}-\d\d-\d\d$/);
+    rmSync(clone, { recursive: true, force: true });
+  });
+});
+
+test("onboard gives no counts when a setting that they need is not valid", async () => {
+  const out = await run(() => {}, { base: { ...PROFILE, log: 7 }, cli: true });
+  assert.match(out.printed, /document counts: not worked out: .*\(log\)/);
+  assert.doesNotMatch(out.printed, /no Garden: line that names/);
+  const { dir, ...core } = PROFILE.core;
+  assert.doesNotMatch((await run(() => {}, { base: { ...PROFILE, core }, cli: true })).printed, /no Garden: line that names/);
+});
+
+test("a setting that decides which documents are audited is unknown when not valid, and commits are not counted", async () => {
+  for (const bad of [{ garden: { exempt: 7 } }, { history: { ...PROFILE.history, dir: 7 } }, { card: { file: 7 } }]) {
+    const out = await run(({ commits }) => { commits(12); return { ...PROFILE, ...bad }; });
+    assert.deepEqual(out.garden.codes, []);
+    assert.match(out.garden.notes.join(), /(garden|history|card)(\.\w+)? is not valid, so commits that touch code were not counted/);
+  }
+});
+
+test("an unread folder leaves what is due unknown in start too", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  await run(({ root, commits }) => {
+    commits(2);
+    chmodSync(join(root, "docs"), 0);
+    try {
+      assert.match(command(root, "garden"), /Nothing is due, as far as could be counted/);
+      assert.match(command(root, "start"), /Whether gardening is due is unknown: not everything was read: .*docs/);
+    } finally { chmodSync(join(root, "docs"), 0o755); }
+  });
+});
+
+test("an empty batch says that no mapping with findings names a document to audit, also when the document exists", async () => {
+  const codeToDocs = ["a", "b", "c"].map((name) => ({ code: `src/${name}.mjs`, docs: "docs/decisions.md" }));
+  await run(({ root, put }) => {
+    for (const name of ["a", "b", "c"]) put(`src/${name}.mjs`, "changed");
+    assert.match(command(root, "garden"), /Gardening is due, but no mapping with findings names a document to audit\./);
+    assert.match(command(root, "start"), /Next batch: none, because no mapping with findings names a document to audit/);
+  }, { base: { ...PROFILE, codeToDocs } });
 });
