@@ -959,7 +959,8 @@ const CHECKS = [
     level: "aid",
     run: (p) => {
       const { findings, notes, checked } = mappedChanges(p);
-      return { findings, notes, checked };
+      // Without a comparison, only the documents that do not exist were looked at.
+      return { findings, notes, checked: checked || findings.length };
     },
   },
 

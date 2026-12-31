@@ -47,7 +47,7 @@ for (const version of IN_USE) {
     assert.equal(passed.status, 0, passed.stdout + passed.stderr);
 
     update(root, undefined);
-    assert.equal(readFileSync(join(root, profile.core.dir, "GARDEN.md"), "utf8"), readFileSync(join(ROOT, "core/GARDEN.md"), "utf8"));
+    for (const file of ["AXIOMS.lock.md", "GUIDE.md", "GARDEN.md"]) assert.equal(readFileSync(join(root, profile.core.dir, file), "utf8"), readFileSync(join(ROOT, "core", file), "utf8"));
     const results = await check(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")));
     assert.deepEqual(results.filter((one) => one.errors.length || (one.level === "gate" && one.findings.length)), []);
     const garden = results.find((one) => one.name.startsWith("gardening is due"));

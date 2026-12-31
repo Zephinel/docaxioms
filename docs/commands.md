@@ -28,7 +28,7 @@ Runs every check and prints one line for each. [Checks](checks.md) explains the 
 docaxioms start [--root <dir>] [--json]
 ```
 
-Shows where the project stands when a session begins: uncommitted changes, the branch, the stage card, the paused and delivered items of the plan, and how much `impact` finds. When an audit is due, one line names the next documents. It changes no file and does not run the check. It also works when `docaxioms.json` cannot be read, and says so.
+Shows where the project stands when a session begins: uncommitted changes, the branch, the stage card, the paused and delivered items of the plan, and how much `impact` finds. When an audit is due, one line names the next documents, or says that there is none to name. It changes no file and does not run the check. It also works when `docaxioms.json` cannot be read, and says so.
 
 ## impact
 
@@ -90,7 +90,7 @@ It needs git and [the base](concepts.md#the-base), and the document and every fi
 docaxioms garden [--root <dir>] [--json]
 ```
 
-Lists the documents to audit: each current description with its size, its number of pins and the code patterns mapped to it, and the stage card. For each it says when a `Garden:` line of the log last named it. When an audit is due, it names at most three documents to take next and prints the line to add to the log after the audit. It leaves out what `garden.exempt` names. It audits nothing itself and changes no file. A person or an agent does the audit by [the gardening protocol](../core/GARDEN.md).
+Lists the documents to audit: each current description with its size, its number of pins and the code patterns mapped to it, and the stage card. For each it says when a `Garden:` line of the log last named it. When an audit is due and there are documents to audit, it names at most three to take next and prints the line to add to the log after the audit. It leaves out the descriptions that `garden.exempt` names, but not the stage card. It audits nothing itself and changes no file. A person or an agent does the audit by [the gardening protocol](../core/GARDEN.md).
 
 ## init
 

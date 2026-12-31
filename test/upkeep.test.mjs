@@ -638,6 +638,22 @@ test("a log that cannot be read leaves what is due unknown, and the rest of the 
   }, { base: { ...PROFILE, log: ["docs/log.md", "notes.txt"] } });
 });
 
+test("a log in a folder that cannot be read leaves unknown which documents a line names, and gives onboard no counts", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  await run(({ root, put }) => {
+    put("logs/more.md", `# More\n\n${AUDIT}\n`);
+    // The fixture's project is not accepted, so onboard exits with 1.
+    const onboard = () => { try { return command(root, "onboard"); } catch (error) { return error.stdout; } };
+    assert.match(onboard(), /no Garden: line that names/);
+    chmodSync(join(root, "logs"), 0);
+    try {
+      assert.ok(json(root, "garden").descriptions.every((one) => one.lastNamed === "unknown, not everything was read"));
+      const printed = onboard();
+      assert.match(printed, /document counts: not worked out: .*logs/);
+      assert.doesNotMatch(printed, /no Garden: line that names/);
+    } finally { chmodSync(join(root, "logs"), 0o755); }
+  }, { base: { ...PROFILE, log: ["docs/log.md", "logs/*.md"] } });
+});
+
 test("a mapping names a document by its path in the project, however it is written", async () => {
   const codeToDocs = ["a", "b", "c"].map((name) => ({ code: `src/${name}.mjs`, docs: ["./docs/design.md", "docs/design.md", name === "a" ? "gone.md" : "./gone.md"] }));
   const out = await run(({ root, put }) => {

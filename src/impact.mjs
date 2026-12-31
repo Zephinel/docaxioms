@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { visit } from "unist-util-visit";
 import { readBaseline } from "./baseline.mjs";
@@ -201,6 +202,8 @@ export function lookup(root, profile, paths) {
     return file;
   }));
   const records = inspectPins(p).filter(({ pin }) => !pin.malformed);
+  // `./` and `../` start at the folder of the file that names the document.
+  const folderFrom = (file) => (folder) => /^\.\.?(\/|$)/.test(folder) ? posix.join(posix.dirname(file), folder) : folder;
   const settings = p.profile.decisions;
   // Without the table, whether a number has a row is not known.
   const rows = settings && p.isFile(settings.file) ? decisionRows(p) : null;
@@ -217,7 +220,7 @@ export function lookup(root, profile, paths) {
           const row = rows?.find((one) => one.name === id);
           return { id, lines: [...new Set(all.map((one) => one.line))], row: rows && Boolean(row), status: row?.statusText || null, landing: row?.landing || null };
         }),
-        documents: [...Map.groupBy(pathsInCode(p, undefined, [file]), (one) => one.path)]
+        documents: [...Map.groupBy(pathsInCode(p, folderFrom(file), [file]), (one) => one.path)]
           .map(([path, all]) => ({ path, lines: [...new Set(all.map((one) => one.line))] })),
       },
     })),

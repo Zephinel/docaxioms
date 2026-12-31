@@ -531,7 +531,7 @@ export async function onboard(root, given) {
     ["codeToDocs"], ["garden", "exempt"]], () => {
     const { docs, unwired } = descriptionWiring(p);
     const { documents, unread } = gardenRecords(p);
-    if (unread) throw new Error(unread);
+    if (unread || p.missed) throw new Error(unread ?? `not everything was read: ${p.missed}`);
     return { descriptions: docs.length, unwired: unwired.length, documents: documents.length, unnamed: documents.filter((one) => !one.named).length };
   }, { needsInit: true, needsCore: true });
   const governance = governanceReport(p, invalid);
