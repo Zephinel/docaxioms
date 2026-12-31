@@ -151,7 +151,8 @@ function codeCommits(p, { documents, records, logs, notes }) {
   const not = (because) => ({ note: `${because}, so commits that touch code were not counted; only the codeToDocs mappings decide whether gardening is due` });
   const repo = logs.length && inGitRepo(p.root);
   const head = repo && commitOf(p.root, "HEAD");
-  attribute(p, records, head);
+  // Without git, when a line was written is not known.
+  if (repo) attribute(p, records, head);
   const invalid = [["codeExtensions"], ["log"], ["core", "dir"], ["ignore"]].flatMap((path) => p.unknown(path)).map(settingName);
   if (invalid.length) return not(`${[...new Set(invalid)].join(", ")} is not valid`);
   const extensions = p.profile.codeExtensions ?? [];
@@ -217,7 +218,7 @@ export function gardenDue(p) {
   if (byMapping) findings.push(found("garden-due-mappings", `gardening is due for ${mapped.reported} mappings with changed code and findings; ${then}`, "docaxioms.json"));
   return {
     findings, notes, checked: (counted.note ? 0 : 1) + (mapped?.checked ? 1 : 0),
-    due: due.length > 0 || byMapping, counted: !counted.note && !counted.partly, batch,
+    due: due.length > 0 || byMapping, counted: !counted.note && !counted.partly, unread: audit.unread, batch,
     documents: documents.map(({ file, named, time }) => ({
       file, lastNamed: !named ? "no line names it" : time === Infinity ? "not committed yet" :
         time === -Infinity ? "date unknown" : new Date(time * 1000).toISOString().slice(0, 10),
