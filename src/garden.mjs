@@ -54,6 +54,7 @@ export function gardenManifest(root, profile) {
     guidePath,
     descriptions: items,
     due: garden.due,
+    counted: garden.counted,
     batch: garden.batch,
     notes: garden.notes,
     findings: garden.findings,
@@ -91,14 +92,17 @@ export function gardenRecords(p) {
   const notes = [];
   const records = new Map();
   let older = false;
+  let unread;
   for (const file of logs) {
     const lines = new Map();
-    for (const [index, line] of toLf(p.read(file)).split("\n").entries()) {
+    let text;
+    try { text = toLf(p.read(file)); } catch (error) { unread ??= why(error); continue; }
+    for (const [index, line] of text.split("\n").entries()) {
       const prefix = GARDEN_LINE.exec(line);
       if (!prefix) continue;
-      const text = line.slice(prefix[0].length).trimStart();
-      if (!text.startsWith("[")) { older = true; continue; }
-      const { paths, error } = parseAudit(text);
+      const record = line.slice(prefix[0].length).trimStart();
+      if (!record.startsWith("[")) { older = true; continue; }
+      const { paths, error } = parseAudit(record);
       if (error) {
         findings.push(found("garden-line-unread", `${file}:${index + 1}: Garden: ${error}`, file, index + 1));
         continue;
@@ -110,7 +114,7 @@ export function gardenRecords(p) {
     if (lines.size) records.set(file, lines);
   }
   if (older) notes.push("older Garden: lines do not name their documents");
-  return { documents: [...documents.values()], records, logs, findings, notes };
+  return { documents: [...documents.values()], records, logs, findings, notes, unread };
 }
 
 // Blame the work tree once per log. Git gives new lines a zero hash; a whole new log has no entry in HEAD.
@@ -177,14 +181,18 @@ function codeCommits(p, { documents, records, logs, notes }) {
       if (count >= COMMITS) { due.push(...group); break; }
     }
   }
-  return { due };
+  return { due, partly: edges.size > 0 };
 }
 
 export function gardenDue(p) {
   const audit = gardenRecords(p);
   const { documents, findings, notes } = audit;
   let counted;
-  try { counted = codeCommits(p, audit); }
+  try {
+    // A log that was not read may name any document.
+    if (audit.unread) throw new Error(audit.unread);
+    counted = codeCommits(p, audit);
+  }
   catch (error) { counted = { note: `commits that touch code could not be counted: ${why(error)}` }; }
   if (counted.note) notes.push(counted.note);
   let mapped;
@@ -196,7 +204,7 @@ export function gardenDue(p) {
   if (mapped && (p.profile.codeToDocs ?? []).length && !mapped.checked) notes.push("no codeToDocs mapping was compared (the codeToDocs check's notes say why), so none counts towards gardening");
   const byMapping = mapped?.reported >= MAPPINGS;
   const due = counted.due ?? [];
-  const candidates = due.length ? due : documents.filter(({ file }) => byMapping && mapped.reportedDocs.has(file));
+  const candidates = documents.filter((doc) => due.includes(doc) || (byMapping && mapped.reportedDocs.has(doc.file)));
   const changed = (doc) => Number(mapped?.touched.has(doc.file) ?? false);
   const batch = candidates.sort((a, b) => a.named - b.named || changed(b) - changed(a) || a.time - b.time ||
     (a.file < b.file ? -1 : 1)).slice(0, 3).map((doc) => doc.file);
@@ -209,7 +217,7 @@ export function gardenDue(p) {
   if (byMapping) findings.push(found("garden-due-mappings", `gardening is due for ${mapped.reported} mappings with changed code and findings; ${then}`, "docaxioms.json"));
   return {
     findings, notes, checked: (counted.note ? 0 : 1) + (mapped?.checked ? 1 : 0),
-    due: due.length > 0 || byMapping, batch,
+    due: due.length > 0 || byMapping, counted: !counted.note && !counted.partly, batch,
     documents: documents.map(({ file, named, time }) => ({
       file, lastNamed: !named ? "no line names it" : time === Infinity ? "not committed yet" :
         time === -Infinity ? "date unknown" : new Date(time * 1000).toISOString().slice(0, 10),

@@ -175,7 +175,7 @@ try {
     }
     for (const note of manifest.notes) console.log(`note ${note}`);
     for (const finding of manifest.findings) if (finding.code === "garden-line-unread") console.log(finding.message);
-    if (!manifest.due) console.log("Nothing is due.");
+    if (!manifest.due) console.log(manifest.counted ? "Nothing is due." : "Nothing is due, as far as could be counted.");
     else if (!manifest.batch.length) console.log("Gardening is due, but no listed document exists for those mappings.");
     else {
       const paths = JSON.stringify(manifest.batch);

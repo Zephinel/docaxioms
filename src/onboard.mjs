@@ -529,7 +529,8 @@ export async function onboard(root, given) {
   // Read only, and never a failure: what this batch changed in what governs the checks, for the owner to see.
   const coverage = advise("document counts", [], () => {
     const { docs, unwired } = descriptionWiring(p);
-    const { documents } = gardenRecords(p);
+    const { documents, unread } = gardenRecords(p);
+    if (unread) throw new Error(unread);
     return { descriptions: docs.length, unwired: unwired.length, documents: documents.length, unnamed: documents.filter((one) => !one.named).length };
   });
   const governance = governanceReport(p, invalid);

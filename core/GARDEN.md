@@ -6,7 +6,7 @@ A read-only audit procedure for checking current descriptions (K3) and the stage
 
 - After a significant refactor or release.
 - Periodically, on a schedule or before a major planning cycle.
-- The audit of a document is due after 10 commits that touch code since the log's latest `Garden:` line that names it, or since the first commit if no line does. An audit is also due when one check reports findings for 3 or more `codeToDocs` mappings. Without a log, outside version control, or with no commits to count, only the mappings count, and a note says that the commits were not counted.
+- The audit of a document is due after 10 commits that touch code since the log's latest `Garden:` line that names it, or since the first commit if no line does. An audit is also due when one check reports findings for 3 or more `codeToDocs` mappings whose code changed. Without a log, outside version control, or with no commits to count, only the mappings count, and a note says that the commits were not counted.
 - Before it is due, consider an audit when `docaxioms check --report` has findings for one or two `codeToDocs` mappings, or for opt-in evolutionary phrasing.
 
 An audit takes a few documents at a time, so that it gets done. `docaxioms garden` names the next ones, at most three (A3).
