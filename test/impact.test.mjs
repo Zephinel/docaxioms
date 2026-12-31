@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -239,4 +239,59 @@ test("a document that is no longer current takes its code pins with it, though i
   assert.match(output(), /\n8\. Last code pin removed\nnot compared: x\/a\.md not checked out \(skip-worktree\)\n$/);
   configure({ history, ignore: ["x"] });
   assert.deepEqual(report().lastPinRemoved, { compared: true, items: [{ file: "a.js", exists: true }, { file: "b.js", exists: true }] });
+});
+
+test("--path lists what describes a file, without a change or a base, and keeps mentions apart", (t) => {
+  const profile = { decisions: { ...decisions, citeExempt: "^exempt" }, codeExtensions: [".js"], codeToDocs: [{ code: "other/**", docs: "a.md" }, { code: "src/**", docs: ["doc/b.md", "a.md"] }] };
+  const { root, put, run, output, report } = fixture(t, profile, {
+    "d.md": decision, "doc/b.md": "# B\n",
+    "a.md": `# A\n\n## Part\n\n${pin("src/x.js#L1-L2@7692c3ad")}\n`,
+    "src/x.js": "// D-1, D-9 and MD-1\n// D-1: see doc/b.md\n// D-1 doc/gone.md\n", "src/y.js": "1", "exempt.js": "// D-1\n", "free.js": "1",
+  });
+  rmSync(join(root, ".git"), { recursive: true, force: true });
+  const { files, missed } = report("--path", "src/x.js", "--path", "./src/x.js", "--path", "free.js");
+  assert.equal(missed, null);
+  assert.deepEqual(files.map((one) => one.file), ["src/x.js", "free.js"]);
+  const [x, free] = files;
+  assert.deepEqual(x.pins.map(({ file, line, target, status, passage }) => [file, line, target, status, passage.anchor]), [["a.md", 5, "src/x.js#L1-L2", "changed", "part"]]);
+  assert.deepEqual(x.mappings, [{ index: 1, docs: ["doc/b.md", "a.md"] }]);
+  assert.deepEqual(x.mentions, {
+    decisions: [{ id: "D-1", lines: [1, 2, 3], row: true, status: "active", landing: "[here](a.md)" }, { id: "D-9", lines: [1], row: false, status: null, landing: null }],
+    documents: [{ path: "doc/b.md", lines: [2] }, { path: "doc/gone.md", lines: [3] }],
+  });
+  assert.deepEqual([free.pins, free.mappings, free.mentions], [[], [], { decisions: [], documents: [] }]);
+  assert.deepEqual(report("--path", "exempt.js").files[0].mentions.decisions, []);
+  assert.equal(output("--path", "src/x.js"), [
+    "src/x.js", "Registered", "  a.md:5 a.md#part pins src/x.js#L1-L2 (changed)", "  doc/b.md, a.md by codeToDocs[1]",
+    "Only mentioned in the file", "  D-1 (L1, L2, L3) active, [here](a.md)", "  D-9 (L1) has no row", "  doc/b.md (L2)", "  doc/gone.md (L3)", "",
+  ].join("\n"));
+  assert.match(output("--path", "free.js"), /no pin and no codeToDocs mapping names this file\nOnly mentioned in the file\n  none\n$/);
+  for (const [args, message] of [[["--path", "none.js"], /--path none\.js: no such file/], [["--path", "src"], /--path src: no such file/],
+    [["--path", "../x.js"], /--path \.\.\/x\.js: no such file/], [["--path", "free.js", "--base", "main"], /cannot go with --base/]]) {
+    const result = run(...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+  }
+  put("docaxioms.json", JSON.stringify({ ...profile, codeToDocs: [{ code: "src/**" }] }));
+  assert.match(run("--path", "free.js").stderr, /codeToDocs\[0\]\.docs is required/);
+});
+
+test("--path finds a document that the file names from its own folder", (t) => {
+  const { report } = fixture(t, { codeExtensions: [".js"] }, {
+    "doc/b.md": "# B\n", "x.js": "// ./doc/b.md\n", "src/y.js": "// ../doc/b.md\n// ../none/b.md\n",
+  });
+  const { files } = report("--path", "x.js", "--path", "src/y.js");
+  assert.deepEqual(files.map((one) => one.mentions.documents), [[{ path: "./doc/b.md", lines: [1] }], [{ path: "../doc/b.md", lines: [1] }]]);
+});
+
+test("--path tells a row without a status or landing from no row, and says when the table or a folder was not read", { skip: process.platform === "win32" || process.getuid?.() === 0 }, (t) => {
+  const { root, put, output } = fixture(t, { decisions: { ...decisions, landedSection: "## Now" }, codeExtensions: [".js"] }, {
+    "d.md": `# D\n\n| Id | Asked | Decided |\n|---|---|---|\n| D-1 | a | b |\n\n## Now\n\n| Id | Asked | Decided | Status | Landing |\n|---|---|---|---|---|\n| D-2 | a | b | active |  |\n`,
+    "x.js": "// D-1 D-2 D-3\n", "y.js": "// see doc/a.md\n", "doc/a.md": "# A\n",
+  });
+  assert.match(output("--path", "x.js"), /  D-1 \(L1\) no status, no landing\n  D-2 \(L1\) active, no landing\n  D-3 \(L1\) has no row\n/);
+  chmodSync(join(root, "doc"), 0);
+  try { assert.match(output("--path", "y.js"), /Only mentioned in the file\n  none, as far as could be read\n/); } finally { chmodSync(join(root, "doc"), 0o755); }
+  rmSync(join(root, "d.md"));
+  assert.match(output("--path", "x.js"), /  D-1 \(L1\) not looked up: d\.md does not exist\n/);
 });

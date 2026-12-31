@@ -10,7 +10,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { agentFounded, byRules, byWritten, decisionsLogged, modeAuthorized, modeLeft, recordedIn } from "./authority.mjs";
-import { citing, decisionRows, landedOffset, rewrittenRows, statusForm } from "./decisions.mjs";
+import { citations, citing, decisionRows, landedOffset, rewrittenRows, statusForm } from "./decisions.mjs";
 import { ATTRIBUTES, ATTRIBUTES_FILE, sha256, sha256Lf, toLf } from "./eol.mjs";
 import {
   baseRefSound, budgetsKept, codeKept, coreKept, coreVersionKept, coverageKept, delegating, exemptionsKept, floorLevel, prepareHidden,
@@ -18,7 +18,7 @@ import {
 } from "./floors.mjs";
 import { gardenDue } from "./garden.mjs";
 import { commitOf, git } from "./git.mjs";
-import { clash, linkTargetRanges, parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
+import { clash, linkTargetRanges, parseMarkdown, withoutLinkTargets } from "./markdown.mjs";
 import { pinGraph } from "./pin-graph.mjs";
 import { inspectPins, pinFindings } from "./pins.mjs";
 import { invalidSettings, profileProblems, usableProfile } from "./profile.mjs";
@@ -237,7 +237,7 @@ const CHECKS = [
     level: "gate",
     run: (p) => {
       if (!p.profile.decisions) return { findings: [], checked: 0 };
-      const { file: table, id, citeExempt } = p.profile.decisions;
+      const { file: table } = p.profile.decisions;
       const fault = fileFault(p, table, "decisions.file");
       if (fault) return { findings: [found("file-unreadable", fault, table)], checked: 0 };
       const rows = decisionRows(p);
@@ -245,17 +245,14 @@ const CHECKS = [
       const findings = rows
         .filter((row, index) => rows.findIndex((one) => one.name === row.name) !== index)
         .map((row) => found("decision-duplicate", `${row.name} has more than one row`, table, row.line));
-      const cite = new RegExp(citing(`${escape(id)}(\\d{1,4})`), "g");
-      const exempt = new RegExp(citeExempt ?? "^$");
       const missing = new Map();
       // Each row is looked at for its number, and each citation for its row.
       let checked = rows.length;
-      for (const file of [...p.code, ...p.currentDocs].filter((name) => !exempt.test(name))) {
-        const text = file.endsWith(".md") ? p.markdown(file).withoutFences : withoutFences(p.read(file));
-        for (const match of text.matchAll(cite)) {
+      for (const file of [...p.code, ...p.currentDocs]) {
+        for (const { name, line } of citations(p, file)) {
           checked += 1;
-          const message = `${file}: cites ${match[0]}, which is not in ${table}`;
-          if (!known.has(match[0]) && !missing.has(message)) missing.set(message, found("decision-unknown", message, file, lineAt(text, match.index)));
+          const message = `${file}: cites ${name}, which is not in ${table}`;
+          if (!known.has(name) && !missing.has(message)) missing.set(message, found("decision-unknown", message, file, line));
         }
       }
       return { findings: [...findings, ...missing.values()], checked };
@@ -962,12 +959,13 @@ const CHECKS = [
     level: "aid",
     run: (p) => {
       const { findings, notes, checked } = mappedChanges(p);
-      return { findings, notes, checked };
+      // Without a comparison, only the documents that do not exist were looked at.
+      return { findings, notes, checked: checked || findings.length };
     },
   },
 
   {
-    name: "gardening falls due after 10 commits that touch code since the log's latest Garden: line (from the first commit if there is none), or when one check reports findings for 3 or more codeToDocs mappings",
+    name: "gardening is due for a document after 10 commits that touch code, or for 3 or more codeToDocs mappings with changed code and findings",
     axioms: "A0, A1, A6",
     level: "aid",
     run: gardenDue,

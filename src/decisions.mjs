@@ -1,7 +1,7 @@
 // The decision table, as every check reads it: its rows, their ids, places, status, landing and the text of each cell.
 import { toString } from "mdast-util-to-string";
 import { visit } from "unist-util-visit";
-import { parseMarkdown, withoutLinkTargets } from "./markdown.mjs";
+import { parseMarkdown, withoutFences, withoutLinkTargets } from "./markdown.mjs";
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -10,6 +10,15 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * on its own still bounds it, as in D-1--D-3.
  */
 export const citing = (number) => `(?<!\\w|\\w-)${number}(?!\\w|-\\w)`;
+
+/** The decision numbers written in a file outside code blocks, as { name, line }; none in a file that citeExempt names. */
+export function citations(p, file) {
+  const { id, citeExempt } = p.profile.decisions;
+  if (new RegExp(citeExempt ?? "^$").test(file)) return [];
+  const text = file.endsWith(".md") ? p.markdown(file).withoutFences : withoutFences(p.read(file));
+  return [...text.matchAll(new RegExp(citing(`${escape(id)}(\\d{1,4})`), "g"))]
+    .map((match) => ({ name: match[0], line: text.slice(0, match.index).split("\n").length }));
+}
 
 // Table padding is spaces and tabs; other white space, such as a no-break space, is part of a cell.
 const unpadded = (text) => text.replace(/^[ \t]+|[ \t]+$/g, "");

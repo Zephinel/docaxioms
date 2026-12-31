@@ -28,12 +28,13 @@ Runs every check and prints one line for each. [Checks](checks.md) explains the 
 docaxioms start [--root <dir>] [--json]
 ```
 
-Shows where the project stands when a session begins: uncommitted changes, the branch, the stage card, the paused and delivered items of the plan, and how much `impact` finds. It changes no file and does not run the check. It also works when `docaxioms.json` cannot be read, and says so.
+Shows where the project stands when a session begins: uncommitted changes, the branch, the stage card, the paused and delivered items of the plan, and how much `impact` finds. When an audit is due, one line names the next documents, or says that there is none to name. It changes no file and does not run the check. It also works when `docaxioms.json` cannot be read, and says so.
 
 ## impact
 
 ```text
 docaxioms impact [--root <dir>] [--base <ref>] [--json]
+docaxioms impact --path <file> [--path <file>...] [--root <dir>] [--json]
 ```
 
 Lists what to review after a change, from the source down, and changes no file. "After a change" in [the guide](../core/GUIDE.md#code-pins-review-aids-and-gardening) says how to work through the list. `--base` names another commit to compare with, in place of the profile's. Renamed headings are still compared with the profile's.
@@ -44,10 +45,12 @@ Lists what to review after a change, from the source down, and changes no file. 
 | Decision changes | New decisions, and rows whose question, decision or status changed |
 | Review now | Passages whose pin is new, or whose pinned code or passage changed |
 | Waiting upstream | Passages to review after the ones that they depend on |
-| Mapped code changed | Documents that did not change, though `codeToDocs` maps them to code that did |
+| Mapped code changed | Documents that did not change, though `codeToDocs` maps them to code that did. Also each document that a mapping names and that does not exist, whether or not code changed |
 | Changed code without a registered dependency | How many changed code files no pin or mapping covers |
 | Pins or links changed without a change in prose | Passages where only the target or hash of a pin, or the target of a link, changed |
 | Last code pin removed | Files that a code pin named at the base and no code pin names now, also when the prose changed with it. A `codeToDocs` mapping can still cover them |
+
+With `--path`, it lists what describes a file, before you change it. It compares nothing, so it needs no change and no base, and it cannot go with `--base`. Give the path from the project's root. Under "Registered" are the passages that pin the file and the documents that `codeToDocs` maps it to. Under "Only mentioned in the file" are the decision numbers written in the file itself, and the paths of documents in a folder, with their lines. In a file that `decisions.citeExempt` names, no decision number is listed, and in one that `codeDocExempt` names, no document path. Nothing checks that a mentioned document describes the file.
 
 ## pin
 
@@ -87,7 +90,7 @@ It needs git and [the base](concepts.md#the-base), and the document and every fi
 docaxioms garden [--root <dir>] [--json]
 ```
 
-Lists the documents to audit: each current description with its size, its number of pins and the code patterns mapped to it, and the stage card. It leaves out what `garden.exempt` names. It audits nothing itself and changes no file. A person or an agent does the audit by [the gardening protocol](../core/GARDEN.md).
+Lists the documents to audit: each current description with its size, its number of pins and the code patterns mapped to it, and the stage card. For each it says when a `Garden:` line of the log last named it. When an audit is due and there are documents to audit, it names at most three to take next and prints the line to add to the log after the audit. It leaves out the descriptions that `garden.exempt` names, but not the stage card. It audits nothing itself and changes no file. A person or an agent does the audit by [the gardening protocol](../core/GARDEN.md).
 
 ## init
 
