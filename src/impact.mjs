@@ -202,9 +202,11 @@ export function lookup(root, profile, paths) {
   }));
   const records = inspectPins(p).filter(({ pin }) => !pin.malformed);
   const settings = p.profile.decisions;
-  const rows = settings && p.isFile(settings.file) ? decisionRows(p) : [];
+  // Without the table, whether a number has a row is not known.
+  const rows = settings && p.isFile(settings.file) ? decisionRows(p) : null;
   return {
     missed: p.missed,
+    decisionsFile: settings?.file ?? null,
     files: [...files].map((file) => ({
       file,
       pins: pinReport(p, records.filter((one) => resolvePinPath(one.file, one.pin.rawPath).path === file))
@@ -212,8 +214,8 @@ export function lookup(root, profile, paths) {
       mappings: (p.profile.codeToDocs ?? []).flatMap((mapping, index) => p.match(mapping.code)(file) ? [{ index, docs: mappedDocs(mapping) }] : []),
       mentions: {
         decisions: [...Map.groupBy(settings ? citations(p, file) : [], (one) => one.name)].map(([id, all]) => {
-          const row = rows.find((one) => one.name === id);
-          return { id, lines: [...new Set(all.map((one) => one.line))], status: row?.statusText ?? null, landing: row?.landing ?? null };
+          const row = rows?.find((one) => one.name === id);
+          return { id, lines: [...new Set(all.map((one) => one.line))], row: rows && Boolean(row), status: row?.statusText || null, landing: row?.landing || null };
         }),
         documents: [...Map.groupBy(pathsInCode(p, undefined, [file]), (one) => one.path)]
           .map(([path, all]) => ({ path, lines: [...new Set(all.map((one) => one.line))] })),
@@ -222,7 +224,7 @@ export function lookup(root, profile, paths) {
   };
 }
 
-export function formatLookup({ missed, files }) {
+export function formatLookup({ missed, decisionsFile, files }) {
   const lines = missed ? [`Not everything was read: ${missed}`, ""] : [];
   for (const { file, pins, mappings, mentions } of files) {
     lines.push(file, "Registered");
@@ -230,11 +232,12 @@ export function formatLookup({ missed, files }) {
     for (const { index, docs } of mappings) lines.push(`  ${docs.join(", ")} by codeToDocs[${index}]`);
     if (!pins.length && !mappings.length) lines.push(`  no pin and no codeToDocs mapping names this file${missed ? ", as far as could be read" : ""}`);
     lines.push("Only mentioned in the file");
-    for (const { id, lines: at, status, landing } of mentions.decisions) {
-      lines.push(`  ${id} (${at.map((line) => `L${line}`).join(", ")}) ${status === null ? "has no row" : `${status}, ${landing ?? "no landing"}`}`);
+    for (const { id, lines: at, row, status, landing } of mentions.decisions) {
+      const said = row === null ? `not looked up: ${decisionsFile} does not exist` : row ? `${status ?? "no status"}, ${landing ?? "no landing"}` : "has no row";
+      lines.push(`  ${id} (${at.map((line) => `L${line}`).join(", ")}) ${said}`);
     }
     for (const { path, lines: at } of mentions.documents) lines.push(`  ${path} (${at.map((line) => `L${line}`).join(", ")})`);
-    if (!mentions.decisions.length && !mentions.documents.length) lines.push("  none");
+    if (!mentions.decisions.length && !mentions.documents.length) lines.push(`  none${missed ? ", as far as could be read" : ""}`);
     lines.push("");
   }
   return lines.join("\n").trimEnd();

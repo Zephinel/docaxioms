@@ -156,7 +156,7 @@ function codeCommits(p, { documents, records, logs, notes }) {
   const edges = new Set(repo && existsSync(edgeFile) ? readFileSync(edgeFile, "utf8").split("\n").filter(Boolean) : []);
   // Without git, when a line was written is not known.
   if (repo) attribute(p, records, head, edges);
-  const invalid = [["codeExtensions"], ["log"], ["core", "dir"], ["ignore"]].flatMap((path) => p.unknown(path)).map(settingName);
+  const invalid = [["codeExtensions"], ["log"], ["core"], ["ignore"], ["garden", "exempt"], ["history", "dir"], ["research"], ["decisions", "file"], ["card", "file"]].flatMap((path) => p.unknown(path)).map(settingName);
   if (invalid.length) return not(`${[...new Set(invalid)].join(", ")} is not valid`);
   const extensions = p.profile.codeExtensions ?? [];
   if (!extensions.length) return not(p.profile.codeExtensions === undefined ? "codeExtensions is not set, so which files are code is not known" : "codeExtensions lists no extension, so no file is code");
@@ -226,7 +226,7 @@ export function gardenDue(p) {
   if (byMapping) findings.push(found("garden-due-mappings", `gardening is due for ${mapped.reported} mappings with changed code and findings; ${then}`, "docaxioms.json"));
   return {
     findings, notes, checked: (counted.note ? 0 : 1) + (mapped?.checked ? 1 : 0),
-    due: due.length > 0 || byMapping, counted: !counted.note && !counted.unknown && Boolean(mappingsKnown), unknown: counted.unknown, batch,
+    due: due.length > 0 || byMapping, counted: !counted.note && !counted.unknown && Boolean(mappingsKnown) && !p.missed, unknown: counted.unknown, batch,
     documents: documents.map(({ file, named, time }) => ({
       file, lastNamed: !named ? (audit.unread ? "unknown, a log could not be read" : "no line names it") : time === Infinity ? "not committed yet" :
         time === -Infinity ? "date unknown" : new Date(time * 1000).toISOString().slice(0, 10),
