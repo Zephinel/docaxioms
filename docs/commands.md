@@ -34,7 +34,7 @@ Shows where the project stands when a session begins: uncommitted changes, the b
 
 ```text
 docaxioms impact [--root <dir>] [--base <ref>] [--json]
-docaxioms impact --path <file>... [--root <dir>] [--json]
+docaxioms impact --path <file> [--path <file>...] [--root <dir>] [--json]
 ```
 
 Lists what to review after a change, from the source down, and changes no file. "After a change" in [the guide](../core/GUIDE.md#code-pins-review-aids-and-gardening) says how to work through the list. `--base` names another commit to compare with, in place of the profile's. Renamed headings are still compared with the profile's.
@@ -50,7 +50,7 @@ Lists what to review after a change, from the source down, and changes no file. 
 | Pins or links changed without a change in prose | Passages where only the target or hash of a pin, or the target of a link, changed |
 | Last code pin removed | Files that a code pin named at the base and no code pin names now, also when the prose changed with it. A `codeToDocs` mapping can still cover them |
 
-With `--path`, it lists what describes a file, before you change it. It compares nothing, so it needs no change and no base, and it cannot go with `--base`. Give the path from the project's root. Under "Registered" are the passages that pin the file and the documents that `codeToDocs` maps it to. Under "Only mentioned in the file" are the decision numbers written in the file itself, and the paths of documents in a folder, with their lines. Nothing checks that a mentioned document describes the file.
+With `--path`, it lists what describes a file, before you change it. It compares nothing, so it needs no change and no base, and it cannot go with `--base`. Give the path from the project's root. Under "Registered" are the passages that pin the file and the documents that `codeToDocs` maps it to. Under "Only mentioned in the file" are the decision numbers written in the file itself, and the paths of documents in a folder, with their lines, as the check reads them: files that `decisions.citeExempt` or `codeDocExempt` exempts show none. Nothing checks that a mentioned document describes the file.
 
 ## pin
 

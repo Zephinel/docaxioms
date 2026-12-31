@@ -3,7 +3,7 @@
 // and codeToDocs mappings so a fresh reader or agent can run a structured fact-check audit.
 import { resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { descriptionDocs, found, lineCount, logFiles, mappedChanges, project, projectPath, settingName, why } from "./project.mjs";
+import { descriptionDocs, found, lineCount, logFiles, mappedChanges, mappedDocs, project, projectPath, settingName, why } from "./project.mjs";
 import { toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo } from "./git.mjs";
 import { parsePinComment } from "./pins.mjs";
@@ -24,7 +24,7 @@ export function gardenManifest(root, profile) {
     const lines = lineCount(text);
     const pins = p.markdown(file).htmlComments.map(parsePinComment).filter((pin) => pin && !pin.malformed);
     const mappedCode = mappings
-      .filter((mapping) => (Array.isArray(mapping.docs) ? mapping.docs : [mapping.docs]).includes(file))
+      .filter((mapping) => mappedDocs(mapping).includes(file))
       .flatMap((mapping) => (Array.isArray(mapping.code) ? mapping.code : [mapping.code]));
     return {
       file,
@@ -117,8 +117,9 @@ export function gardenRecords(p) {
   return { documents: [...documents.values()], records, logs, findings, notes, unread };
 }
 
-// Blame the work tree once per log. Git gives new lines a zero hash; a whole new log has no entry in HEAD.
-function attribute(p, records, head) {
+// Blame the work tree once per log. Git gives new lines a zero hash; a whole new log has no entry in HEAD. At the edge of
+// a shallow clone, blame names the edge for every older line, so when such a line was written is not known.
+function attribute(p, records, head, edges) {
   for (const [file, lines] of records) {
     if (!head || !git(p.root, ["ls-tree", "-z", "HEAD", "--", `:(literal)${file}`]).out) {
       for (const docs of lines.values()) for (const doc of docs) doc.time = Infinity;
@@ -137,7 +138,7 @@ function attribute(p, records, head) {
         if (/^0+$/.test(commit)) doc.time = Infinity;
         else {
           doc.commits.add(commit);
-          doc.time = Math.max(doc.time, Number(line.slice(15)));
+          if (!edges.has(commit)) doc.time = Math.max(doc.time, Number(line.slice(15)));
         }
       }
       lines.delete(number);
@@ -151,8 +152,10 @@ function codeCommits(p, { documents, records, logs, notes }) {
   const not = (because) => ({ note: `${because}, so commits that touch code were not counted; only the codeToDocs mappings decide whether gardening is due` });
   const repo = logs.length && inGitRepo(p.root);
   const head = repo && commitOf(p.root, "HEAD");
+  const edgeFile = repo && resolve(p.root, git(p.root, ["rev-parse", "--git-path", "shallow"]).out.trim());
+  const edges = new Set(repo && existsSync(edgeFile) ? readFileSync(edgeFile, "utf8").split("\n").filter(Boolean) : []);
   // Without git, when a line was written is not known.
-  if (repo) attribute(p, records, head);
+  if (repo) attribute(p, records, head, edges);
   const invalid = [["codeExtensions"], ["log"], ["core", "dir"], ["ignore"]].flatMap((path) => p.unknown(path)).map(settingName);
   if (invalid.length) return not(`${[...new Set(invalid)].join(", ")} is not valid`);
   const extensions = p.profile.codeExtensions ?? [];
@@ -161,9 +164,8 @@ function codeCommits(p, { documents, records, logs, notes }) {
   if (!repo) return not("the project is not in git");
   if (!head) return not("the repository has no commit yet");
   const pathspecs = extensions.map((extension) => `:(glob)**/*${extension.replace(/[*?[\]\\]/g, "\\$&")}`);
-  const edgeFile = git(p.root, ["rev-parse", "--git-path", "shallow"]).out.trim();
-  const edges = new Set(existsSync(resolve(p.root, edgeFile)) ? readFileSync(resolve(p.root, edgeFile), "utf8").split("\n").filter(Boolean) : []);
-  if (edges.size) notes.push("this clone does not hold the whole history: commits past its edge, and the commits at its edge, were not counted");
+  const unknown = edges.size ? "this clone does not hold the whole history: commits past its edge, and the commits at its edge, were not counted" : undefined;
+  if (unknown) notes.push(unknown);
   const code = (file) => !p.inCore(file) && !p.ignoredPath(file) && extensions.some((extension) => file.endsWith(extension));
   const judged = new Map();
   const due = [];
@@ -182,7 +184,7 @@ function codeCommits(p, { documents, records, logs, notes }) {
       if (count >= COMMITS) { due.push(...group); break; }
     }
   }
-  return { due, partly: edges.size > 0 };
+  return { due, unknown };
 }
 
 export function gardenDue(p) {
@@ -194,7 +196,10 @@ export function gardenDue(p) {
     if (audit.unread) throw new Error(audit.unread);
     counted = codeCommits(p, audit);
   }
-  catch (error) { counted = { note: `commits that touch code could not be counted: ${why(error)}` }; }
+  catch (error) {
+    const unknown = `commits that touch code could not be counted: ${why(error)}`;
+    counted = { note: unknown, unknown };
+  }
   if (counted.note) notes.push(counted.note);
   let mapped;
   if (p.unknown(["codeToDocs"]).length) notes.push("codeToDocs is not valid, so how many mappings have findings was not counted");
@@ -203,6 +208,9 @@ export function gardenDue(p) {
     catch (error) { notes.push(`which codeToDocs mappings have findings could not be told: ${why(error)}`); }
   }
   if (mapped && (p.profile.codeToDocs ?? []).length && !mapped.checked) notes.push("no codeToDocs mapping was compared (the codeToDocs check's notes say why), so none counts towards gardening");
+  // Fewer mappings than the threshold cannot make an audit due, compared or not.
+  const mappingsKnown = (p.profile.codeToDocs ?? []).length < MAPPINGS || (mapped && !mapped.reason);
+  if (mapped?.checked && !mappingsKnown) notes.push(`not every codeToDocs mapping could be compared: ${mapped.reason}`);
   const byMapping = mapped?.reported >= MAPPINGS;
   const due = counted.due ?? [];
   const candidates = documents.filter((doc) => due.includes(doc) || (byMapping && mapped.reportedDocs.has(doc.file)));
@@ -218,9 +226,9 @@ export function gardenDue(p) {
   if (byMapping) findings.push(found("garden-due-mappings", `gardening is due for ${mapped.reported} mappings with changed code and findings; ${then}`, "docaxioms.json"));
   return {
     findings, notes, checked: (counted.note ? 0 : 1) + (mapped?.checked ? 1 : 0),
-    due: due.length > 0 || byMapping, counted: !counted.note && !counted.partly, unread: audit.unread, batch,
+    due: due.length > 0 || byMapping, counted: !counted.note && !counted.unknown && Boolean(mappingsKnown), unknown: counted.unknown, batch,
     documents: documents.map(({ file, named, time }) => ({
-      file, lastNamed: !named ? "no line names it" : time === Infinity ? "not committed yet" :
+      file, lastNamed: !named ? (audit.unread ? "unknown, a log could not be read" : "no line names it") : time === Infinity ? "not committed yet" :
         time === -Infinity ? "date unknown" : new Date(time * 1000).toISOString().slice(0, 10),
     })),
   };

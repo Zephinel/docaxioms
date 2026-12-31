@@ -77,8 +77,8 @@ export function start(root, profile, unread = null) {
   }));
   const impact = part({}, of(view.reason, () => impactWithChanges(view.p, changes)));
   const garden = part({}, of(view.reason, () => {
-    const { due, batch, unread } = gardenDue(view.p);
-    return { due, batch, ...(unread && !due && { reason: unread }) };
+    const { due, batch, unknown: reason } = gardenDue(view.p);
+    return { due, batch, ...(reason && !due && { reason }) };
   }));
   return {
     changes,
