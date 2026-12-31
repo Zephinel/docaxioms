@@ -143,7 +143,7 @@ test("each check of its own says how many objects it looked at", async () => {
     "a rule or check that the base's profile turned on is still in docaxioms.json": 0,
     "under balanced or delegated mode, a relaxation the agent records does not come in the change that edits what it lets through": 0,
     "code changed, but the documents mapped to it did not": 1,
-    "gardening falls due after 10 commits that touch code since the log's latest Garden: line (from the first commit if there is none), or when one check reports findings for 3 or more codeToDocs mappings": 1,
+    "gardening is due for a document after 10 commits that touch code, or for 3 or more codeToDocs mappings with changed code and findings": 1,
     "a decision new since the base is named in the log": 0,
     "current descriptions narrate past changes": 3,
     own: undefined,

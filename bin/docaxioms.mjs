@@ -7,7 +7,7 @@ import { check } from "../src/check.mjs";
 import { COMMAND_MAP, completionScript, formatCommandHelp, formatUsage, parseCommand } from "../src/commands.mjs";
 import { exists, project } from "../src/project.mjs";
 import { gardenManifest } from "../src/garden.mjs";
-import { formatImpact, impact } from "../src/impact.mjs";
+import { formatImpact, formatLookup, impact, lookup } from "../src/impact.mjs";
 import { HOOKS, agentHookContent, formatHooksSummary, installHooks, installHooksInteractive, installSelectedHooks, parseAgentSelection } from "../src/hooks.mjs";
 import { checkCommand, init, onboardingGuide, onboardingPrompt, packageVersion, source, update } from "../src/manage.mjs";
 import { onboard } from "../src/onboard.mjs";
@@ -167,11 +167,21 @@ try {
     console.log(`Doc-gardening manifest (${manifest.descriptions.length} K3 description documents):`);
     if (manifest.guidePath) console.log(`Protocol: ${manifest.guidePath}`);
     if (manifest.stageCard) {
-      console.log(`Stage card: ${manifest.stageCard.file} (${manifest.stageCard.lines} lines)`);
+      console.log(`Stage card: ${manifest.stageCard.file} (${manifest.stageCard.lines} lines) — ${manifest.stageCard.lastNamed}`);
     }
     for (const item of manifest.descriptions) {
       const mapping = item.mappedCode.length ? ` | code: ${item.mappedCode.join(", ")}` : "";
-      console.log(`  - ${item.file} (${item.lines} lines, ${item.pins} pins${mapping})`);
+      console.log(`  - ${item.file} (${item.lines} lines, ${item.pins} pins${mapping}) — ${item.lastNamed}`);
+    }
+    for (const note of manifest.notes) console.log(`note ${note}`);
+    for (const finding of manifest.findings) if (finding.code === "garden-line-unread") console.log(finding.message);
+    if (!manifest.due) console.log("Nothing is due.");
+    else if (!manifest.batch.length) console.log("Gardening is due, but no listed document exists for those mappings.");
+    else {
+      const paths = JSON.stringify(manifest.batch);
+      console.log(`Next batch: ${paths}`);
+      console.log("Fill in and add this line to the log only after the audit:");
+      console.log(`Garden: ${paths}; <number> findings; by <who>`);
     }
     process.exit(0);
   }
@@ -183,7 +193,7 @@ try {
       process.exit(0);
     }
     const root = resolve(values.root ?? ".");
-    const { replaced, failing, pending, recorded, notes, inferred, governance, suggestions, suggestedProfile, enabled, askFirst, changedChecks } = await onboard(root, loadProfile(root));
+    const { replaced, failing, pending, recorded, notes, inferred, governance, suggestions, suggestedProfile, enabled, askFirst, changedChecks, coverage } = await onboard(root, loadProfile(root));
     // First, what init replaced: a record that was cut short shows here and in the diff, nowhere else.
     const where = ({ from, to, archive, state }) => `${from} (${{ here: `still at ${to}`, retired: `retired to ${archive}`, unread: `at ${archive}, unread`, gone: `${to} is gone` }[state]})`;
     console.log(`replaced at init: ${replaced === null ? "unknown (see the FAIL lines)" : replaced ? replaced.map(where).join(", ") || "nothing" : "no record"}`);
@@ -248,6 +258,10 @@ try {
     console.log(failing.length
       ? `${failing.length} to fix before mechanical acceptance passes`
       : "mechanical acceptance passed; whether what was moved is still right is for the owner to spot-check");
+    if (coverage) {
+      console.log(`${coverage.unwired} of ${coverage.descriptions} descriptions have no pin and no codeToDocs mapping.`);
+      console.log(`${coverage.unnamed} of ${coverage.documents} documents have no Garden: line that names them.`);
+    }
     process.exit(failing.length ? 1 : 0);
   }
 
@@ -365,9 +379,11 @@ try {
     else console.log(formatStart(report));
   } else if (command === "impact") {
     const root = resolve(values.root);
-    const report = impact(root, loadProfile(root), { base: values.base });
+    const byPath = values.path.length > 0;
+    if (byPath && values.base !== undefined) throw new Error("--path compares nothing, so it cannot go with --base");
+    const report = byPath ? lookup(root, loadProfile(root), values.path) : impact(root, loadProfile(root), { base: values.base });
     if (values.json) await writeStdout(`${JSON.stringify(report, null, 2)}\n`);
-    else console.log(formatImpact(report));
+    else console.log(byPath ? formatLookup(report) : formatImpact(report));
   }
 } catch (error) {
   console.error(error.message);

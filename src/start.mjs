@@ -1,11 +1,12 @@
 import { toString } from "mdast-util-to-string";
 import { visit } from "unist-util-visit";
 import { findBase } from "./baseline.mjs";
-import { lineCount, openItems, projectFiles } from "./project.mjs";
+import { lineCount, openItems, project, projectFiles } from "./project.mjs";
 import { toLf } from "./eol.mjs";
 import { commitOf, git, inGitRepo, uncommitted } from "./git.mjs";
 import { impactWithChanges } from "./impact.mjs";
-import { invalidSettings, usableProfile } from "./profile.mjs";
+import { gardenDue } from "./garden.mjs";
+import { invalidSettings, refuseInvalid, usableProfile } from "./profile.mjs";
 
 const notLookedAt = "Only the current working tree in this project folder was checked. Stashes, other work trees and branches were not inspected. docaxioms check was not run.";
 
@@ -70,7 +71,15 @@ export function start(root, profile, unread = null) {
   };
   const of = (reason, read) => () => reason ? { reason } : read();
   const changes = part({ checked: false, items: [] }, () => uncommitted(root));
-  const impact = part({}, of(why, () => impactWithChanges(root, profile, changes)));
+  const view = part({}, of(why, () => {
+    refuseInvalid(profile);
+    return { p: project(root, profile) };
+  }));
+  const impact = part({}, of(view.reason, () => impactWithChanges(view.p, changes)));
+  const garden = part({}, of(view.reason, () => {
+    const { due, batch } = gardenDue(view.p);
+    return { due, batch };
+  }));
   return {
     changes,
     background: part({}, () => background(root, settings, impact.header, unknown("history.base"))),
@@ -79,6 +88,7 @@ export function start(root, profile, unread = null) {
     plan: part({ file: research?.items ?? null, reason: null, paused: [], delivered: [] },
       of(unknown("research"), () => research ? readPlan(files, research) : { reason: "research.items is not set" })),
     impact,
+    garden,
     notLookedAt,
   };
 }
@@ -107,7 +117,9 @@ function impactLines({ header, renames, pins, decisions, mappings, unregistered,
     if (!column.compared) skip(name, column.reason);
   }
   count("Waiting upstream", pins.filter((one) => one.waits.length).length);
-  count("Mapped code changed", mappings.findings.length);
+  const missing = mappings.findings.filter((one) => one.code === "mapped-doc-missing").length;
+  count("Mapped code changed", mappings.findings.length - missing);
+  count("Missing mapped documents", missing);
   if (header.missed) skip("Waiting upstream", header.missed);
   if (mappings.reason && !mappings.baseOnly) skip("Mapped code changed", mappings.reason);
   for (const one of header.mappingBases) if (!one.base) skip(`codeToDocs[${one.index}]`, one.degraded);
@@ -122,7 +134,7 @@ function impactLines({ header, renames, pins, decisions, mappings, unregistered,
 
 const pathText = (path) => /[\x00-\x1f]/.test(path) ? JSON.stringify(path) : path;
 
-export function formatStart({ changes, background, card, plan, impact, notLookedAt }) {
+export function formatStart({ changes, background, card, plan, impact, garden, notLookedAt }) {
   const lines = [];
   if (changes.items.length) {
     lines.push(`Check uncommitted changes first: ${changes.items.length}`);
@@ -150,5 +162,6 @@ export function formatStart({ changes, background, card, plan, impact, notLooked
     lines.push(`${name}:${items.length ? "" : " none"}`);
     for (const { line, text } of items) lines.push(`${plan.file}:${line} ${text}`);
   }
+  if (garden.due) lines.push("", `Gardening is due. Next batch: ${garden.batch.length ? JSON.stringify(garden.batch) : "no listed document exists"}. See docaxioms garden`);
   return [...lines, "", ...impactLines(impact), "", notLookedAt].join("\n");
 }

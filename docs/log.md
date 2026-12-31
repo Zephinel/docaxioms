@@ -32,3 +32,7 @@ Dated record of releases and repository milestones for `docaxioms` (unshipped). 
 - Audit of the descriptions against the code, prompted by the owner's question about the opening of `docs/concepts.md`. All 18 findings are corrected. Two needed code: `check --json` keeps what a project's own checks print off stdout, and under balanced and delegated the wiring messages no longer offer `garden.exempt`, which a floor forbids. Not changed: the preface of the axioms, whose "has nothing else" reads as if code were no source either.
 - Garden: descriptions, templates, the two diagrams and the release skill; 18 findings; by the agent and a second reader, both read-only
 - `0.1.0-alpha.7` published to npm on 2026-12-26 (`2026-12-26T23:44:27.860Z`) under tag `alpha` (PRs #87, #88, #90), tagged `v0.1.0-alpha.7` with GitHub pre-release; `latest` remained on `0.1.0-alpha.6`.
+
+## 2026-12-31
+
+- Rules from two articles on large projects built with agents, discussed by four agents and decided by the owner: audits in batches, counted per document (AD-51); five sentences in the guide and the garden page (AD-52); `impact --path` (AD-53); two reports not built (AD-54). WebReader is the first real project (AD-55). A `codeToDocs` target that does not exist is now reported also when no code changed.

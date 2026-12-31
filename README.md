@@ -77,7 +77,7 @@ Outside `direct`, `check` fails until a decision of yours records the mode. In e
 |---|---|
 | `check` | Runs every gate and review aid |
 | `start` | Shows uncommitted changes, the stage card and what to review |
-| `impact` | Lists passages to review after a change, from upstream down |
+| `impact` | Lists passages to review after a change, from upstream down. With `--path <file>`, lists what describes a file before you change it |
 | `pin` | Lists, fills in, relocates and refreshes code and anchor pins |
 | `retire` | Moves an outdated document to history, after a preview |
 | `garden` | Lists descriptions to audit against the code |

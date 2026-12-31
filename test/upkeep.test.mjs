@@ -13,7 +13,7 @@ import { check } from "../src/check.mjs";
 import { mappedChanges } from "../src/project.mjs";
 import { onboard } from "../src/onboard.mjs";
 
-const GARDEN = "gardening falls due after 10 commits that touch code since the log's latest Garden: line (from the first commit if there is none), or when one check reports findings for 3 or more codeToDocs mappings";
+const GARDEN = "gardening is due for a document after 10 commits that touch code, or for 3 or more codeToDocs mappings with changed code and findings";
 const LOGGED = "a decision new since the base is named in the log";
 const GUIDE = "# Guide\n";
 const BIN = new URL("../bin/docaxioms.mjs", import.meta.url).pathname;
@@ -253,16 +253,16 @@ const counted = (out) => {
 };
 const put2 = (root, file, text) => writeFileSync(join(root, file), text);
 const logged = (root, line) => writeFileSync(join(root, "docs/log.md"), `${readFileSync(join(root, "docs/log.md"), "utf8")}\n## 2026-12-10\n\n${line}\n`);
-const AUDIT = "- Garden: descriptions and the stage card; 1 findings; by the owner";
+const AUDIT = '- Garden: ["README.md","docs/a.md","docs/design.md","CURRENT.md"]; 1 finding; by the owner';
 
-test("gardening is due after 10 commits that touch code, counted since the log's latest Garden: line", async () => {
+test("gardening is due after 10 commits that touch code, counted for each named document", async () => {
   // Without a Garden: line, from the first commit on, which touches code too: 1 and 8 are not due, 1 and 9 are.
   let out = await run(({ commits }) => commits(8));
   counted(out);
   assert.equal(out.garden.level, "aid");
   out = await run(({ commits }) => commits(9));
   assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
-  assert.match(out.garden.messages[0], /since the first commit \(the logs hold no Garden: line\): gardening is due/);
+  assert.match(out.garden.messages[0], /4 of 4 documents.*no Garden: line names 4/);
   // A Garden: line after 5 commits: 9 more are not due, 10 are.
   const audited = (more) => ({ git, commits, root }) => {
     commits(5);
@@ -274,9 +274,9 @@ test("gardening is due after 10 commits that touch code, counted since the log's
   counted(out);
   out = await run(audited(10));
   assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
-  assert.match(out.garden.messages[0], /since the commits that wrote the Garden: lines the logs hold \([0-9a-f]{12}\)/);
+  assert.match(out.garden.messages[0], /4 of 4 documents.*no Garden: line names 0/);
   // A Garden: line not committed yet: the audit is now.
-  out = await run(({ commits, root }) => { commits(12); logged(root, "Garden: all; 0 findings; by the owner"); });
+  out = await run(({ commits, root }) => { commits(12); logged(root, AUDIT.slice(2)); });
   counted(out);
   // In a log that HEAD does not have yet.
   out = await run(({ commits, root }) => { commits(12); writeFileSync(join(root, "docs/log2.md"), `# Log 2\n\n${AUDIT}\n`); },
@@ -304,7 +304,7 @@ test("a Garden: line taken out of the log is not an audit: counting goes back to
     git("commit", "-qam", "garden 1");
     commits(5);
     const before = readFileSync(join(root, "docs/log.md"), "utf8");
-    logged(root, "- Garden: again; 0 findings; by the owner");
+    logged(root, AUDIT.replace("owner", "agent"));
     git("commit", "-qam", "garden 2");
     commits(5);
     writeFileSync(join(root, "docs/log.md"), before);
@@ -315,7 +315,7 @@ test("a Garden: line taken out of the log is not an audit: counting goes back to
 
 test("of several logs, the latest Garden: line counts, in whichever log and in either order", async () => {
   const README = { "README.md": `${FILES["README.md"]}[l2](docs/log2.md)\n` };
-  const audit = (root, file) => writeFileSync(join(root, file), `${existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "# Log 2\n"}\n## 2026-12-11\n\n- Garden: in ${file}; 0 findings; by the owner\n`);
+  const audit = (root, file) => writeFileSync(join(root, file), `${existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "# Log 2\n"}\n## 2026-12-11\n\n${AUDIT}\n`);
   // An audit in one log, 5 commits, an audit in the other, then `more`: the later audit in either log, listed either way.
   const two = (first, second, more) => ({ git, commits, root }) => {
     audit(root, first);
@@ -534,4 +534,72 @@ test("blame numbers the log's lines as the file has them, whatever text conversi
 test("the guide says that onboard prints the questions once, and only notes them without a base", () => {
   const guide = readFileSync(new URL("../core/GUIDE.md", import.meta.url), "utf8");
   assert.match(guide, /In the change where balanced or delegated mode takes effect, `docaxioms onboard` prints these questions once, as the entry asks them\. Without a base it cannot tell which change that is, and only notes where the questions are\./);
+});
+
+const command = (root, name, ...args) => execFileSync(process.execPath, [BIN, name, "--root", root, ...args], { encoding: "utf8" });
+const json = (root, name) => JSON.parse(command(root, name, "--json"));
+
+test("missing targets are grouped even without changes or a base; only changed mappings count", async () => {
+  const codeToDocs = Array.from({ length: 3 }, () => ({ code: "src/**", docs: ["gone.md", "docs/a.md"] }));
+  const base = { ...PROFILE, codeToDocs };
+  for (const git of [false, true]) {
+    const out = await run(({ root }) => {
+      const { findings } = json(root, "impact").mappings;
+      assert.deepEqual(findings.map((one) => one.code), ["mapped-doc-missing"]);
+      assert.match(findings[0].message, /gone.md.*codeToDocs\[0\].*codeToDocs\[1\].*codeToDocs\[2\]/);
+    }, { base, git });
+    assert.deepEqual(out.garden.codes, []);
+  }
+  const out = await run(({ root, put }) => {
+    put("src/a.mjs", "2");
+    put("docs/a.md", "# B");
+    assert.deepEqual(json(root, "garden").batch, ["docs/a.md"]);
+    assert.deepEqual(json(root, "start").garden.batch, ["docs/a.md"]);
+  }, { base });
+  assert.deepEqual(out.garden.codes, ["garden-due-mappings"]);
+});
+
+test("unreadable arrays and tails are located even outside git; old records do not reset counts", async () => {
+  const bad = ["[", "[]", '[""]', "[1]", '["../x"]', '["/x"]', '["a","a/../../x"]'];
+  const lines = [...bad.map((one) => one + "; 1 finding; by me"), '["a"]; -1 findings; by me', '["a"]; 1.1 findings; by me', '["a"]; 1 finding; by '];
+  const out = await run(({ put }) => put("docs/log.md", lines.map((one) => "1) Garden: " + one).join("\n")), { git: false });
+  assert.deepEqual(out.garden.codes, lines.map(() => "garden-line-unread"));
+  out.garden.messages.forEach((message, i) => assert.ok(message.startsWith("docs/log.md:" + (i + 1) + ": ")));
+  const old = await run(({ commits, root }) => { commits(9); logged(root, "Garden: all"); });
+  assert.deepEqual(old.garden.codes, ["garden-due-commits"]);
+  assert.match(old.garden.notes.join(), /older Garden: lines do not name their documents/);
+});
+
+test("a batch resets only the paths named, with the same next three in check, garden and start", async () => {
+  const odd = "docs/a, ;[] b.md";
+  const batch = ["docs/design.md", "README.md", "docs/a.md"];
+  const out = await run(({ root, commits }) => {
+    commits(9);
+    logged(root, '+ Garden: ["CURRENT.md","docs/a, ;[] b.md","retired.md"]; 1 finding; by the owner');
+    const manifest = json(root, "garden");
+    assert.equal(manifest.stageCard.lastNamed, "not committed yet");
+    assert.equal(manifest.descriptions.find((one) => one.file === odd).lastNamed, "not committed yet");
+    assert.deepEqual(manifest.batch, batch);
+    assert.deepEqual(json(root, "start").garden.batch, batch);
+    assert.match(command(root, "start"), /^Gardening is due.*docs\/design.md.*docaxioms garden$/m);
+    assert.match(command(root, "garden"), /after the audit.*\nGarden: \["docs\/design.md","README.md","docs\/a.md"\]; <number> findings; by <who>\n$/);
+  }, { files: { [odd]: "# odd", "z.md": "# Z" }, base: { ...PROFILE, codeToDocs: [{ code: "src/**", docs: "docs/design.md" }] }, cli: true });
+  assert.deepEqual(out.garden.codes, ["garden-due-commits"]);
+  assert.match(out.garden.messages[0], /4 of 6 documents.*no Garden: line names 4.*docs\/design.md.*README.md.*docs\/a.md/);
+  assert.match(out.printed, /3 of 4 descriptions.*no pin.*codeToDocs.*\n.*4 of 6 documents.*Garden:/);
+});
+
+test("garden dates committed records, offers nothing early and orders the next batch", async () => {
+  await run(({ root, git, commits }) => {
+    logged(root, 'Garden: ["docs/design.md"]; 0 findings; by me');
+    git("commit", "-qam", "first");
+    assert.match(command(root, "garden"), /docs\/design.md.*\d{4}-\d\d-\d\d/);
+    assert.match(command(root, "garden"), /Nothing is due/);
+    assert.doesNotMatch(command(root, "start"), /docaxioms garden/);
+    logged(root, 'Garden: ["README.md","CURRENT.md"]; 0 findings; by me');
+    git("commit", "--date=2030-01-01T00:00:00Z", "-qam", "second");
+    commits(10);
+    // Unnamed first, then the one whose mapped code changed, then the oldest record.
+    assert.deepEqual(json(root, "garden").batch, ["docs/a.md", "README.md", "docs/design.md"]);
+  }, { base: { ...PROFILE, codeToDocs: [{ code: "src/**", docs: "README.md" }] } });
 });

@@ -353,4 +353,10 @@ For another agent that can run a command when a session starts and read what it 
 
 No check looks for agent hooks, and docaxioms never edits a person's own configuration such as dsh's profile. The lines in the entry stay, because a hook can fail without the agent being told.
 
-To audit what descriptions say, run `npx --no-install docaxioms garden` for the list, and follow `GARDEN.md`. (A6)
+### Audit the first document
+
+Nothing so far compared a description with the code. `onboard` ends with how many descriptions nothing ties to code, and how many documents no `Garden:` line names. Neither number fails. Audit one document now, so that the next session has an example (A3, A6):
+
+1. Run `npx --no-install docaxioms garden`, and take one document from its list. It names the next ones only when an audit is due.
+2. Follow `GARDEN.md` for that document. Under direct, ask the owner first.
+3. If it depends on code, tie it to that code, as step 6 of `GARDEN.md` says. If it does not, leave it.
