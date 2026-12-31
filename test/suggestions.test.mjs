@@ -219,11 +219,11 @@ inProject("each step names what it reads: an invalid one stops only the steps th
   const cases = [
     ["commands", (p) => { p.commands = 5; }, ["suggested npm commands", "suggested make commands", "enabled beyond the template"]],
     ["pathPrefixes", (p) => { p.pathPrefixes = 5; }, ["suggested pathPrefixes", "enabled beyond the template"]],
-    ["entries", (p) => { p.entries = 5; }, ["suggested entries", "suggested wiring"]],
+    ["entries", (p) => { p.entries = 5; }, ["suggested entries", "suggested wiring", "document counts"]],
     ["history.base", (p) => { p.history.base = 5; }, ["suggested base"]],
-    ["ignore", (p) => { p.ignore = 5; }, ["suggested codeExtensions", "suggested npm commands", "suggested make commands", "suggested pathPrefixes", "suggested entries", "suggested wiring", "links to replaced paths"]],
-    ["log", (p) => { p.log = 5; }, ["suggested wiring", "links to replaced paths"]],
-    ["garden", (p) => { p.garden.exempt = 5; }, ["suggested wiring", "enabled beyond the template"]],
+    ["ignore", (p) => { p.ignore = 5; }, ["suggested codeExtensions", "suggested npm commands", "suggested make commands", "suggested pathPrefixes", "suggested entries", "suggested wiring", "document counts", "links to replaced paths"]],
+    ["log", (p) => { p.log = 5; }, ["suggested wiring", "document counts", "links to replaced paths"]],
+    ["garden", (p) => { p.garden.exempt = 5; }, ["suggested wiring", "document counts", "enabled beyond the template"]],
     ["pathExempt", (p) => { p.pathExempt = "("; }, ["suggested wiring"]],
     ["init.docs", (p) => { p.init.docs = 5; }, ["links to replaced paths", "enabled beyond the template"]],
   ];
@@ -370,7 +370,7 @@ inProject("without core.dir the steps that leave out the core say so, and the co
   out = await run();
   for (const code of ["suggest-path-prefixes", "suggest-code-extensions", "suggest-entries", "link-to-replaced"]) assert.deepEqual(said(out, code), [], code);
   const stopped = out.notes.filter((one) => one.includes("sets no core.dir")).map((one) => one.split(":")[0]).sort();
-  assert.deepEqual(stopped, ["links to replaced paths", "suggested codeExtensions", "suggested entries", "suggested pathPrefixes", "suggested wiring"]);
+  assert.deepEqual(stopped, ["document counts", "links to replaced paths", "suggested codeExtensions", "suggested entries", "suggested pathPrefixes", "suggested wiring"]);
 });
 
 inProject("a renamed file that is gone, or retired where the check does not read it, is still a path to check links to", async ({ root, at, write, run }) => {

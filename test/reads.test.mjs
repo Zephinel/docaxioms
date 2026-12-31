@@ -498,7 +498,7 @@ test("one readable log keeps the findings but cannot prove what both logs say", 
   const rows = "# Decisions\n\n| # | Decision |\n|---|---|\n| D-1 | one |\n";
   put("docaxioms.json", JSON.stringify({ ...PROFILE, decisions: { file: "d.md", id: "D-" }, log: ["log.md", "far/log.md"] }));
   put("d.md", rows);
-  put("log.md", "# Log\n\n- Garden: first\n");
+  put("log.md", "# Log\n\n- Garden: [\"a.md\"]; 1 finding; by me\n");
   git("add", "-A");
   git("commit", "-qm", "logs");
   for (let n = 0; n < 10; n++) {
@@ -506,7 +506,7 @@ test("one readable log keeps the findings but cannot prove what both logs say", 
     git("commit", "-qam", String(n));
   }
   put("d.md", rows + "| D-2 | two |\n");
-  put("far/log.md", "- D-2\n- Garden: last\n");
+  put("far/log.md", "- D-2\n- Garden: [\"a.md\"]; 0 findings; by me\n");
   const findings = () => JSON.parse(run("check", "--json").stdout).flatMap((one) => one.findings)
     .filter((one) => ["decision-not-logged", "garden-due-commits"].includes(one.code)).map((one) => one.message).join("\n");
   assert.equal(findings(), "");
@@ -514,9 +514,9 @@ test("one readable log keeps the findings but cannot prove what both logs say", 
   try {
     const text = findings();
     assert.match(text, /D-2.*no log names it, as far as could be read .*far/);
-    assert.match(text, /since the commits .*as far as could be read .*far/);
+    assert.match(text, /no Garden: line names 0.*as far as could be read .*far/);
     put("log.md", "# Log\n");
-    assert.match(findings(), /the logs hold no Garden: line, as far as could be read .*far/);
+    assert.match(findings(), /no Garden: line names 1.*as far as could be read .*far/);
   } finally { chmodSync(join(root, "far"), 0o755); }
 });
 

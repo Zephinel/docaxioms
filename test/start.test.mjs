@@ -52,7 +52,7 @@ test("uncommitted work comes first even when another item is paused", (t) => {
   assert.equal(output("--json"), json);
   assert.deepEqual(before(), snapshot);
   const result = JSON.parse(json);
-  assert.deepEqual(Object.keys(result), ["changes", "background", "card", "plan", "impact", "notLookedAt"]);
+  assert.deepEqual(Object.keys(result), ["changes", "background", "card", "plan", "impact", "garden", "notLookedAt"]);
   assert.deepEqual(result.changes, { checked: true, reason: null, items: [{ path: "b", status: " M" }] });
   assert.deepEqual(result.impact, JSON.parse(JSON.stringify(api.impact(root, profile))));
   assert.deepEqual(result.card, { file: "now.md", text: readFileSync(join(root, "now.md"), "utf8"), truncated: false, reason: null });
@@ -187,6 +187,8 @@ test("impact and status failures leave readable documents", (t) => {
   const result = report();
   assert.match(result.impact.reason, /git/);
   assert.ok(result.changes.reason);
+  assert.ok(result.garden.reason);
+  assert.doesNotMatch(output(), /docaxioms garden/);
   assert.equal(result.card.text, "stage");
   assert.equal(result.plan.paused.length, 1);
   assert.match(output(), /stage[\s\S]*Impact.*git/);
@@ -238,7 +240,7 @@ test("what could not be compared is never shown as nothing", (t) => {
   // A mapping without a base is named, beside the findings of the others.
   put("docaxioms.json", JSON.stringify({ ...profile, codeToDocs: [{ code: "*.js", docs: "now.md" }, { code: "*.ts", docs: "now.md", base: "nope" }] }));
   put("x.js", "1");
-  assert.match(output(), /Mapped code changed: 1\n[\s\S]*codeToDocs\[1\] not compared: base "nope"/);
+  assert.match(output(), /Missing mapped documents: 1\n[\s\S]*codeToDocs\[1\] not compared: base "nope"/);
   // A project in a folder that the repository around it ignores is not part of that repository.
   put(".gitignore", "scratch/");
   put("scratch/docaxioms.json", "{}");
