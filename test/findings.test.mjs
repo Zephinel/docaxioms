@@ -164,10 +164,10 @@ test("a pinned commit that nothing was compared with is not counted as looked at
 
 test("a check that reports something says it looked at something", async () => {
   const results = await run(
-    { "README.md": "# p\n", "adr.md": "| ADR-1 | a |\n| ADR-1 | b |\n", "x/gone/a": "a" },
-    { entries: ["README.md"], core: { version: "0.0.0" }, decisions: { file: "adr.md", id: "ADR-", citeExempt: "." }, gonePaths: ["x/gone/"] },
+    { "README.md": "# p\n", "adr.md": "| ADR-1 | a |\n| ADR-1 | b |\n", "x/gone/a": "a", "log.md": "Garden: [bad]\n" },
+    { entries: ["README.md"], core: { version: "0.0.0" }, decisions: { file: "adr.md", id: "ADR-", citeExempt: "." }, gonePaths: ["x/gone/"], log: "log.md", codeToDocs: [{ code: "x/**", docs: "gone.md" }] },
   );
-  for (const name of ["core files", "decision numbers", "paths named"]) {
+  for (const name of ["core files", "decision numbers", "paths named", "code changed", "gardening is due"]) {
     const one = results.find((result) => result.name.startsWith(name));
     assert.ok(one.findings.length && one.checked > 0, `${name}: ${one.findings.length} findings, ${one.checked} looked at`);
   }

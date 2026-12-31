@@ -276,6 +276,14 @@ test("--path lists what describes a file, without a change or a base, and keeps 
   assert.match(run("--path", "free.js").stderr, /codeToDocs\[0\]\.docs is required/);
 });
 
+test("--path finds a document that the file names from its own folder", (t) => {
+  const { report } = fixture(t, { codeExtensions: [".js"] }, {
+    "doc/b.md": "# B\n", "x.js": "// ./doc/b.md\n", "src/y.js": "// ../doc/b.md\n// ../none/b.md\n",
+  });
+  const { files } = report("--path", "x.js", "--path", "src/y.js");
+  assert.deepEqual(files.map((one) => one.mentions.documents), [[{ path: "./doc/b.md", lines: [1] }], [{ path: "../doc/b.md", lines: [1] }]]);
+});
+
 test("--path tells a row without a status or landing from no row, and says when the table or a folder was not read", { skip: process.platform === "win32" || process.getuid?.() === 0 }, (t) => {
   const { root, put, output } = fixture(t, { decisions: { ...decisions, landedSection: "## Now" }, codeExtensions: [".js"] }, {
     "d.md": `# D\n\n| Id | Asked | Decided |\n|---|---|---|\n| D-1 | a | b |\n\n## Now\n\n| Id | Asked | Decided | Status | Landing |\n|---|---|---|---|---|\n| D-2 | a | b | active |  |\n`,

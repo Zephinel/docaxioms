@@ -225,10 +225,10 @@ export function gardenDue(p) {
   }
   if (byMapping) findings.push(found("garden-due-mappings", `gardening is due for ${mapped.reported} mappings with changed code and findings; ${then}`, "docaxioms.json"));
   return {
-    findings, notes, checked: (counted.note ? 0 : 1) + (mapped?.checked ? 1 : 0),
+    findings, notes, checked: (counted.note ? 0 : 1) + (mapped?.checked ? 1 : 0) || findings.length,
     due: due.length > 0 || byMapping, counted: !counted.note && !counted.unknown && Boolean(mappingsKnown) && !p.missed, unknown: counted.unknown ?? (p.missed ? `not everything was read: ${p.missed}` : undefined), batch,
     documents: documents.map(({ file, named, time }) => ({
-      file, lastNamed: !named ? (audit.unread ? "unknown, a log could not be read" : "no line names it") : time === Infinity ? "not committed yet" :
+      file, lastNamed: !named ? (audit.unread ? "unknown, a log could not be read" : p.missed ? "unknown, not everything was read" : "no line names it") : time === Infinity ? "not committed yet" :
         time === -Infinity ? "date unknown" : new Date(time * 1000).toISOString().slice(0, 10),
     })),
   };
