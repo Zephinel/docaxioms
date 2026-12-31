@@ -162,6 +162,7 @@ export function formatStart({ changes, background, card, plan, impact, garden, n
     lines.push(`${name}:${items.length ? "" : " none"}`);
     for (const { line, text } of items) lines.push(`${plan.file}:${line} ${text}`);
   }
+  if (garden.reason && garden.reason !== impact.reason) lines.push("", `Whether gardening is due is unknown: ${garden.reason}`);
   if (garden.due) lines.push("", `Gardening is due. Next batch: ${garden.batch.length ? JSON.stringify(garden.batch) : "no listed document exists"}. See docaxioms garden`);
   return [...lines, "", ...impactLines(impact), "", notLookedAt].join("\n");
 }

@@ -597,9 +597,23 @@ test("garden dates committed records, offers nothing early and orders the next b
     assert.match(command(root, "garden"), /Nothing is due/);
     assert.doesNotMatch(command(root, "start"), /docaxioms garden/);
     logged(root, 'Garden: ["README.md","CURRENT.md"]; 0 findings; by me');
-    git("commit", "--date=2030-01-01T00:00:00Z", "-qam", "second");
+    process.env.GIT_COMMITTER_DATE = "2030-01-01T00:00:00Z";
+    try { git("commit", "-qam", "second"); } finally { delete process.env.GIT_COMMITTER_DATE; }
     commits(10);
     // Unnamed first, then the one whose mapped code changed, then the oldest record.
     assert.deepEqual(json(root, "garden").batch, ["docs/a.md", "README.md", "docs/design.md"]);
   }, { base: { ...PROFILE, codeToDocs: [{ code: "src/**", docs: "README.md" }] } });
+});
+
+test("documents due by their mappings are candidates beside those due by commits", async () => {
+  const codeToDocs = ["a", "b", "c"].map((name) => ({ code: `src/${name}.mjs`, docs: "docs/design.md" }));
+  await run(({ root, put, git, commits }) => {
+    commits(10);
+    logged(root, AUDIT.replace('"docs/a.md",', ""));
+    git("commit", "-qam", "audit");
+    for (const name of ["a", "b", "c"]) put(`src/${name}.mjs`, "changed");
+    const { batch, findings } = json(root, "garden");
+    assert.deepEqual(findings.map((one) => one.code), ["garden-due-commits", "garden-due-mappings"]);
+    assert.deepEqual(batch, ["docs/a.md", "docs/design.md"]);
+  }, { base: { ...PROFILE, codeToDocs } });
 });
