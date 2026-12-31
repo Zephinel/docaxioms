@@ -41,7 +41,7 @@ A check is a **gate** when it tests the property itself and is precise. Otherwis
 | anchor pins form no cycles | aid | Passages that pin one another in a circle |
 | code and descriptions are wired: code extensions are set, and each description has a pin or a codeToDocs mapping | aid | A description without a pin or a mapping, or source files while `codeExtensions` is empty |
 | code changed, but the documents mapped to it did not | aid | A mapped document to read again. Key: `codeToDocs` |
-| gardening falls due after 10 commits that touch code since the log's latest Garden: line (from the first commit if there is none), or when one check reports findings for 3 or more codeToDocs mappings | aid | That [an audit](../core/GARDEN.md) is due. Counting commits needs `log` and `codeExtensions` |
+| gardening is due for a document after 10 commits that touch code, or for 3 or more codeToDocs mappings with changed code and findings | aid | That [an audit](../core/GARDEN.md) is due. Counting commits needs `log` and `codeExtensions` |
 | current descriptions narrate past changes | aid | Phrases about the past that the project lists. Key: `evolutionary` |
 
 ## Decisions

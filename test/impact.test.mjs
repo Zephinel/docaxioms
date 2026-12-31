@@ -240,3 +240,38 @@ test("a document that is no longer current takes its code pins with it, though i
   configure({ history, ignore: ["x"] });
   assert.deepEqual(report().lastPinRemoved, { compared: true, items: [{ file: "a.js", exists: true }, { file: "b.js", exists: true }] });
 });
+
+test("--path lists what describes a file, without a change or a base, and keeps mentions apart", (t) => {
+  const profile = { decisions: { ...decisions, citeExempt: "^exempt" }, codeExtensions: [".js"], codeToDocs: [{ code: "other/**", docs: "a.md" }, { code: "src/**", docs: ["doc/b.md", "a.md"] }] };
+  const { root, put, run, output, report } = fixture(t, profile, {
+    "d.md": decision, "doc/b.md": "# B\n",
+    "a.md": `# A\n\n## Part\n\n${pin("src/x.js#L1-L2@7692c3ad")}\n`,
+    "src/x.js": "// D-1, D-9 and MD-1\n// D-1: see doc/b.md\n// D-1 doc/gone.md\n", "src/y.js": "1", "exempt.js": "// D-1\n", "free.js": "1",
+  });
+  rmSync(join(root, ".git"), { recursive: true, force: true });
+  const { files, missed } = report("--path", "src/x.js", "--path", "./src/x.js", "--path", "free.js");
+  assert.equal(missed, null);
+  assert.deepEqual(files.map((one) => one.file), ["src/x.js", "free.js"]);
+  const [x, free] = files;
+  assert.deepEqual(x.pins.map(({ file, line, target, status, passage }) => [file, line, target, status, passage.anchor]), [["a.md", 5, "src/x.js#L1-L2", "changed", "part"]]);
+  assert.deepEqual(x.mappings, [{ index: 1, docs: ["doc/b.md", "a.md"] }]);
+  assert.deepEqual(x.mentions, {
+    decisions: [{ id: "D-1", lines: [1, 2, 3], status: "active", landing: "[here](a.md)" }, { id: "D-9", lines: [1], status: null, landing: null }],
+    documents: [{ path: "doc/b.md", lines: [2] }, { path: "doc/gone.md", lines: [3] }],
+  });
+  assert.deepEqual([free.pins, free.mappings, free.mentions], [[], [], { decisions: [], documents: [] }]);
+  assert.deepEqual(report("--path", "exempt.js").files[0].mentions.decisions, []);
+  assert.equal(output("--path", "src/x.js"), [
+    "src/x.js", "Registered", "  a.md:5 a.md#part pins src/x.js#L1-L2 (changed)", "  doc/b.md, a.md by codeToDocs[1]",
+    "Only mentioned in the file", "  D-1 (L1, L2, L3) active, [here](a.md)", "  D-9 (L1) has no row", "  doc/b.md (L2)", "  doc/gone.md (L3)", "",
+  ].join("\n"));
+  assert.match(output("--path", "free.js"), /no pin and no codeToDocs mapping names this file\nOnly mentioned in the file\n  none\n$/);
+  for (const [args, message] of [[["--path", "none.js"], /--path none\.js: no such file/], [["--path", "src"], /--path src: no such file/],
+    [["--path", "../x.js"], /--path \.\.\/x\.js: no such file/], [["--path", "free.js", "--base", "main"], /cannot go with --base/]]) {
+    const result = run(...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+  }
+  put("docaxioms.json", JSON.stringify({ ...profile, codeToDocs: [{ code: "src/**" }] }));
+  assert.match(run("--path", "free.js").stderr, /codeToDocs\[0\]\.docs is required/);
+});

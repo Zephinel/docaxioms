@@ -101,12 +101,14 @@ export const COMMANDS = [
     summary: "Lists the passages to review after a change, in order",
     usage: [
       "docaxioms impact [--root <dir>] [--base <ref>] [--json]",
+      "docaxioms impact --path <file>... [--root <dir>] [--json]",
     ],
     minPositionals: 0,
     maxPositionals: 0,
     options: {
       root: ROOT_OPTION,
       base: { type: "string", arg: "<ref>", description: "Git ref to compare with instead of the profile base" },
+      path: { type: "string", multiple: true, default: [], arg: "<file>", description: "List what describes this file, before changing it (repeatable)" },
       json: { type: "boolean", default: false, description: "Print impact report as JSON" },
       help: HELP_OPTION,
     },
