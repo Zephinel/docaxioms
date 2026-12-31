@@ -639,11 +639,12 @@ test("a log that cannot be read leaves what is due unknown, and the rest of the 
 });
 
 test("a mapping names a document by its path in the project, however it is written", async () => {
-  const codeToDocs = ["a", "b", "c"].map((name) => ({ code: `src/${name}.mjs`, docs: ["./docs/design.md", name === "a" ? "gone.md" : "./gone.md"] }));
+  const codeToDocs = ["a", "b", "c"].map((name) => ({ code: `src/${name}.mjs`, docs: ["./docs/design.md", "docs/design.md", name === "a" ? "gone.md" : "./gone.md"] }));
   const out = await run(({ root, put }) => {
     for (const name of ["a", "b", "c"]) put(`src/${name}.mjs`, "changed");
     assert.deepEqual(json(root, "garden").batch, ["docs/design.md"]);
     assert.equal(json(root, "impact").mappings.findings.filter((one) => one.code === "mapped-doc-missing").length, 1);
+    assert.equal(json(root, "impact").mappings.findings.filter((one) => one.code === "mapped-doc-unchanged").length, 3);
     put("docs/design.md", "# Changed too");
     assert.deepEqual(json(root, "impact").mappings.findings.map((one) => one.code), ["mapped-doc-missing"]);
   }, { base: { ...PROFILE, codeToDocs }, cli: true });
@@ -677,4 +678,6 @@ test("onboard gives no counts when a setting that they need is not valid", async
   const out = await run(() => {}, { base: { ...PROFILE, log: 7 }, cli: true });
   assert.match(out.printed, /document counts: not worked out: .*\(log\)/);
   assert.doesNotMatch(out.printed, /no Garden: line that names/);
+  const { dir, ...core } = PROFILE.core;
+  assert.doesNotMatch((await run(() => {}, { base: { ...PROFILE, core }, cli: true })).printed, /no Garden: line that names/);
 });

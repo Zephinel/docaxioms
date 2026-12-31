@@ -141,7 +141,7 @@ export function projectPath(value) {
 }
 
 /** The documents a codeToDocs mapping names, each under its one name in the project: a leading `./` is dropped. */
-export const mappedDocs = (mapping) => asArray(mapping.docs).map((file) => projectPath(file) ?? file);
+export const mappedDocs = (mapping) => [...new Set(asArray(mapping.docs).map((file) => projectPath(file) ?? file))];
 
 /** The line of `index` in `text`. */
 const lineAt = (text, index) => text.slice(0, index).split("\n").length;
