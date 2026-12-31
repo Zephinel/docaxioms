@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -256,7 +256,7 @@ test("--path lists what describes a file, without a change or a base, and keeps 
   assert.deepEqual(x.pins.map(({ file, line, target, status, passage }) => [file, line, target, status, passage.anchor]), [["a.md", 5, "src/x.js#L1-L2", "changed", "part"]]);
   assert.deepEqual(x.mappings, [{ index: 1, docs: ["doc/b.md", "a.md"] }]);
   assert.deepEqual(x.mentions, {
-    decisions: [{ id: "D-1", lines: [1, 2, 3], status: "active", landing: "[here](a.md)" }, { id: "D-9", lines: [1], status: null, landing: null }],
+    decisions: [{ id: "D-1", lines: [1, 2, 3], row: true, status: "active", landing: "[here](a.md)" }, { id: "D-9", lines: [1], row: false, status: null, landing: null }],
     documents: [{ path: "doc/b.md", lines: [2] }, { path: "doc/gone.md", lines: [3] }],
   });
   assert.deepEqual([free.pins, free.mappings, free.mentions], [[], [], { decisions: [], documents: [] }]);
@@ -274,4 +274,16 @@ test("--path lists what describes a file, without a change or a base, and keeps 
   }
   put("docaxioms.json", JSON.stringify({ ...profile, codeToDocs: [{ code: "src/**" }] }));
   assert.match(run("--path", "free.js").stderr, /codeToDocs\[0\]\.docs is required/);
+});
+
+test("--path tells a row without a status or landing from no row, and says when the table or a folder was not read", { skip: process.platform === "win32" || process.getuid?.() === 0 }, (t) => {
+  const { root, put, output } = fixture(t, { decisions: { ...decisions, landedSection: "## Now" }, codeExtensions: [".js"] }, {
+    "d.md": `# D\n\n| Id | Asked | Decided |\n|---|---|---|\n| D-1 | a | b |\n\n## Now\n\n| Id | Asked | Decided | Status | Landing |\n|---|---|---|---|---|\n| D-2 | a | b | active |  |\n`,
+    "x.js": "// D-1 D-2 D-3\n", "y.js": "// see doc/a.md\n", "doc/a.md": "# A\n",
+  });
+  assert.match(output("--path", "x.js"), /  D-1 \(L1\) no status, no landing\n  D-2 \(L1\) active, no landing\n  D-3 \(L1\) has no row\n/);
+  chmodSync(join(root, "doc"), 0);
+  try { assert.match(output("--path", "y.js"), /Only mentioned in the file\n  none, as far as could be read\n/); } finally { chmodSync(join(root, "doc"), 0o755); }
+  rmSync(join(root, "d.md"));
+  assert.match(output("--path", "x.js"), /  D-1 \(L1\) not looked up: d\.md does not exist\n/);
 });

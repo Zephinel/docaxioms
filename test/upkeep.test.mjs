@@ -681,3 +681,11 @@ test("onboard gives no counts when a setting that they need is not valid", async
   const { dir, ...core } = PROFILE.core;
   assert.doesNotMatch((await run(() => {}, { base: { ...PROFILE, core }, cli: true })).printed, /no Garden: line that names/);
 });
+
+test("a setting that decides which documents are audited is unknown when not valid, and commits are not counted", async () => {
+  for (const bad of [{ garden: { exempt: 7 } }, { history: { ...PROFILE.history, dir: 7 } }, { card: { file: 7 } }]) {
+    const out = await run(({ commits }) => { commits(12); return { ...PROFILE, ...bad }; });
+    assert.deepEqual(out.garden.codes, []);
+    assert.match(out.garden.notes.join(), /(garden|history|card)(\.\w+)? is not valid, so commits that touch code were not counted/);
+  }
+});
