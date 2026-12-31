@@ -161,7 +161,7 @@ Known limits: a renamed document starts without a record. A docaxioms before thi
 
 ### Rules taken from outside experience
 
-Five sentences in `core/GUIDE.md` and `core/GARDEN.md` come from [two](https://onevcat.com/2026/12/surviving-large-codebases-1/) [articles](https://onevcat.com/2026/12/surviving-large-codebases-2/) on large projects built with agents (AD-52). No check looks for them, because a program cannot tell whether a sentence says enough, and a check for its presence would only bring empty ones (A6, A7).
+Five rules in `core/GUIDE.md` and `core/GARDEN.md` come from [two](https://onevcat.com/2026/12/surviving-large-codebases-1/) [articles](https://onevcat.com/2026/12/surviving-large-codebases-2/) on large projects built with agents (AD-52). No check looks for them, because a program cannot tell whether a sentence says enough, and a check for its presence would only bring empty ones (A6, A7).
 
 <a id="impact-path"></a>
 

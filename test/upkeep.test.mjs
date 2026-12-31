@@ -689,3 +689,23 @@ test("a setting that decides which documents are audited is unknown when not val
     assert.match(out.garden.notes.join(), /(garden|history|card)(\.\w+)? is not valid, so commits that touch code were not counted/);
   }
 });
+
+test("an unread folder leaves what is due unknown in start too", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  await run(({ root, commits }) => {
+    commits(2);
+    chmodSync(join(root, "docs"), 0);
+    try {
+      assert.match(command(root, "garden"), /Nothing is due, as far as could be counted/);
+      assert.match(command(root, "start"), /Whether gardening is due is unknown: not everything was read: .*docs/);
+    } finally { chmodSync(join(root, "docs"), 0o755); }
+  });
+});
+
+test("an empty batch says that no mapped document is one to audit, also when the document exists", async () => {
+  const codeToDocs = ["a", "b", "c"].map((name) => ({ code: `src/${name}.mjs`, docs: "docs/decisions.md" }));
+  await run(({ root, put }) => {
+    for (const name of ["a", "b", "c"]) put(`src/${name}.mjs`, "changed");
+    assert.match(command(root, "garden"), /Gardening is due, but those mappings name no document to audit\./);
+    assert.match(command(root, "start"), /Next batch: none, because no mapped document is one to audit/);
+  }, { base: { ...PROFILE, codeToDocs } });
+});
