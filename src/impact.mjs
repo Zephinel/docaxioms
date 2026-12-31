@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { visit } from "unist-util-visit";
 import { readBaseline } from "./baseline.mjs";
-import { baseDocuments, mappedChanges, mappingOutcome, pathsInCode, project, projectPath } from "./project.mjs";
+import { baseDocuments, mappedChanges, mappedDocs, mappingOutcome, pathsInCode, project, projectPath } from "./project.mjs";
 import { citations, decisionRows, pairs } from "./decisions.mjs";
 import { commitOf, inGitRepo, uncommitted } from "./git.mjs";
 import { parseMarkdown } from "./markdown.mjs";
@@ -209,7 +209,7 @@ export function lookup(root, profile, paths) {
       file,
       pins: pinReport(p, records.filter((one) => resolvePinPath(one.file, one.pin.rawPath).path === file))
         .map(({ file, line, target, status, passage }) => ({ file, line, target, status, passage })).sort(position),
-      mappings: (p.profile.codeToDocs ?? []).flatMap(({ code, docs }, index) => p.match(code)(file) ? [{ index, docs: [docs].flat() }] : []),
+      mappings: (p.profile.codeToDocs ?? []).flatMap((mapping, index) => p.match(mapping.code)(file) ? [{ index, docs: mappedDocs(mapping) }] : []),
       mentions: {
         decisions: [...Map.groupBy(settings ? citations(p, file) : [], (one) => one.name)].map(([id, all]) => {
           const row = rows.find((one) => one.name === id);

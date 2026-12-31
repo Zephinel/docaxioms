@@ -49,7 +49,7 @@ for (const version of IN_USE) {
     update(root, undefined);
     assert.equal(readFileSync(join(root, profile.core.dir, "GARDEN.md"), "utf8"), readFileSync(join(ROOT, "core/GARDEN.md"), "utf8"));
     const results = await check(root, JSON.parse(readFileSync(join(root, "docaxioms.json"), "utf8")));
-    assert.deepEqual(results.filter((one) => one.error || (one.level === "gate" && one.findings.length)), []);
+    assert.deepEqual(results.filter((one) => one.errors.length || (one.level === "gate" && one.findings.length)), []);
     const garden = results.find((one) => one.name.startsWith("gardening is due"));
     assert.deepEqual(garden.findings.map((one) => one.code), ["garden-due-commits"]);
     assert.ok(garden.notes.includes("older Garden: lines do not name their documents"));

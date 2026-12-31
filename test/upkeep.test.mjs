@@ -631,8 +631,50 @@ test("a log that cannot be read leaves what is due unknown, and the rest of the 
       const { due, counted, notes, descriptions } = json(root, "garden");
       assert.deepEqual([due, counted, descriptions.length], [false, false, 3]);
       assert.match(notes.join(), /commits that touch code could not be counted: .*notes\.txt/);
+      assert.ok(descriptions.every((one) => one.lastNamed === "unknown, a log could not be read"));
       assert.match(command(root, "garden"), /Nothing is due, as far as could be counted/);
       assert.match(command(root, "start"), /Whether gardening is due is unknown: .*notes\.txt/);
     } finally { chmodSync(join(root, "notes.txt"), 0o644); }
   }, { base: { ...PROFILE, log: ["docs/log.md", "notes.txt"] } });
+});
+
+test("a mapping names a document by its path in the project, however it is written", async () => {
+  const codeToDocs = ["a", "b", "c"].map((name) => ({ code: `src/${name}.mjs`, docs: ["./docs/design.md", name === "a" ? "gone.md" : "./gone.md"] }));
+  const out = await run(({ root, put }) => {
+    for (const name of ["a", "b", "c"]) put(`src/${name}.mjs`, "changed");
+    assert.deepEqual(json(root, "garden").batch, ["docs/design.md"]);
+    assert.equal(json(root, "impact").mappings.findings.filter((one) => one.code === "mapped-doc-missing").length, 1);
+    put("docs/design.md", "# Changed too");
+    assert.deepEqual(json(root, "impact").mappings.findings.map((one) => one.code), ["mapped-doc-missing"]);
+  }, { base: { ...PROFILE, codeToDocs }, cli: true });
+  assert.match(out.printed, /1 of 2 descriptions have no pin and no codeToDocs mapping/);
+});
+
+test("when some mappings were not compared, nothing due is not said without a reserve", async () => {
+  const codeToDocs = ["main", "nope", "nope"].map((base) => ({ code: "src/**", docs: "docs/design.md", base }));
+  await run(({ root, put }) => {
+    put("src/a.mjs", "changed");
+    assert.match(command(root, "garden"), /note not every codeToDocs mapping could be compared: .*"nope"[\s\S]*Nothing is due, as far as could be counted/);
+  }, { base: { ...PROFILE, codeToDocs } });
+});
+
+test("in a shallow clone, start says that due is not known, and a line at the edge has no date", async () => {
+  await run(({ root, top, git, commits }) => {
+    logged(root, AUDIT);
+    git("commit", "-qam", "audit");
+    commits(2);
+    const clone = join(top, "shallow");
+    execFileSync("git", ["clone", "-q", "--depth", "2", `file://${top}`, clone], { stdio: "ignore" });
+    assert.equal(json(clone, "garden").stageCard.lastNamed, "date unknown");
+    assert.match(command(clone, "start"), /Whether gardening is due is unknown: this clone does not hold the whole history/);
+    assert.match(json(clone, "start").garden.reason, /whole history/);
+    assert.match(json(root, "garden").stageCard.lastNamed, /^\d{4}-\d\d-\d\d$/);
+    rmSync(clone, { recursive: true, force: true });
+  });
+});
+
+test("onboard gives no counts when a setting that they need is not valid", async () => {
+  const out = await run(() => {}, { base: { ...PROFILE, log: 7 }, cli: true });
+  assert.match(out.printed, /document counts: not worked out: .*\(log\)/);
+  assert.doesNotMatch(out.printed, /no Garden: line that names/);
 });

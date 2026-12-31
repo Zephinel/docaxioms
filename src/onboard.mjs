@@ -527,7 +527,8 @@ export async function onboard(root, given) {
   const enabled = advise("enabled beyond the template", [["codeExtensions"], ["pathPrefixes"], ["commands"], ["sections"], ["codeToDocs"],
     ["projectChecks"], ["evolutionary"], ["research", "openUntil"], ["card"], ["budgets"], ["garden"], ...template], () => stricter(baseline(p).template, p.profile)) ?? null;
   // Read only, and never a failure: what this batch changed in what governs the checks, for the owner to see.
-  const coverage = advise("document counts", [], () => {
+  const coverage = advise("document counts", [...docs, ["core", "files"], ["log"], ["decisions", "file"], ["card", "file"], ["research"], ["entries"], ["sections"],
+    ["codeToDocs"], ["garden", "exempt"]], () => {
     const { docs, unwired } = descriptionWiring(p);
     const { documents, unread } = gardenRecords(p);
     if (unread) throw new Error(unread);

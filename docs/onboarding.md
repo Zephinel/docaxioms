@@ -355,7 +355,7 @@ No check looks for agent hooks, and docaxioms never edits a person's own configu
 
 ### Audit the first document
 
-Nothing so far compared a description with the code. `onboard` ends with how many descriptions nothing ties to code, and how many documents no `Garden:` line names. Neither number fails. Audit one document now, so that the next session has an example (A3, A6):
+`onboard` ends with how many descriptions nothing ties to code, and how many documents no `Garden:` line names. Neither number fails. Audit one document now, so that the next session has an example (A3, A6):
 
 1. Run `npx --no-install docaxioms garden`, and take one document from its list. It names the next ones only when an audit is due.
 2. Follow `GARDEN.md` for that document. Under direct, ask the owner first.

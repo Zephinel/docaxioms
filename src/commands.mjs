@@ -101,7 +101,7 @@ export const COMMANDS = [
     summary: "Lists the passages to review after a change, in order",
     usage: [
       "docaxioms impact [--root <dir>] [--base <ref>] [--json]",
-      "docaxioms impact --path <file>... [--root <dir>] [--json]",
+      "docaxioms impact --path <file> [--path <file>...] [--root <dir>] [--json]",
     ],
     minPositionals: 0,
     maxPositionals: 0,

@@ -140,6 +140,9 @@ export function projectPath(value) {
   return file;
 }
 
+/** The documents a codeToDocs mapping names, each under its one name in the project: a leading `./` is dropped. */
+export const mappedDocs = (mapping) => asArray(mapping.docs).map((file) => projectPath(file) ?? file);
+
 /** The line of `index` in `text`. */
 const lineAt = (text, index) => text.slice(0, index).split("\n").length;
 
@@ -559,7 +562,7 @@ export function mappingOutcome(p, override) {
   let checked = 0;
   const targets = new Map();
   for (const [index, mapping] of mappings.entries()) {
-    for (const file of asArray(mapping.docs)) {
+    for (const file of mappedDocs(mapping)) {
       if (!targets.has(file)) targets.set(file, new Set());
       targets.get(file).add(index);
     }
@@ -597,7 +600,7 @@ export function mappingOutcome(p, override) {
     const touchedCode = [...changed].filter((file) => matchCode(file));
     if (!touchedCode.length) continue;
     const sample = touchedCode.slice(0, 3).join(", ") + (touchedCode.length > 3 ? ` (+${touchedCode.length - 3})` : "");
-    for (const doc of asArray(mapping.docs)) {
+    for (const doc of mappedDocs(mapping)) {
       if (missing.has(doc)) reported.add(index);
       if (!existing.has(doc)) continue;
       touched.add(doc);
@@ -616,7 +619,7 @@ export function mappingOutcome(p, override) {
   const unread = missedPlaces(gaps);
   if (unread) notes.push(unread);
   const reason = unread ?? ([...bases].join("; ") || null);
-  const reportedDocs = new Set([...reported].flatMap((index) => asArray(mappings[index].docs)).filter((file) => existing.has(file)));
+  const reportedDocs = new Set([...reported].flatMap((index) => mappedDocs(mappings[index])).filter((file) => existing.has(file)));
   return { findings, notes, checked, reported: reported.size, touched, reportedDocs, reason, baseOnly: !unread && bases.size > 0 };
 }
 
@@ -653,7 +656,7 @@ export function descriptionWiring(p) {
   const excluded = new Set([...entries, ...Object.values(init?.replaced ?? {}), ...sections.map((one) => one.document)]);
   const exempt = makeMatcher(garden?.exempt);
   // docs names documents, as the code-changed aid and the garden read it, not globs.
-  const mapped = new Set(codeToDocs.flatMap((mapping) => asArray(mapping.docs)));
+  const mapped = new Set(codeToDocs.flatMap(mappedDocs));
   const docs = descriptionDocs(p).filter((file) => !agentName(file) && !excluded.has(file) && !exempt(file));
   const pinned = (file) => p.markdown(file).htmlComments.some((comment) => {
     const pin = parsePinComment(comment);
