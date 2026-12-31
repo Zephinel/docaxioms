@@ -701,11 +701,11 @@ test("an unread folder leaves what is due unknown in start too", { skip: process
   });
 });
 
-test("an empty batch says that no mapped document is one to audit, also when the document exists", async () => {
+test("an empty batch says that no mapping with findings names a document to audit, also when the document exists", async () => {
   const codeToDocs = ["a", "b", "c"].map((name) => ({ code: `src/${name}.mjs`, docs: "docs/decisions.md" }));
   await run(({ root, put }) => {
     for (const name of ["a", "b", "c"]) put(`src/${name}.mjs`, "changed");
-    assert.match(command(root, "garden"), /Gardening is due, but those mappings name no document to audit\./);
-    assert.match(command(root, "start"), /Next batch: none, because no mapped document is one to audit/);
+    assert.match(command(root, "garden"), /Gardening is due, but no mapping with findings names a document to audit\./);
+    assert.match(command(root, "start"), /Next batch: none, because no mapping with findings names a document to audit/);
   }, { base: { ...PROFILE, codeToDocs } });
 });

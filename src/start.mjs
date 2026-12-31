@@ -163,6 +163,6 @@ export function formatStart({ changes, background, card, plan, impact, garden, n
     for (const { line, text } of items) lines.push(`${plan.file}:${line} ${text}`);
   }
   if (garden.reason && garden.reason !== impact.reason) lines.push("", `Whether gardening is due is unknown: ${garden.reason}`);
-  if (garden.due) lines.push("", `Gardening is due. Next batch: ${garden.batch.length ? JSON.stringify(garden.batch) : "none, because no mapped document is one to audit"}. See docaxioms garden`);
+  if (garden.due) lines.push("", `Gardening is due. Next batch: ${garden.batch.length ? JSON.stringify(garden.batch) : "none, because no mapping with findings names a document to audit"}. See docaxioms garden`);
   return [...lines, "", ...impactLines(impact), "", notLookedAt].join("\n");
 }
