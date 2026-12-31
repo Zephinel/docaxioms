@@ -218,7 +218,7 @@ export function gardenDue(p) {
   const batch = candidates.sort((a, b) => a.named - b.named || changed(b) - changed(a) || a.time - b.time ||
     (a.file < b.file ? -1 : 1)).slice(0, 3).map((doc) => doc.file);
   const guide = p.profile.core?.dir ? `${p.profile.core.dir}/GARDEN.md` : "GARDEN.md";
-  const then = `next batch: ${batch.length ? JSON.stringify(batch) : "no listed document exists"}; follow ${guide} and write the Garden: line only after the audit`;
+  const then = `next batch: ${batch.length ? JSON.stringify(batch) : "none, because no mapped document is one to audit"}; follow ${guide} and write the Garden: line only after the audit`;
   if (due.length) {
     const summary = `${due.length} of ${documents.length} documents are due after ${COMMITS} or more commits that touch code; no Garden: line names ${due.filter((doc) => !doc.named).length} of them`;
     findings.push(found("garden-due-commits", `${p.asRead(summary)}; ${then}`, audit.logs[0]));
@@ -226,7 +226,7 @@ export function gardenDue(p) {
   if (byMapping) findings.push(found("garden-due-mappings", `gardening is due for ${mapped.reported} mappings with changed code and findings; ${then}`, "docaxioms.json"));
   return {
     findings, notes, checked: (counted.note ? 0 : 1) + (mapped?.checked ? 1 : 0),
-    due: due.length > 0 || byMapping, counted: !counted.note && !counted.unknown && Boolean(mappingsKnown) && !p.missed, unknown: counted.unknown, batch,
+    due: due.length > 0 || byMapping, counted: !counted.note && !counted.unknown && Boolean(mappingsKnown) && !p.missed, unknown: counted.unknown ?? (p.missed ? `not everything was read: ${p.missed}` : undefined), batch,
     documents: documents.map(({ file, named, time }) => ({
       file, lastNamed: !named ? (audit.unread ? "unknown, a log could not be read" : "no line names it") : time === Infinity ? "not committed yet" :
         time === -Infinity ? "date unknown" : new Date(time * 1000).toISOString().slice(0, 10),
