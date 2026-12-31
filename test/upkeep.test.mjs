@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -568,6 +568,10 @@ test("unreadable arrays and tails are located even outside git; old records do n
   const old = await run(({ commits, root }) => { commits(9); logged(root, "Garden: all"); });
   assert.deepEqual(old.garden.codes, ["garden-due-commits"]);
   assert.match(old.garden.notes.join(), /older Garden: lines do not name their documents/);
+  await run(({ root }) => {
+    logged(root, AUDIT);
+    assert.match(command(root, "garden"), /docs\/a\.md.*date unknown[\s\S]*Nothing is due, as far as could be counted/);
+  }, { git: false });
 });
 
 test("a batch resets only the paths named, with the same next three in check, garden and start", async () => {
@@ -616,4 +620,19 @@ test("documents due by their mappings are candidates beside those due by commits
     assert.deepEqual(findings.map((one) => one.code), ["garden-due-commits", "garden-due-mappings"]);
     assert.deepEqual(batch, ["docs/a.md", "docs/design.md"]);
   }, { base: { ...PROFILE, codeToDocs } });
+});
+
+test("a log that cannot be read leaves what is due unknown, and the rest of the list stands", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  await run(({ root, put, commits }) => {
+    commits(12);
+    put("notes.txt", AUDIT);
+    chmodSync(join(root, "notes.txt"), 0);
+    try {
+      const { due, counted, notes, descriptions } = json(root, "garden");
+      assert.deepEqual([due, counted, descriptions.length], [false, false, 3]);
+      assert.match(notes.join(), /commits that touch code could not be counted: .*notes\.txt/);
+      assert.match(command(root, "garden"), /Nothing is due, as far as could be counted/);
+      assert.match(command(root, "start"), /Whether gardening is due is unknown: .*notes\.txt/);
+    } finally { chmodSync(join(root, "notes.txt"), 0o644); }
+  }, { base: { ...PROFILE, log: ["docs/log.md", "notes.txt"] } });
 });
