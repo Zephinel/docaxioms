@@ -83,7 +83,7 @@ A run that succeeded shows only that the version was staged once. If the maintai
 
 The commands below pack the commit that npm names, and compare the result with the package on npm, file by file.
 
-For 0.1.0-alpha.3, alpha.4 and alpha.5, npm names commits that are no longer on main, because the history was rewritten on 2026-12-24. Their tags name the rewritten commits, which are on main and hold the same files. For these, set `SHA=$(git rev-parse "v$V^{commit}")` instead of asking npm.
+For 0.1.0-alpha.2 to alpha.8, npm names commits that are no longer on main, because the history was rewritten on 2026-12-24 and 2027-01-01. Their tags name the rewritten commits, which are on main and hold the same files. For these, set `SHA=$(git rev-parse "v$V^{commit}")` instead of asking npm.
 
 ```bash
 set -e
