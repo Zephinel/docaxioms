@@ -37,3 +37,7 @@ Dated record of releases and repository milestones for `docaxioms` (unshipped). 
 
 - Rules from two articles on large projects built with agents, discussed by four agents and decided by the owner: audits in batches, counted per document (AD-51); five rules in the guide and the garden page (AD-52); `impact --path` (AD-53); two reports not built (AD-54). WebReader is the first real project (AD-55). A `codeToDocs` target that does not exist is now reported also when no code changed. The full test suite had no failure in 1300 tests, one skipped because this disk does not tell case apart. On a temporary copy of WebReader, the upgrade from 0.1.0-alpha.7 to a trial version number kept `check` and `onboard` passing; the one new finding is that audits are due, because its older lines name no documents. The upgrade was not made in WebReader itself.
 - `0.1.0-alpha.8` published to npm on 2026-12-31 (`2026-12-31T17:17:03.812Z`) under tag `alpha` (PRs #92, #93), tagged `v0.1.0-alpha.8` with GitHub pre-release; `latest` remained on `0.1.0-alpha.6`. Before it was staged, the packed version was tried as an upgrade on a temporary copy of WebReader, where `update`, `check` and `onboard` passed.
+
+## 2027-01-01
+
+- The commits by other identities were rewritten to Zephinel, and `main`, `dev`, the archive branch and the tags `v0.1.0-alpha.2` to `v0.1.0-alpha.8` were pushed again; no file changed, but every commit after the first 20 has a new id. CI now refuses a commit that is not by Zephinel alone (AD-56).

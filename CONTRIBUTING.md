@@ -11,6 +11,8 @@ npm run check
 
 `npm run check` runs the full test suite (including this repository's blocking checks: links, paths, commands and the axiom pin) and then runs all of docaxioms' checks on this repository as a report (AD-7). Findings in the report do not fail `npm run check`, though any error running a check still fails. CI must pass to merge.
 
+<a id="who-commits"></a>Every commit is by Zephinel alone. No commit, tag, pull request or release credits a co-author or an agent. In a new clone, check `git config user.name` and `git config user.email` before the first commit. CI reads the author, the committer and the message of every commit in the history, and fails on any other person or credit (AD-56).
+
 ## Branches
 
 - **`dev`**: day-to-day integration branch where changes land and are verified before release (protected against deletion and force-push).

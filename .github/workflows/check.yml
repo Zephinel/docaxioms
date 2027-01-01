@@ -21,6 +21,19 @@ jobs:
         with:
           # Full history, so that checks comparing with origin/main have a base on pull requests (A6).
           fetch-depth: 0
+      # Every commit, not only the new ones, so that a branch cut from an old history fails too (AD-56).
+      - name: Forbid commits that are not by Zephinel alone
+        env:
+          # On a pull request, its own last commit: the merge commit GitHub makes for the run is not part of it.
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git log --format='%h author %an <%ae>%n%h committer %cn <%ce>' "$HEAD_SHA" > "$RUNNER_TEMP/people"
+          git log --format='%h names a co-author or an agent in its message' -i -E --grep='^[^[:alnum:]]*(co-authored-by:|generated with \[)' "$HEAD_SHA" > "$RUNNER_TEMP/credits"
+          zephinel='Zephinel <(ventugem@gmail\.com|321940325\+Zephinel@users\.noreply\.github\.com)>'
+          if grep -vE "^[0-9a-f]+ ((author|committer) $zephinel|committer GitHub <noreply@github\.com>)\$" "$RUNNER_TEMP/people" || grep . "$RUNNER_TEMP/credits"; then
+            echo "::error::Every commit must be by Zephinel, with no co-author or agent credit. The commits above are not (AD-56)."
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         with:
           # The lowest major version package.json supports.
